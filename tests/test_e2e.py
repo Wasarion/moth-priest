@@ -225,7 +225,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 31 tools", len(names)==31)
+        check("tools/list has 32 tools", len(names)==32)
         e,t = call("get_status"); s=json.loads(t)
         check("get_status counts", not e and s["mods"]=={"total":4,"enabled":3,"separators":2} and s["plugins"]["enabled"]==3)
         e,t = call("list_mods", {"separator":"Fixes"}); print(t)
@@ -453,6 +453,58 @@ def client():
                              "could_be_flagged_light_as_is":4,"full_plugins_if_flagged":6})
         e,t = call("plugin_header", {"candidates_only":True})
         check("candidates_only", sorted(x["plugin"] for x in json.loads(t)["plugins"])==["AsIs.esp","Cells.esp","Dependent.esp","Old170.esp","Overrides.esp"])
+        # -- record conflicts (lost changes) --
+        def sub(t, v): return t + struct.pack("<H", len(v)) + v
+        def z(text): return text.encode() + b"\0"
+        def fid(x): return struct.pack("<I", x)
+        def rec_plugin(masters, recs):
+            hdr = b"HEDR" + struct.pack("<HfII", 12, 1.71, len(recs), 0x800)
+            for m in masters: hdr += sub(b"MAST", z(m)) + sub(b"DATA", b"\0" * 8)
+            data = b"TES4" + struct.pack("<IIIIHH", len(hdr), 0, 0, 0, 44, 0) + hdr
+            groups = {}
+            for kind, form_id, fields in recs:
+                body = b"".join(sub(t, v) for t, v in fields)
+                groups.setdefault(kind, b"")
+                groups[kind] += kind + struct.pack("<IIIIHH", len(body), 0, form_id, 0, 44, 0) + body
+            for kind, body in groups.items():
+                data += b"GRUP" + struct.pack("<I4sIHHHH", 24 + len(body), kind, 0, 0, 0, 0, 0) + body
+            return data
+        base = ["Base.esm"]
+        add_plugin("Base.esm", rec_plugin([], [
+            (b"NPC_", 0x00000100, [(b"EDID", z("Guard")), (b"DESC", z("old")), (b"PKID", fid(0x00000900))]),
+            (b"SPEL", 0x00000200, [(b"EDID", z("Fire")), (b"DESC", z("a")), (b"EFID", fid(0x00000901))]),
+            (b"NPC_", 0x00000300, [(b"EDID", z("Smith")), (b"KWDA", fid(0x00000910) + fid(0x00000911))])]))
+        add_plugin("Fix.esp", rec_plugin(base, [
+            (b"NPC_", 0x00000100, [(b"EDID", z("Guard")), (b"DESC", z("fixed")), (b"PKID", fid(0x00000900))]),
+            (b"SPEL", 0x00000200, [(b"EDID", z("Fire")), (b"DESC", z("a")), (b"EFID", fid(0x00000902))]),
+            (b"NPC_", 0x00000300, [(b"EDID", z("Smith")), (b"KWDA", fid(0x00000910) + fid(0x01000800)),
+                                   (b"CNTO", fid(0x01000801) + struct.pack("<i", 1))])]), base)
+        add_plugin("Old.esp", rec_plugin(base, [
+            (b"NPC_", 0x00000100, [(b"EDID", z("Guard2")), (b"DESC", z("old")), (b"PKID", fid(0x00000900)), (b"PKID", fid(0x00000999))]),
+            (b"SPEL", 0x00000200, [(b"EDID", z("Fire")), (b"DESC", z("b")), (b"EFID", fid(0x00000903))])]), base)
+        add_plugin("Other.esm", rec_plugin(base, []), base)
+        add_plugin("Win.esp", rec_plugin(base + ["Other.esm", "Fix.esp"], [
+            (b"NPC_", 0x00000300, [(b"EDID", z("Smith")), (b"KWDA", fid(0x02000800) + fid(0x00000910)),
+                                   (b"CNTO", fid(0x02000801) + struct.pack("<i", 1))])]), base + ["Other.esm", "Fix.esp"])
+        e,t = call("record_conflicts"); r=json.loads(t)
+        pairs = {(g["loser"], g["winner"]): g for g in r["groups"]}
+        g = pairs.get(("Fix.esp", "Old.esp"), {})
+        check("record_conflicts: reverted and overwritten changes of the loser",
+              not e and g.get("records")==2 and g.get("reverted")==1 and g.get("overwritten_only")==1
+              and g.get("types")=={"NPC_":1,"SPEL":1}
+              and g["examples"][0]=={"record":"NPC_ Guard [base.esm:000100]","reverted":["DESC"],"overwritten":[]}
+              and g["examples"][1]=={"record":"SPEL Fire [base.esm:000200]","reverted":[],"overwritten":["EFID"]})
+        check("record_conflicts: FormIDs through another master index and reordered lists are not losses",
+              ("Fix.esp", "Win.esp") not in pairs and r["records_compared"]>=3)
+        check("record_conflicts: unreadable plugins listed", any(x["plugin"]=="Broken.esp" for x in r.get("unreadable", [])))
+        e,t = call("record_conflicts", {"reverted_only":True}); g = {(x["loser"], x["winner"]): x for x in json.loads(t)["groups"]}[("Fix.esp","Old.esp")]
+        check("record_conflicts reverted_only", g["records"]==1 and g["types"]=={"NPC_":1})
+        e,t = call("record_conflicts", {"signatures":["SPEL"]}); r=json.loads(t)
+        check("record_conflicts signatures filter", [x["types"] for x in r["groups"]]==[{"SPEL":1}])
+        e,t = call("record_conflicts", {"plugins":["win.esp"]}); r=json.loads(t)
+        check("record_conflicts plugins filter", r["groups"]==[] and r["records_compared"]==1)
+        e,t = call("record_conflicts", {"ignore":["Old.esp"]}); r=json.loads(t)
+        check("record_conflicts ignore leaves a plugin out", r["groups"]==[])
         # -- generated output out of date? --
         T0 = time.time() + 100000  # in the future, so files from earlier tests are older
         def add_mod(name, files, active=True):
@@ -675,7 +727,7 @@ def client():
                                            "in_module":"SkyrimSE.exe","first_mod_dll":None}])
         e,t = call("read_crash_log", {"file":"crash-2026-11-20-10-00-00.log"}); r=json.loads(t)
         check("read_crash_log by file name", not e and r["exception"]=="EXCEPTION_STACK_OVERFLOW" and r["suspects"]==[])
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==31)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==32)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

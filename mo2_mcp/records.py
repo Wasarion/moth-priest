@@ -1,0 +1,283 @@
+"""Find record conflicts between plugins, field by field, like xEdit's "conflict losers".
+
+For every record that two or more plugins override, the version that wins in game (the last
+plugin) is compared with each earlier override, subrecord by subrecord. A change an earlier
+plugin made (its value differs from the master's) is "lost" when the winner has another value:
+- reverted: the winner carries the master's original value, so the change is simply undone
+  (usually a missing patch, e.g. an old mod that brings back vanilla data over USSEP);
+- overwritten: the winner has its own, different value (often intended, sometimes not).
+
+Plugins are read directly; no MO2 dependency, so it can be tested outside Mod Organizer.
+Comparisons are byte-level with two allowances: FormIDs that point to the same master through
+a different master index count as equal, and lists whose items only changed order count as equal.
+"""
+
+from __future__ import annotations
+
+import mmap
+import os
+import struct
+import zlib
+from dataclasses import dataclass, field
+
+FLAG_LOCALIZED = 0x80
+FLAG_COMPRESSED = 0x40000
+FLAG_DELETED = 0x20
+SKIP_FIELDS = {"EDID"}  # editor IDs don't matter in game
+LOCAL_STRINGS = {"FULL", "DESC", "SHRT", "NNAM", "ITXT", "CNAM"}  # may be a 4-byte string ID in localized plugins
+PACKED = {"KWDA"}  # one subrecord holding a list of FormIDs
+
+
+@dataclass
+class Source:
+    name: str
+    path: str
+    official: bool = False
+    masters: list[str] = field(default_factory=list)  # lower case, then the plugin itself
+    localized: bool = False
+
+
+@dataclass
+class Version:
+    plugin: int                           # index into the sources
+    sig: str
+    fields: dict[str, list[bytes]]        # subrecord type -> its values in order
+    edid: str = ""
+
+
+def _header(data: mmap.mmap, src: Source) -> int:
+    if data[0:4] != b"TES4":
+        raise ValueError(f"{src.name} is not a Skyrim plugin (no TES4 header).")
+    size, flags = struct.unpack_from("<II", data, 4)
+    src.localized = bool(flags & FLAG_LOCALIZED)
+    masters, pos, end = [], 24, 24 + size
+    while pos + 6 <= end:
+        kind = bytes(data[pos:pos + 4])
+        (sub,) = struct.unpack_from("<H", data, pos + 4)
+        if kind == b"MAST":
+            masters.append(bytes(data[pos + 6:pos + 6 + sub]).split(b"\0", 1)[0].decode("cp1252", "replace").lower())
+        pos += 6 + sub
+    src.masters = masters + [src.name.lower()]
+    return end
+
+
+def probe(src: Source) -> str | None:
+    """None if the file can be read as a plugin, else why not."""
+    try:
+        with open(src.path, "rb") as f:
+            if os.fstat(f.fileno()).st_size < 24:
+                return f"{src.name} is too small to be a plugin."
+            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+                _header(data, src)
+    except (OSError, ValueError, struct.error) as e:
+        return str(e)
+    return None
+
+
+def _walk(data: mmap.mmap, pos: int, end: int):
+    """Yield (offset, signature, FormID) of every record, groups included."""
+    while pos + 24 <= end:
+        kind = bytes(data[pos:pos + 4])
+        (size,) = struct.unpack_from("<I", data, pos + 4)
+        if kind == b"GRUP":
+            pos += 24  # step into the group
+            continue
+        (form_id,) = struct.unpack_from("<I", data, pos + 12)
+        yield pos, kind, form_id
+        pos += 24 + size
+
+
+class Scanner:
+    """Reads plugins once each; keys are integers: owner-plugin number << 24 | object ID."""
+
+    def __init__(self, sources: list[Source]):
+        self.sources = sources
+        self.owners: dict[str, int] = {}
+        self.owner_names: list[str] = []
+
+    def _owner(self, name: str) -> int:
+        n = self.owners.get(name)
+        if n is None:
+            n = self.owners[name] = len(self.owner_names)
+            self.owner_names.append(name)
+        return n
+
+    def keys(self, i: int, wanted: set[int] | None = None) -> dict[int, int]:
+        """key -> record offset for the records in source i (only those in wanted, if given)."""
+        src, out = self.sources[i], {}
+        with open(src.path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            start = _header(data, src)
+            owners = [self._owner(m) for m in src.masters]
+            last = len(owners) - 1
+            for pos, _sig, form_id in _walk(data, start, len(data)):
+                key = owners[min(form_id >> 24, last)] << 24 | (form_id & 0xFFFFFF)
+                if wanted is None or key in wanted:
+                    out[key] = pos
+        return out
+
+    def versions(self, i: int, offsets: dict[int, int]) -> dict[int, Version]:
+        src, out = self.sources[i], {}
+        with open(src.path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            for key, pos in offsets.items():
+                sig = bytes(data[pos:pos + 4]).decode("ascii", "replace")
+                size, flags = struct.unpack_from("<II", data, pos + 4)
+                body = b"" if flags & FLAG_DELETED else bytes(data[pos + 24:pos + 24 + size])
+                if body and flags & FLAG_COMPRESSED:
+                    body = zlib.decompress(body[4:])
+                fields: dict[str, list[bytes]] = {}
+                p, big = 0, None
+                while p + 6 <= len(body):
+                    t = body[p:p + 4].decode("ascii", "replace")
+                    (n,) = struct.unpack_from("<H", body, p + 4)
+                    if t == "XXXX":
+                        (big,) = struct.unpack_from("<I", body, p + 6)
+                        p += 6 + n
+                        continue
+                    if big is not None:
+                        n, big = big, None
+                    fields.setdefault(t, []).append(body[p + 6:p + 6 + n])
+                    p += 6 + n
+                edid = fields.get("EDID", [b""])[0].split(b"\0", 1)[0].decode("cp1252", "replace")
+                out[key] = Version(i, sig, fields, edid)
+        return out
+
+
+def _same(a: bytes, am: list[str], b: bytes, bm: list[str]) -> bool:
+    """Equal, allowing FormID master bytes that differ but name the same plugin."""
+    if a == b:
+        return True
+    if len(a) != len(b):
+        return False
+    for x, y in zip(a, b):
+        if x != y and not (x < len(am) and y < len(bm) and am[x] == bm[y]):
+            return False
+    return True
+
+
+def _same_list(a: list[bytes], am: list[str], b: list[bytes], bm: list[str]) -> bool:
+    if len(a) != len(b):
+        return False
+    if all(_same(x, am, y, bm) for x, y in zip(a, b)):
+        return True
+    left = list(b)  # same items in another order?
+    for x in a:
+        hit = next((k for k, y in enumerate(left) if _same(x, am, y, bm)), None)
+        if hit is None:
+            return False
+        left.pop(hit)
+    return True
+
+
+def same_field(t: str, a: Version | None, b: Version | None, sources: list[Source]) -> bool:
+    va = a.fields.get(t, []) if a else []
+    vb = b.fields.get(t, []) if b else []
+    if va == vb:
+        return True
+    am = sources[a.plugin].masters if a else []
+    bm = sources[b.plugin].masters if b else []
+    if t in LOCAL_STRINGS and len(va) == len(vb) == 1:
+        loc_a = a is not None and sources[a.plugin].localized and len(va[0]) == 4
+        loc_b = b is not None and sources[b.plugin].localized and len(vb[0]) == 4
+        if loc_a != loc_b:  # a string ID against text: can't compare, count as equal
+            return True
+    if t in PACKED and len(va) == len(vb) == 1 and len(va[0]) % 4 == 0 and len(vb[0]) % 4 == 0:
+        va = [va[0][k:k + 4] for k in range(0, len(va[0]), 4)]
+        vb = [vb[0][k:k + 4] for k in range(0, len(vb[0]), 4)]
+    if _same_list(va, am, vb, bm):
+        return True
+    if t == "VMAD" and len(va) == len(vb) == 1 and sorted(va[0]) == sorted(vb[0]):
+        return True  # same scripts and properties, other order
+    return False
+
+
+@dataclass
+class Loss:
+    key: int
+    sig: str
+    edid: str
+    loser: int
+    winner: int
+    reverted: list[str]
+    overwritten: list[str]
+
+
+def find_losses(sources: list[Source], focus: set[str] | None = None, signatures: set[str] | None = None,
+                include_official: bool = False, progress=None) -> tuple[list[Loss], dict[str, int], Scanner]:
+    """Every change an earlier override made that the winning override doesn't keep."""
+    scan = Scanner(sources)
+    stats = {"plugins_read": 0, "records_compared": 0}
+    counts: dict[int, int] = {}
+    loser_ok = [include_official or not s.official for s in sources]
+    # Pass 1: records overridden by plugins that may be losers (cheap: offsets of headers only).
+    for i, src in enumerate(sources):
+        if not loser_ok[i]:
+            continue
+        if progress:
+            progress(src.name)
+        keys = scan.keys(i)
+        own = scan.owners[src.name.lower()]
+        for key in keys:
+            if key >> 24 != own:
+                counts[key] = counts.get(key, 0) + 1
+        stats["plugins_read"] += 1
+    wanted = set(counts)
+    # Pass 2: offsets of those records in every plugin, Bethesda's files included.
+    chains: dict[int, list[int]] = {}
+    offsets: list[dict[int, int]] = []
+    for i, src in enumerate(sources):
+        if progress and not loser_ok[i]:
+            progress(src.name)
+        offs = scan.keys(i, wanted)
+        offsets.append(offs)
+        for key in offs:
+            chains.setdefault(key, []).append(i)
+    focus_idx = {i for i, s in enumerate(sources) if focus and s.name.lower() in focus}
+    keep: dict[int, list[int]] = {}
+    for key, chain in chains.items():
+        owner = scan.owner_names[key >> 24]
+        overrides = [i for i in chain if sources[i].name.lower() != owner]
+        # a loser is an override before the winner: at least two overrides needed
+        if len(overrides) < 2 or not any(loser_ok[i] for i in overrides[:-1]):
+            continue
+        if focus_idx and not focus_idx.intersection(chain):
+            continue
+        keep[key] = chain
+    # Read the versions, one plugin at a time.
+    per_plugin: dict[int, dict[int, int]] = {}
+    for key, chain in keep.items():
+        for i in chain:
+            per_plugin.setdefault(i, {})[key] = offsets[i][key]
+    versions: dict[int, dict[int, Version]] = {}
+    for i, offs in per_plugin.items():
+        for key, v in scan.versions(i, offs).items():
+            versions.setdefault(key, {})[i] = v
+    losses: list[Loss] = []
+    for key, chain in keep.items():
+        vs = versions[key]
+        owner_name = scan.owner_names[key >> 24]
+        base = vs[chain[0]] if sources[chain[0]].name.lower() == owner_name else None
+        win = vs[chain[-1]]
+        if signatures and win.sig not in signatures:
+            continue
+        stats["records_compared"] += 1
+        edid = (base.edid if base else "") or win.edid
+        for i in chain:
+            v = vs[i]
+            if i == chain[-1] or v is base or not loser_ok[i]:
+                continue
+            reverted, overwritten = [], []
+            for t in dict.fromkeys(list(v.fields) + list(win.fields) + (list(base.fields) if base else [])):
+                if t in SKIP_FIELDS or same_field(t, v, base, sources):
+                    continue  # this plugin didn't change it
+                if same_field(t, v, win, sources):
+                    continue  # the winner kept the change
+                (reverted if same_field(t, win, base, sources) else overwritten).append(t)
+            if reverted or overwritten:
+                losses.append(Loss(key, win.sig, edid, i, chain[-1], reverted, overwritten))
+    return losses, stats, scan
+
+
+def record_label(loss: Loss, scan: Scanner) -> str:
+    owner = scan.owner_names[loss.key >> 24]
+    ref = f"{owner}:{loss.key & 0xFFFFFF:06X}"
+    return f"{loss.sig} {loss.edid} [{ref}]" if loss.edid else f"{loss.sig} [{ref}]"

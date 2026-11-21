@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.0
+
+- New tool `record_conflicts`: finds record conflicts between the enabled plugins, like the conflict losers xEdit shows (new module `records.py`). For every record that two or more plugins override, the version that wins in game is compared with each earlier override, subrecord by subrecord. A change an earlier plugin made (it differs from the master's record) is lost when the winner has another value: **reverted** when the winner carries the master's original value (usually a missing patch, e.g. an old mod bringing back vanilla data over USSEP), **overwritten** when the winner has its own value (often intended). Results are grouped by loser and winner plugin, with counts per record type and example records with the lost fields. FormIDs that point to the same plugin through a different master index, lists whose items only changed order, and localized string IDs against text count as equal. Filters: `plugins` (only records these plugins touch), `signatures` (record types), `ignore` (leave plugins out), `include_official` (Bethesda's own files as losers too), `reverted_only`. It only reads files and never makes a patch.
+- `_ResourcePack.esl` counts as one of Bethesda's own files, like the `cc*` files.
+
 ## 0.13.1
 
 - `set_mod_priority` refreshes MO2 after moving a mod (closes #34). A move made through MO2's plugin API changes the order, but MO2 keeps showing the old winner of each conflicting file until the next refresh, so `file_origins`, `get_mod_conflicts` and the other checks gave old answers right after a move. `create_separator` and `create_mod_from_overwrite` refresh after placing a mod too. Enabling or disabling mods is not affected (MO2 updates that at once).

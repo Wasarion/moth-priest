@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import crashlog, loot, outputs, toollogs
+from . import crashlog, loot, outputs, records, toollogs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -33,6 +33,8 @@ log = logging.getLogger("mo2_mcp")
 MAX_WAIT = 600  # seconds one wait_for_run or wait_for_download call may block
 REFRESH_WAIT = 120  # seconds to wait for MO2 to finish a refresh
 BAD_NAME = re.compile(r'[\\/:*?"<>|]')
+OFFICIAL = re.compile(r"^(skyrim|update|dawnguard|hearthfires|dragonborn)\.esm$|^cc.*\.es[ml]$|^_resourcepack\.esl$",
+                      re.IGNORECASE)
 
 
 def _flag(state: Any, flag: Any) -> bool:
@@ -747,7 +749,7 @@ class Mo2Tools:
 
     def plugin_header(self, args: dict[str, Any]) -> Any:
         names = args.get("names")
-        official = re.compile(r"^(skyrim|update|dawnguard|hearthfires|dragonborn)\.esm$|^cc.*\.es[ml]$", re.IGNORECASE)
+        official = OFFICIAL
 
         def collect() -> tuple[list[tuple[str, str, str]], dict[str, list[str]], int, int]:
             pl = self.org.pluginList()
@@ -811,6 +813,69 @@ class Mo2Tools:
             }
         result["note"] = ("This tool only reads files; flag plugins in xEdit. Do it before starting a playthrough, not on an "
                           "existing save. xEdit (-PseudoESL) and ESLifier also check facegen and INI references.")
+        return result
+
+    def record_conflicts(self, args: dict[str, Any]) -> Any:
+        focus = {self._plugin_name(n).lower() for n in args.get("plugins") or []}
+        ignore = {self._plugin_name(n).lower() for n in args.get("ignore") or []}
+        sigs = {str(x).strip() for x in args.get("signatures") or []} or None
+        reverted_only = bool(args.get("reverted_only"))
+        max_groups = int(args.get("max_groups") or 30)
+        n_examples = int(args.get("examples") or 3)
+
+        def collect() -> list[tuple[str, str, str]]:
+            pl = self.org.pluginList()
+            active = [p for p in pl.pluginNames() if pl.state(p) == mobase.PluginState.ACTIVE]
+            return [(p, pl.origin(p), self.org.resolvePath(p)) for p in sorted(active, key=pl.priority)]
+
+        sources: list[records.Source] = []
+        origin: dict[str, str] = {}
+        unreadable: list[dict[str, str]] = []
+        for name, mod, path in self.invoke(collect, 60):
+            if name.lower() in ignore:
+                continue
+            src = records.Source(name, path, bool(OFFICIAL.match(name)))
+            why = "File not found through MO2's virtual Data folder." if not path or not os.path.isfile(path) else records.probe(src)
+            if why:
+                unreadable.append({"plugin": name, "error": why})
+                continue
+            sources.append(src)
+            origin[name] = mod
+        losses, stats, scan = records.find_losses(sources, focus or None, sigs, bool(args.get("include_official")))
+        if reverted_only:
+            losses = [x for x in losses if x.reverted]
+        groups: dict[tuple[int, int], dict[str, Any]] = {}
+        for loss in losses:
+            g = groups.setdefault((loss.loser, loss.winner), {
+                "loser": sources[loss.loser].name, "loser_mod": origin.get(sources[loss.loser].name),
+                "winner": sources[loss.winner].name, "winner_mod": origin.get(sources[loss.winner].name),
+                "records": 0, "reverted": 0, "overwritten_only": 0, "types": collections.Counter(), "examples": []})
+            g["records"] += 1
+            g["reverted" if loss.reverted else "overwritten_only"] += 1
+            g["types"][loss.sig] += 1
+            g["examples"].append(loss)
+        rows = sorted(groups.values(), key=lambda g: (-g["reverted"], -g["records"], g["loser"], g["winner"]))
+        for g in rows:
+            ex = sorted(g["examples"], key=lambda x: (not x.reverted, x.sig, x.edid))[:n_examples]
+            g["examples"] = [{"record": records.record_label(x, scan), "reverted": x.reverted,
+                              "overwritten": x.overwritten} for x in ex]
+            g["types"] = dict(g["types"].most_common())
+        result: dict[str, Any] = {
+            "plugins_compared": len(sources),
+            "records_compared": stats["records_compared"],
+            "records_with_lost_changes": len({x.key for x in losses}),
+            "pairs": len(rows),
+            "groups": rows[:max_groups],
+        }
+        if len(rows) > max_groups:
+            result["more_groups"] = len(rows) - max_groups
+        if unreadable:
+            result["unreadable"] = unreadable
+        result["note"] = ("Each group is a plugin whose changes (loser) are not kept by the plugin that wins those records in "
+                          "game (winner). 'reverted': the winner carries the master's original value, so the loser's change "
+                          "is undone - usually a missing patch. 'overwritten': the winner has its own value, which is often "
+                          "intended. Fields are subrecord types (e.g. DESC, PKID, VMAD); open the records in xEdit to see "
+                          "them. Reads files only; nothing is changed and no patch is made.")
         return result
 
     def check_outputs(self, args: dict[str, Any]) -> Any:
@@ -1578,6 +1643,16 @@ class Mo2Tools:
                  "(Bethesda's own files skipped), with a count of full plugin slots. candidates_only keeps those that can "
                  "be flagged light without changing FormIDs. Reads files only.",
                  {"names": names, "candidates_only": b}, self.plugin_header, main_thread=False, timeout=900),
+            Tool("record_conflicts", "Record conflicts between enabled plugins, like xEdit's conflict losers: for every "
+                 "record two or more plugins override, which changes of earlier plugins the winning plugin doesn't keep, "
+                 "grouped by loser and winner plugin, with the lost fields (subrecord types) and example records. "
+                 "'reverted' means the winner brings back the master's value (usually a missing patch). Filters: plugins "
+                 "(only records these touch), signatures (record types, e.g. NPC_, SPEL), ignore (leave plugins out, e.g. "
+                 "generated ones), include_official (Bethesda's files as losers too), reverted_only. Reads files only; can "
+                 "take a minute on a big load order.",
+                 {"plugins": names, "signatures": names, "ignore": names, "include_official": b, "reverted_only": b,
+                  "max_groups": {"type": "integer"}, "examples": {"type": "integer"}},
+                 self.record_conflicts, main_thread=False, timeout=900),
             Tool("check_outputs", "Is generated output out of date? For each output mod (name contains 'Output', or the "
                  "names given) made by Pandora, PGPatcher, xLODGen, TexGen or DynDOLOD: when it was made, enabled mods "
                  "with relevant files newer than it, whether the profile's lists were saved since, missing masters of "
