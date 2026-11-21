@@ -8,8 +8,12 @@ plugin made (its value differs from the master's) is "lost" when the winner has 
 - overwritten: the winner has its own, different value (often intended, sometimes not).
 
 Plugins are read directly; no MO2 dependency, so it can be tested outside Mod Organizer.
-Comparisons are byte-level with two allowances: FormIDs that point to the same master through
-a different master index count as equal, and lists whose items only changed order count as equal.
+Comparisons are byte-level with these allowances, so only real differences are reported:
+- FormIDs that point to the same plugin through a different master index count as equal;
+- lists whose items only changed order count as equal (also FormID lists in one field: KWDA, XCLR);
+- unused bytes that plugins fill with leftovers are ignored (see UNUSED);
+- positions and rotations of placed references that differ only by rounding count as equal;
+- a localized string ID against text counts as equal, and EDID and OFST are not compared.
 """
 
 from __future__ import annotations
@@ -23,9 +27,17 @@ from dataclasses import dataclass, field
 FLAG_LOCALIZED = 0x80
 FLAG_COMPRESSED = 0x40000
 FLAG_DELETED = 0x20
-SKIP_FIELDS = {"EDID"}  # editor IDs don't matter in game
+SKIP_FIELDS = {"EDID", "OFST"}  # editor IDs don't matter in game; OFST is an offset table the CK rebuilds
 LOCAL_STRINGS = {"FULL", "DESC", "SHRT", "NNAM", "ITXT", "CNAM"}  # may be a 4-byte string ID in localized plugins
-PACKED = {"KWDA"}  # one subrecord holding a list of FormIDs
+PACKED = {"KWDA", "XCLR"}  # one subrecord holding a list of FormIDs (keywords, cell regions)
+# Unused bytes the game ignores and plugins fill with leftovers: (record type or "*", field) -> (size, unused offsets).
+UNUSED: dict[tuple[str, str], tuple[int, tuple[int, ...]]] = {
+    ("*", "CTDA"): (32, (1, 2, 3, 10, 11)),                      # condition: after the operator, after the function
+    ("CELL", "XCLC"): (12, (9, 10, 11)),                         # grid: after the land flags
+    ("CELL", "XCLL"): (92, (3, 7, 11, 43, 47, 51, 55, 59, 63, 67, 75)),  # lighting: the 4th byte of every colour
+    ("NPC_", "DNAM"): (52, (42, 43, 49, 50, 51)),                # player skills: padding
+    ("WEAP", "CRDT"): (24, (2, 3, 9, 10, 11, 12, 13, 14, 15, 20, 21, 22, 23)),  # critical data: padding
+}
 
 
 @dataclass
@@ -142,6 +154,32 @@ class Scanner:
         return out
 
 
+PLACED = {"REFR", "ACHR", "PGRE", "PHZD", "PARW", "PBAR", "PBEA", "PCON", "PFLA", "PMIS"}  # placed references
+
+
+def _close_floats(a: bytes, b: bytes, tolerance: float = 0.01) -> bool:
+    """Same position and rotation, give or take rounding (xEdit-saved files often differ in the last digits)."""
+    if len(a) != 24 or len(b) != 24:
+        return False
+    return all(abs(x - y) <= tolerance for x, y in zip(struct.unpack("<6f", a), struct.unpack("<6f", b)))
+
+
+def _clean(sig: str, t: str, values: list[bytes]) -> list[bytes]:
+    rule = UNUSED.get((sig, t)) or UNUSED.get(("*", t))
+    if not rule:
+        return values
+    size, unused = rule
+    out = []
+    for v in values:
+        if len(v) == size:
+            b = bytearray(v)
+            for k in unused:
+                b[k] = 0
+            v = bytes(b)
+        out.append(v)
+    return out
+
+
 def _same(a: bytes, am: list[str], b: bytes, bm: list[str]) -> bool:
     """Equal, allowing FormID master bytes that differ but name the same plugin."""
     if a == b:
@@ -172,6 +210,13 @@ def same_field(t: str, a: Version | None, b: Version | None, sources: list[Sourc
     va = a.fields.get(t, []) if a else []
     vb = b.fields.get(t, []) if b else []
     if va == vb:
+        return True
+    either = a or b
+    sig = either.sig if either else ""
+    va, vb = _clean(sig, t, va), _clean(sig, t, vb)
+    if va == vb:
+        return True
+    if t == "DATA" and sig in PLACED and len(va) == len(vb) == 1 and _close_floats(va[0], vb[0]):
         return True
     am = sources[a.plugin].masters if a else []
     bm = sources[b.plugin].masters if b else []

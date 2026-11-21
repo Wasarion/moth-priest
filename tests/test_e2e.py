@@ -473,15 +473,24 @@ def client():
         add_plugin("Base.esm", rec_plugin([], [
             (b"NPC_", 0x00000100, [(b"EDID", z("Guard")), (b"DESC", z("old")), (b"PKID", fid(0x00000900))]),
             (b"SPEL", 0x00000200, [(b"EDID", z("Fire")), (b"DESC", z("a")), (b"EFID", fid(0x00000901))]),
-            (b"NPC_", 0x00000300, [(b"EDID", z("Smith")), (b"KWDA", fid(0x00000910) + fid(0x00000911))])]))
+            (b"NPC_", 0x00000300, [(b"EDID", z("Smith")), (b"KWDA", fid(0x00000910) + fid(0x00000911))]),
+            (b"CELL", 0x00000400, [(b"XCLC", struct.pack("<iiB", 7, 7, 0) + b"\xfd\x53\x00"),
+                                   (b"XCLR", fid(0x00000920) + fid(0x00000921)), (b"XCLW", struct.pack("<f", 0.0))]),
+            (b"REFR", 0x00000500, [(b"XSCL", struct.pack("<f", 1.0)), (b"DATA", struct.pack("<6f", 100, 200, 300, 0, 0, 1.5))])]))
         add_plugin("Fix.esp", rec_plugin(base, [
             (b"NPC_", 0x00000100, [(b"EDID", z("Guard")), (b"DESC", z("fixed")), (b"PKID", fid(0x00000900))]),
             (b"SPEL", 0x00000200, [(b"EDID", z("Fire")), (b"DESC", z("a")), (b"EFID", fid(0x00000902))]),
             (b"NPC_", 0x00000300, [(b"EDID", z("Smith")), (b"KWDA", fid(0x00000910) + fid(0x01000800)),
-                                   (b"CNTO", fid(0x01000801) + struct.pack("<i", 1))])]), base)
+                                   (b"CNTO", fid(0x01000801) + struct.pack("<i", 1))]),
+            (b"CELL", 0x00000400, [(b"XCLC", struct.pack("<iiB", 7, 7, 0) + b"\x11\xb5\xa7"),
+                                   (b"XCLR", fid(0x00000921) + fid(0x00000920)), (b"XCLW", struct.pack("<f", -50.0))]),
+            (b"REFR", 0x00000500, [(b"XSCL", struct.pack("<f", 1.2)), (b"DATA", struct.pack("<6f", 100.001, 200, 300, 0, 0, 1.5))])]), base)
         add_plugin("Old.esp", rec_plugin(base, [
             (b"NPC_", 0x00000100, [(b"EDID", z("Guard2")), (b"DESC", z("old")), (b"PKID", fid(0x00000900)), (b"PKID", fid(0x00000999))]),
-            (b"SPEL", 0x00000200, [(b"EDID", z("Fire")), (b"DESC", z("b")), (b"EFID", fid(0x00000903))])]), base)
+            (b"SPEL", 0x00000200, [(b"EDID", z("Fire")), (b"DESC", z("b")), (b"EFID", fid(0x00000903))]),
+            (b"CELL", 0x00000400, [(b"XCLC", struct.pack("<iiB", 7, 7, 0) + b"\xc3\x91\x71"),
+                                   (b"XCLR", fid(0x00000920) + fid(0x00000921)), (b"XCLW", struct.pack("<f", 0.0))]),
+            (b"REFR", 0x00000500, [(b"XSCL", struct.pack("<f", 1.0)), (b"DATA", struct.pack("<6f", 100, 200, 300.004, 0, 0, 1.5))])]), base)
         add_plugin("Other.esm", rec_plugin(base, []), base)
         add_plugin("Win.esp", rec_plugin(base + ["Other.esm", "Fix.esp"], [
             (b"NPC_", 0x00000300, [(b"EDID", z("Smith")), (b"KWDA", fid(0x02000800) + fid(0x00000910)),
@@ -490,15 +499,19 @@ def client():
         pairs = {(g["loser"], g["winner"]): g for g in r["groups"]}
         g = pairs.get(("Fix.esp", "Old.esp"), {})
         check("record_conflicts: reverted and overwritten changes of the loser",
-              not e and g.get("records")==2 and g.get("reverted")==1 and g.get("overwritten_only")==1
-              and g.get("types")=={"NPC_":1,"SPEL":1}
-              and g["examples"][0]=={"record":"NPC_ Guard [base.esm:000100]","reverted":["DESC"],"overwritten":[]}
-              and g["examples"][1]=={"record":"SPEL Fire [base.esm:000200]","reverted":[],"overwritten":["EFID"]})
+              not e and g.get("records")==4 and g.get("reverted")==3 and g.get("overwritten_only")==1
+              and g.get("types")=={"NPC_":1,"SPEL":1,"CELL":1,"REFR":1}
+              and g["examples"][:2]==[{"record":"CELL [base.esm:000400]","reverted":["XCLW"],"overwritten":[]},
+                                      {"record":"NPC_ Guard [base.esm:000100]","reverted":["DESC"],"overwritten":[]}])
+        e,t = call("record_conflicts", {"examples":5}); g = {(x["loser"], x["winner"]): x for x in json.loads(t)["groups"]}[("Fix.esp","Old.esp")]
+        check("record_conflicts ignores unused bytes, reordered regions and rounding; reports the real change",
+              {"record":"REFR [base.esm:000500]","reverted":["XSCL"],"overwritten":[]} in g["examples"]
+              and {"record":"SPEL Fire [base.esm:000200]","reverted":[],"overwritten":["EFID"]} in g["examples"])
         check("record_conflicts: FormIDs through another master index and reordered lists are not losses",
-              ("Fix.esp", "Win.esp") not in pairs and r["records_compared"]>=3)
+              ("Fix.esp", "Win.esp") not in pairs and r["records_compared"]>=5)
         check("record_conflicts: unreadable plugins listed", any(x["plugin"]=="Broken.esp" for x in r.get("unreadable", [])))
         e,t = call("record_conflicts", {"reverted_only":True}); g = {(x["loser"], x["winner"]): x for x in json.loads(t)["groups"]}[("Fix.esp","Old.esp")]
-        check("record_conflicts reverted_only", g["records"]==1 and g["types"]=={"NPC_":1})
+        check("record_conflicts reverted_only", g["records"]==3 and "SPEL" not in g["types"])
         e,t = call("record_conflicts", {"signatures":["SPEL"]}); r=json.loads(t)
         check("record_conflicts signatures filter", [x["types"] for x in r["groups"]]==[{"SPEL":1}])
         e,t = call("record_conflicts", {"plugins":["win.esp"]}); r=json.loads(t)

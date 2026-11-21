@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.1
+
+- `record_conflicts` reports far less noise. The first live run (370 plugins, about 8 seconds) listed 16,340 records with lost changes, most of them not real. Now ignored: unused bytes the game skips and plugins fill with leftovers (condition padding, cell grid flags, the 4th byte of cell lighting colours, NPC skill and weapon critical-data padding), cell region lists (XCLR) that only changed order, and positions/rotations of placed references that differ only by rounding (under 0.01). About 7,500 records remain, real conflicts such as landscape, water, sounds, object bounds and NPC records.
+
 ## 0.14.0
 
 - New tool `record_conflicts`: finds record conflicts between the enabled plugins, like the conflict losers xEdit shows (new module `records.py`). For every record that two or more plugins override, the version that wins in game is compared with each earlier override, subrecord by subrecord. A change an earlier plugin made (it differs from the master's record) is lost when the winner has another value: **reverted** when the winner carries the master's original value (usually a missing patch, e.g. an old mod bringing back vanilla data over USSEP), **overwritten** when the winner has its own value (often intended). Results are grouped by loser and winner plugin, with counts per record type and example records with the lost fields. FormIDs that point to the same plugin through a different master index, lists whose items only changed order, and localized string IDs against text count as equal. Filters: `plugins` (only records these plugins touch), `signatures` (record types), `ignore` (leave plugins out), `include_official` (Bethesda's own files as losers too), `reverted_only`. It only reads files and never makes a patch.
