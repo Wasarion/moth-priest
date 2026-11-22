@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import assets, crashlog, loot, outputs, records, toollogs, vfs
+from . import assets, crashlog, loot, nif, outputs, records, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -368,6 +368,73 @@ class Mo2Tools:
         if index.unreadable:
             result["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
                                              for u in index.unreadable]
+        return result
+
+    def inspect_nif(self, args: dict[str, Any]) -> Any:
+        rel = vfs.norm(str(args["path"]))
+        if not rel.startswith("meshes\\"):
+            rel = "meshes\\" + rel
+        inp = self.invoke(self._vfs_input, 60)
+        index = vfs.build(inp)
+        sources = index.files.get(rel)
+        if not sources:
+            raise ToolError(f"'{rel}' is not in the virtual Data folder (loose files and BSAs).")
+        src = sources[0]
+        wanted = str(args.get("source") or "").lower()
+        if wanted:
+            picks = [x for x in sources if x.owner.lower() == wanted
+                     or (x.archive and os.path.basename(x.archive).lower() == wanted)]
+            if not picks:
+                raise ToolError(f"No source '{args['source']}' for '{rel}'. Sources: {', '.join(x.owner for x in sources)}.")
+            src = picks[0]
+        try:
+            mesh = nif.read(vfs.read(inp, rel, src))
+        except (OSError, KeyError, ValueError) as e:
+            raise ToolError(f"Could not read '{rel}' from {src.owner}: {e}")
+
+        def texture(t: nif.TexSlot) -> dict[str, Any]:
+            path = assets.asset_path(t.path.encode("cp1252", "replace"), "textures")
+            win = index.files.get(path)
+            return {"slot": t.slot, "path": path, "status": win[0].owner if win else "missing"}
+
+        by_block: dict[int, list[nif.TexSlot]] = {}
+        for t in mesh.textures:
+            by_block.setdefault(t.block, []).append(t)
+        used: set[int] = set()
+        shaders = []
+        for sh in mesh.shaders:
+            holder = sh.block if sh.kind == "effect" else sh.texture_set  # the block that holds this shader's textures
+            own = by_block.get(holder, []) if holder is not None else []
+            if holder is not None:
+                used.add(holder)
+            shaders.append({"block": sh.block, "kind": sh.kind, "name": sh.name, "type": sh.shader_type,
+                            "flags": sh.flags, "textures": [texture(t) for t in own]})
+        other = [texture(t) for b, ts in by_block.items() if b not in used for t in ts]
+        paths = [t["path"] for s in shaders for t in s["textures"]] + [t["path"] for t in other]
+        markers = []
+        if any(p.startswith("textures\\pbr\\") for p in paths):
+            markers.append("PBR textures (textures\\pbr\\)")
+        for s, sh in zip(shaders, mesh.shaders):
+            if "environment_map" in sh.flags and any(t["slot"] == "envmask" for t in s["textures"]):
+                markers.append(f"block {sh.block}: environment map + mask (a complex material if the mask has alpha)")
+            if {"parallax", "parallax_occlusion"} & set(sh.flags) or any(t["slot"] == "parallax" for t in s["textures"]):
+                markers.append(f"block {sh.block}: parallax")
+        fmt = ("Skyrim SE (BS 100)" if mesh.bs_version == 100 else
+               f"Skyrim LE (BS {mesh.bs_version}) - convert it for SE, e.g. with Cathedral Assets Optimizer")
+        result: dict[str, Any] = {
+            "path": rel,
+            "from": {"kind": src.kind, "owner": src.owner, "archive": os.path.basename(src.archive) if src.archive else None},
+            "format": fmt,
+            "blocks": len(mesh.blocks),
+            "block_types": dict(collections.Counter(mesh.blocks).most_common()),
+            "shapes": [mesh.names[i] for i, t in enumerate(mesh.blocks) if t in nif.SHAPES and i in mesh.names],
+            "shaders": shaders,
+        }
+        if other:
+            result["other_textures"] = other
+        result["markers"] = markers
+        if len(sources) > 1:
+            result["other_sources"] = [x.owner for x in sources if x is not src]
         return result
 
     def get_mod_conflicts(self, args: dict[str, Any]) -> Any:
@@ -944,8 +1011,11 @@ class Mo2Tools:
         max_groups = max(1, int(args.get("max_groups") or 30))
         n_examples = max(1, int(args.get("examples") or 5))
         sources, origin, unreadable = self._plugin_sources()
-        index = vfs.build(self.invoke(self._vfs_input, 60))
+        inp = self.invoke(self._vfs_input, 60)
+        index = vfs.build(inp)
         asks, official, damaged = assets.wanted_assets(sources)
+        meshes = {a.path for a in asks if a.path.endswith(".nif") and not assets.allowed(a.path)
+                  and (not focus or sources[a.plugin].name.lower() in focus)}
         unreadable += [{"plugin": name, "error": f"{n} record(s) could not be read (damaged data); the rest was checked."}
                        for name, n in damaged.items()]
         asks = [a for a in asks if (include_official or not sources[a.plugin].official)
@@ -981,9 +1051,49 @@ class Mo2Tools:
         if index.unreadable:
             result["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
                                              for u in index.unreadable]
+        if args.get("nif_textures", True):
+            cache: dict[str, dict[str, Any]] = {}
+            # the base game's archives, and those of Bethesda's plugins (Creation Club)
+            game = {n.lower() for n in vfs.game_archives(inp.game_ini)} | {p.lower() for p in inp.plugins if OFFICIAL.match(p)}
+
+            def read_nif(p: str, src: vfs.Source) -> bytes:
+                return vfs.read(inp, p, src, cache)
+
+            textures, bad_nifs = assets.nif_textures(meshes, index, read_nif, game, include_official)
+            ngroups: dict[str, dict[str, Any]] = {}
+            n_missing = n_vanilla = 0
+            for mesh_path, (owner, slots) in textures.items():
+                base: set[str] | None = None
+                for slot, tex in slots:
+                    if tex in index.files or assets.allowed(tex):
+                        continue
+                    if base is None:
+                        base = assets.base_copy_textures(mesh_path, index, read_nif, game)
+                    if tex in base:
+                        n_vanilla += 1  # inherited from the base game's own mesh
+                        continue
+                    n_missing += 1
+                    g = ngroups.setdefault(owner, {"mod": owner, "nifs": set(), "missing": 0, "files": set(), "examples": []})
+                    g["nifs"].add(mesh_path)
+                    g["missing"] += 1
+                    g["files"].add(tex)
+                    if len(g["examples"]) < n_examples:
+                        g["examples"].append({"nif": mesh_path, "slot": slot, "path": tex})
+            nrows = sorted(ngroups.values(), key=lambda g: (-g["missing"], g["mod"]))
+            for g in nrows:
+                g["nifs"], g["files"] = len(g["nifs"]), len(g["files"])
+            section: dict[str, Any] = {"nifs_read": len(textures), "missing": n_missing, "vanilla_missing": n_vanilla,
+                                       "groups": nrows[:max_groups]}
+            if len(nrows) > max_groups:
+                section["more_groups"] = len(nrows) - max_groups
+            if bad_nifs:
+                section["unreadable_nifs"] = bad_nifs
+            result["nif_textures"] = section
         result["note"] = ("Meshes and textures that the winning version of a record asks for and that no loose file or BSA "
                           "provides, grouped by the plugin that wins the record ('missing': record fields, 'files': different files). vanilla_missing: missing paths Bethesda's own "
-                          "plugins ask for too (counted, not listed). Textures inside NIF files are not checked yet. Look a record "
+                          "plugins ask for too (counted, not listed). nif_textures: textures named inside the winning copy of each mesh "
+                          "those records use, grouped by the mod that ships the mesh (meshes from the game's own archives "
+                          "are skipped unless include_official). Look a record "
                           "up in xEdit by its FormID, or in game with DevBench. Reads files only.")
         return result
 
@@ -1725,6 +1835,11 @@ class Mo2Tools:
                  "case or slashes; * and ? work as a glob, e.g. 'meshes/clutter/*.nif'.",
                  {"path": {"type": "string"}, "max": {"type": "integer"}}, self.file_winner, required=["path"],
                  main_thread=False, timeout=300),
+            Tool("inspect_nif", "Look inside a mesh (.nif), loose or in a BSA: format (SE or LE), block types, shape names, "
+                 "each shader with its type and main flags, and every texture it uses with the mod that provides it or "
+                 "'missing'; markers for PBR, parallax and environment-map meshes. 'source' reads another mod's or "
+                 "archive's copy instead of the winner. Reads only.",
+                 {"path": s, "source": s}, self.inspect_nif, required=["path"], main_thread=False, timeout=120),
             Tool("file_origins", "Which mod wins a file in the virtual Data folder, and which mods it overrides. Path relative to Data, e.g. 'meshes/x.nif'.",
                  {"path": s}, self.file_origins, ["path"]),
             Tool("get_mod_conflicts", "Loose-file conflicts of one enabled mod: which mods it overrides and which override it, with example files.",
@@ -1763,7 +1878,8 @@ class Mo2Tools:
                  "grouped by the plugin that wins it, with example records (FormID, type, EditorID) and paths. Paths "
                  "Bethesda's own plugins also ask for are only counted. Filters: plugins (only records these win), "
                  "include_official. Reads files only; can take a minute.",
-                 {"plugins": names, "include_official": b, "max_groups": {"type": "integer"}, "examples": {"type": "integer"}},
+                 {"plugins": names, "include_official": b, "nif_textures": b, "max_groups": {"type": "integer"},
+                  "examples": {"type": "integer"}},
                  self.missing_assets, main_thread=False, timeout=900),
             Tool("record_conflicts", "Record conflicts between enabled plugins, like xEdit's conflict losers: for every "
                  "record two or more plugins override, which changes of earlier plugins the winning plugin doesn't keep, "

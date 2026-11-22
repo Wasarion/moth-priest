@@ -105,9 +105,12 @@ def read_file(path: str, entry: BsaEntry) -> bytes:
         raw = raw[1 + raw[0]:]
     if not entry.compressed:
         return raw
-    (original,) = struct.unpack_from("<I", raw, 0)
-    body = raw[4:]
-    data = lz4.frame_decompress(body) if head.version == 105 else zlib.decompress(body)
+    try:
+        (original,) = struct.unpack_from("<I", raw, 0)
+        body = raw[4:]
+        data = lz4.frame_decompress(body) if head.version == 105 else zlib.decompress(body)
+    except (struct.error, zlib.error, IndexError) as e:
+        raise ValueError(f"BSA: {entry.path} is damaged ({e})") from e
     if len(data) != original:
         raise ValueError(f"BSA: {entry.path} unpacked to {len(data)} bytes, expected {original}")
     return data

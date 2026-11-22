@@ -159,3 +159,19 @@ def build(inp: VfsInput) -> Vfs:
     for sources in files.values():
         sources.reverse()
     return out
+
+
+def read(inp: VfsInput, rel: str, src: Source, cache: dict[str, dict[str, bsa.BsaEntry]] | None = None) -> bytes:
+    """The bytes of one source of a file: a loose file, or the file inside its archive.
+    cache (archive path -> its index by path) saves re-reading an archive's index for many files."""
+    if src.kind == "bsa":
+        assert src.archive is not None
+        entries = cache.get(src.archive) if cache is not None else None
+        if entries is None:
+            entries = {e.path: e for e in bsa.read_index(src.archive)}
+            if cache is not None:
+                cache[src.archive] = entries
+        return bsa.read_file(src.archive, entries[rel])
+    folder = {"overwrite": inp.overwrite, "data": inp.data_dir}.get(src.kind) or dict(inp.mods)[src.owner]
+    with open(os.path.join(folder, *rel.split("\\")), "rb") as f:
+        return f.read()

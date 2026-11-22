@@ -79,3 +79,45 @@ def make_plugin(path, masters, recs, flags=0):
     with open(path, "wb") as f:
         f.write(data)
     return path
+
+
+def _sized(s: str) -> bytes:
+    b = s.encode("cp1252")
+    return struct.pack("<I", len(b)) + b
+
+
+def make_nif(blocks, bs_version=100, strings=()):
+    """A minimal Skyrim NIF: header, the given (type name, block bytes) blocks, a one-root footer."""
+    types: list[str] = []
+    for t, _ in blocks:
+        if t not in types:
+            types.append(t)
+    out = b"Gamebryo File Format, Version 20.2.0.7\n"
+    out += struct.pack("<IBII", 0x14020007, 1, 12, len(blocks))
+    out += struct.pack("<I", bs_version) + b"\x00" * 3  # author, process script, export script: empty
+    out += struct.pack("<H", len(types)) + b"".join(_sized(t) for t in types)
+    out += b"".join(struct.pack("<H", types.index(t)) for t, _ in blocks)
+    out += b"".join(struct.pack("<I", len(b)) for _, b in blocks)
+    out += struct.pack("<II", len(strings), max((len(s) for s in strings), default=0)) + b"".join(_sized(s) for s in strings)
+    out += struct.pack("<I", 0)  # groups
+    out += b"".join(b for _, b in blocks)
+    return out + struct.pack("<Ii", 1, 0)
+
+
+def nif_texture_set(paths):
+    return struct.pack("<I", len(paths)) + b"".join(_sized(p) for p in paths)
+
+
+def nif_effect_shader(source, greyscale, name=-1):
+    return (struct.pack("<iIiII", name, 0, -1, 0, 0) + struct.pack("<4f", 0, 0, 1, 1) + _sized(source)
+            + bytes(4) + struct.pack("<4f", 0, 0, 0, 0) + struct.pack("<4f", 1, 1, 1, 1) + struct.pack("<2f", 1, 0)
+            + _sized(greyscale))
+
+
+def nif_lighting_shader(shader_type, flags1, flags2, texture_set, name=-1):
+    return (struct.pack("<IiIi", shader_type, name, 0, -1) + struct.pack("<II", flags1, flags2)
+            + struct.pack("<4f", 0, 0, 1, 1) + struct.pack("<i", texture_set) + bytes(60))
+
+
+def nif_shape(name):
+    return struct.pack("<i", name) + bytes(40)

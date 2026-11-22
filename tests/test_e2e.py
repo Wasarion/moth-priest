@@ -254,6 +254,13 @@ def pure_tests():
     blob = bytearray(open(p105, "rb").read()); _st.pack_into("<I", blob, 20, 0xFFFFFFFF)  # absurd file count
     open(junk, "wb").write(bytes(blob))
     check("bsa absurd header is ValueError", raises(ValueError, bsa.read_index, junk))
+    p104bad = os.path.join(d, "bad104.bsa")
+    make_bsa(p104bad, {"scripts\\s.pex": b"PEX!" * 50}, compress=True, version=104)
+    raw = bytearray(open(p104bad, "rb").read()); e104 = bsa.read_index(p104bad)[0]
+    raw[e104.offset + 6:e104.offset + 12] = b"\xff" * 6; open(p104bad, "wb").write(bytes(raw))  # break the zlib stream
+    check("bsa damaged zlib entry is ValueError", raises(ValueError, bsa.read_file, p104bad, e104))
+    check("bsa compressed entry shorter than 4 bytes is ValueError",
+          raises(ValueError, bsa.read_file, p104bad, bsa.BsaEntry(e104.path, 2, e104.offset, True)))
     open(junk, "wb").write(open(p105, "rb").read()[:-3])  # data area cut short (partial download)
     check("bsa truncated data area", raises(ValueError, bsa.read_index, junk))
     # -- virtual Data folder --
@@ -329,6 +336,34 @@ def pure_tests():
     check("assets compressed record", any(a.path == "meshes\\packed.nif" for a in asks))
     check("assets official paths", {"meshes\\a.nif", "meshes\\packed.nif"} <= official and "meshes\\b.nif" not in official)
     check("assets skipped types", not any("ref.nif" in a.path for a in asks) and "meshes\\ref.nif" not in official)
+    # -- NIF --
+    from mo2_mcp import nif
+    from fixtures import make_nif, nif_texture_set, nif_effect_shader
+    slots = ["textures\\a_d.dds", "textures\\a_n.dds"] + [""] * 6
+    n1 = make_nif([("NiNode", bytes(8)), ("BSShaderTextureSet", nif_texture_set(slots))])
+    r = nif.read(n1)
+    check("nif texture set", r.blocks == ["NiNode", "BSShaderTextureSet"] and r.bs_version == 100
+          and [(t.block, t.kind, t.slot, t.path) for t in r.textures] == [(1, "set", "diffuse", "textures\\a_d.dds"), (1, "set", "normal", "textures\\a_n.dds")])
+    r = nif.read(make_nif([("BSEffectShaderProperty", nif_effect_shader("textures\\fx\\a.dds", "textures\\fx\\g.dds"))]))
+    check("nif effect shader", [(t.kind, t.slot, t.path) for t in r.textures] == [("effect", "source", "textures\\fx\\a.dds"), ("effect", "greyscale", "textures\\fx\\g.dds")])
+    from fixtures import nif_lighting_shader, nif_shape
+    r = nif.read(make_nif([("BSTriShape", nif_shape(0)), ("BSLightingShaderProperty", nif_lighting_shader(1, 0x81, 0x10, 2, name=0)),
+                           ("BSShaderTextureSet", nif_texture_set(slots)),
+                           ("BSEffectShaderProperty", nif_effect_shader("textures\\fx\\a.dds", ""))], strings=["Plate"]))
+    sh = r.shaders[0] if r.shaders else None
+    check("nif lighting shader", sh is not None and (sh.block, sh.kind, sh.name, sh.shader_type, sh.texture_set) == (1, "lighting", "Plate", "EnvironmentMap", 2)
+          and {"specular", "environment_map", "double_sided"} <= set(sh.flags) and "parallax" not in sh.flags)
+    check("nif effect shader block", len(r.shaders) == 2 and (r.shaders[1].kind, r.shaders[1].shader_type, r.shaders[1].texture_set) == ("effect", None, None))
+    check("nif shape names", r.names == {0: "Plate", 1: "Plate"})
+    check("nif fallout 4 refused", raises(nif.NifError, nif.read, make_nif([("NiNode", bytes(8))], bs_version=130)))
+    check("nif bs 82 (early LE)", nif.read(make_nif([("BSShaderTextureSet", nif_texture_set(slots))], bs_version=82)).bs_version == 82)
+    check("asset_path cuts absolute and build paths at the folder",
+          assets.asset_path(b"c:\\work\\export\\textures (sse)\\textures\\cubemaps\\a_e.dds\0", "textures") == "textures\\cubemaps\\a_e.dds"
+          and assets.asset_path(b"skyrimhd\\build\\pc\\data\\textures\\dlc01\\p.dds\0", "textures") == "textures\\dlc01\\p.dds"
+          and assets.asset_path(b"landscape\\textures\\x.dds\0", "textures") == "textures\\landscape\\textures\\x.dds")
+    check("nif le header", nif.read(make_nif([("BSShaderTextureSet", nif_texture_set(slots))], bs_version=83)).bs_version == 83)
+    check("nif truncated", raises(nif.NifError, nif.read, n1[:-10]) and raises(nif.NifError, nif.read, b"not a nif")
+          and raises(ValueError, nif.read, n1[:60]))
     pbad = make_plugin(os.path.join(pd, "Bad.esp"), ["Base.esm"], [
         ("STAT", 0x01000900, [("EDID", z("Fine")), ("MODL", z("fine.nif"))], 0),
         ("STAT", 0x01000901, [("EDID", z("Damaged")), ("MODL", z("damaged.nif"))], 0x40000)])
@@ -352,7 +387,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 34 tools", len(names)==34)
+        check("tools/list has 35 tools", len(names)==35)
         e,t = call("get_status"); s=json.loads(t)
         check("get_status counts", not e and s["mods"]=={"total":4,"enabled":3,"separators":2} and s["plugins"]["enabled"]==3)
         e,t = call("list_mods", {"separator":"Fixes"}); print(t)
@@ -883,6 +918,36 @@ def client():
               and r["matches"][1]["winner"]["owner"]=="Bwin.esp")
         e,t = call("file_winner", {"path": "meshes/none.nif"}); r=json.loads(t)
         check("file_winner missing", not e and r["matches"]==[])
+        # -- inspect_nif --
+        from fixtures import make_nif as _nif, nif_texture_set as _ts, nif_lighting_shader as _ls, nif_shape as _sh
+        def mesh(diffuse, bs=100):
+            return _nif([("BSFadeNode", _sh(0)), ("BSTriShape", _sh(1)), ("BSLightingShaderProperty", _ls(1, 0x81, 0, 3)),
+                         ("BSShaderTextureSet", _ts([diffuse, "textures\\test\\gone_n.dds", "", "", "", "textures\\test\\present_m.dds", "", ""]))],
+                        bs_version=bs, strings=["Root", "Plate01"])
+        sse = os.path.join(mods_root, "SSE Engine Fixes")
+        os.makedirs(os.path.join(sse, "meshes", "test"), exist_ok=True); os.makedirs(os.path.join(sse, "textures", "test"), exist_ok=True)
+        open(os.path.join(sse, "meshes", "test", "n.nif"), "wb").write(mesh("textures\\test\\present_d.dds"))
+        open(os.path.join(sse, "meshes", "test", "le.nif"), "wb").write(mesh("textures\\test\\present_d.dds", bs=83))
+        for t in ("present_d.dds", "present_m.dds"): open(os.path.join(sse, "textures", "test", t), "wb").write(b"DDS ")
+        _mk(os.path.join(mods_root, "SKSE", "Nwin.bsa"), {"meshes\\test\\n.nif": mesh("textures\\test\\bsa_d.dds"),
+                                                          "meshes\\test\\onlybsa.nif": mesh("textures\\test\\present_d.dds")}, compress=True)
+        org.pl.order.append("Nwin.esp"); org.pl.st["Nwin.esp"] = mobase.PluginState.ACTIVE
+        e,t = call("inspect_nif", {"path": "Meshes/Test/N.NIF"}); r = json.loads(t) if not e else {}
+        sh = r.get("shaders", [{}])[0]
+        check("inspect_nif loose winner, shader and texture status", not e and r["from"]["owner"]=="SSE Engine Fixes"
+              and r["format"].startswith("Skyrim SE") and r["shapes"]==["Plate01"] and sh.get("type")=="EnvironmentMap"
+              and [(x["slot"], x["status"]) for x in sh["textures"]]==[("diffuse","SSE Engine Fixes"),("normal","missing"),("envmask","SSE Engine Fixes")]
+              and any("environment map" in m for m in r["markers"]))
+        e,t = call("inspect_nif", {"path": "test\\n.nif", "source": "Nwin.esp"}); r = json.loads(t) if not e else {}
+        check("inspect_nif reads a chosen source inside a compressed BSA", not e and r["from"]["archive"]=="Nwin.bsa"
+              and r["shaders"][0]["textures"][0]["path"]=="textures\\test\\bsa_d.dds")
+        e,t = call("inspect_nif", {"path": "meshes/test/onlybsa.nif"}); r = json.loads(t) if not e else {}
+        check("inspect_nif mesh only in a BSA", not e and r["from"]["kind"]=="bsa")
+        e,t = call("inspect_nif", {"path": "meshes/test/le.nif"})
+        check("inspect_nif says LE format", not e and json.loads(t)["format"].startswith("Skyrim LE"))
+        e,t = call("inspect_nif", {"path": "meshes/test/none.nif"})
+        check("inspect_nif missing mesh is an error", e)
+        org.pl.order.remove("Nwin.esp"); del org.pl.st["Nwin.esp"]
         # -- missing_assets (records asking for files nothing provides) --
         from fixtures import make_plugin as _mp
         def zs(s): return s.encode() + b"\0"
@@ -893,7 +958,25 @@ def client():
             ("STAT", 0x01000801, [("EDID", zs("InBsa")), ("MODL", zs("Meshes/Test/Y.nif"))], 0),
             ("STAT", 0x01000802, [("EDID", zs("Nobody")), ("MODL", zs("nobody.nif"))], 0),
             ("STAT", 0x01000803, [("EDID", zs("Vanilla")), ("MODL", zs("vanillamissing.nif"))], 0),
-            ("STAT", 0x01000804, [("EDID", zs("Lod")), ("MODL", zs("lod\\x.nif"))], 0)])
+            ("STAT", 0x01000804, [("EDID", zs("Lod")), ("MODL", zs("lod\\x.nif"))], 0),
+            ("STAT", 0x01000805, [("EDID", zs("Tex")), ("MODL", zs("test\\tex.nif"))], 0),
+            ("STAT", 0x01000806, [("EDID", zs("Broken")), ("MODL", zs("test\\broken.nif"))], 0),
+            ("STAT", 0x01000807, [("EDID", zs("Van")), ("MODL", zs("test\\van.nif"))], 0),
+            ("STAT", 0x01000808, [("EDID", zs("Cc")), ("MODL", zs("test\\cc.nif"))], 0),
+            ("STAT", 0x01000809, [("EDID", zs("Inh")), ("MODL", zs("test\\inh.nif"))], 0),
+            ("STAT", 0x0100080A, [("EDID", zs("Skin")), ("MODL", zs("test\\skin.nif"))], 0)])
+        open(os.path.join(sse, "meshes", "test", "skin.nif"), "wb").write(_nif([("BSTriShape", _sh(-1)),
+            ("BSLightingShaderProperty", _ls(5, 0x2, 0, 2)), ("BSShaderTextureSet", _ts(["textures\\actors\\skin_gone.dds"]))]))
+        open(os.path.join(sse, "meshes", "test", "tex.nif"), "wb").write(_nif([("BSShaderTextureSet", _ts(
+            ["textures\\test\\present_d.dds", "textures\\nope_n.dds", "", "", "", "Data/Textures/Test/Present_M.dds", "textures\\lod\\x.dds", ""]))]))
+        open(os.path.join(sse, "meshes", "test", "broken.nif"), "wb").write(b"Gamebryo File Format, Version 20.2.0.7\n" + bytes(9))
+        gd = os.path.join(tmp, "gamedata"); os.makedirs(gd, exist_ok=True)
+        inh = _nif([("BSShaderTextureSet", _ts(["textures\\inherited_gone.dds"]))])
+        _mk(os.path.join(gd, "Skyrim - Meshes0.bsa"), {"meshes\\test\\van.nif": _nif([("BSShaderTextureSet", _ts(["textures\\vanilla_gone.dds"]))]),
+                                                       "meshes\\test\\inh.nif": inh})
+        open(os.path.join(sse, "meshes", "test", "inh.nif"), "wb").write(inh)
+        _mk(os.path.join(gd, "ccTest.bsa"), {"meshes\\test\\cc.nif": _nif([("BSShaderTextureSet", _ts(["textures\\cc_gone.dds"]))])})
+        org.pl.order.append("ccTest.esl"); org.pl.st["ccTest.esl"] = mobase.PluginState.ACTIVE
         add_plugin("Assets.esp", open(src, "rb").read(), ["Skyrim.esm"])
         e,t = call("missing_assets"); r=json.loads(t)
         g = r["groups"][0] if r.get("groups") else {}
@@ -908,13 +991,29 @@ def client():
         org.pl.offthread = 0
         e,t = call("missing_assets", {"plugins":["Fix.esp"]}); r=json.loads(t)
         check("missing_assets plugins filter", not e and r["groups"]==[] and r["missing"]==0)
+        e,t = call("missing_assets"); nt = json.loads(t).get("nif_textures", {}) if not e else {}
+        g = nt.get("groups", [{}])[0] if nt.get("groups") else {}
+        check("missing_assets: missing textures inside meshes, by the mod that ships the mesh",
+              not e and nt.get("missing")==1 and len(nt["groups"])==1 and g.get("mod")=="SSE Engine Fixes" and g.get("nifs")==1
+              and g.get("examples")==[{"nif":"meshes\\test\\tex.nif","slot":"normal","path":"textures\\nope_n.dds"}])
+        check("missing_assets: unreadable meshes listed, base-game meshes skipped",
+              "meshes\\test\\broken.nif" in [x["nif"] for x in nt.get("unreadable_nifs", [])]
+              and "meshes\\test\\van.nif" not in [x["nif"] for x in nt.get("unreadable_nifs", [])] and nt.get("nifs_read")==3)  # tex.nif, inh.nif, skin.nif
+        check("missing_assets: Creation Club archives skipped like the base game", "cc_gone" not in json.dumps(nt))
+        check("missing_assets: a missing texture the base-game copy also names is only counted",
+              "inherited_gone" not in json.dumps(nt.get("groups", [])) and nt.get("vanilla_missing")==1)
+        check("missing_assets: skin-tint textures (replaced by the race's skin at runtime) not reported", "skin_gone" not in json.dumps(nt))
+        check("missing_assets: generated LOD meshes not read", "meshes\\lod\\x.nif" not in [x["nif"] for x in nt.get("unreadable_nifs", [])])
+        e,t = call("missing_assets", {"nif_textures": False})
+        check("missing_assets nif_textures off", not e and "nif_textures" not in json.loads(t))
         e,t = call("record_conflicts", {"plugins":["Fix.esp"], "ignore":["Old.esp"]})
         check("plugin names resolved on MO2's GUI thread", not e and org.pl.offthread==0)
         e,t = call("missing_assets", {"plugins":["NoSuch.esp"]})
         check("missing_assets unknown plugin name is an error", e and "NoSuch.esp" in t)
+        org.pl.order.remove("ccTest.esl"); del org.pl.st["ccTest.esl"]
         org.pl.order.remove("Assets.esp"); del org.pl.st["Assets.esp"]; del org.plugin_files["Skyrim.esm"]
         org.pl.order.remove("Bwin.esp"); del org.pl.st["Bwin.esp"]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==34)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==35)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:
