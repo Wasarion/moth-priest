@@ -311,6 +311,73 @@ def pure_tests():
     check("vfs only <plugin>.bsa and <plugin> - Textures.bsa load",
           sorted(os.path.basename(a) for a, _ in v3.archives if "Mid" in a) == ["Mid - Textures.bsa", "Mid.bsa"])
     check("vfs norm", vfs.norm("Data/Meshes/X.NIF") == "meshes\\x.nif" and vfs.norm("\\textures\\A.dds") == "textures\\a.dds")
+    os.utime(os.path.join(root, "C", "meshes", "x.nif"), (1_700_000_000, 1_700_000_000))
+    v4 = vfs.build(inp(ow="nothere"))
+    check("vfs file times: loose from the file, archive entry from the archive",
+          abs(v4.files["meshes\\x.nif"][0].mtime - 1_700_000_000) < 2
+          and abs(v4.files["meshes\\onlyb.nif"][0].mtime - os.path.getmtime(os.path.join(root, "B", "B.bsa"))) < 2)
+    # -- snapshots --
+    from mo2_mcp import snapshots as sn
+    def M(name, enabled=True, version="1.0", sep=False): return {"name": name, "enabled": enabled, "version": version, "nexus_id": 1, "separator": sep}
+    def PL(name, enabled=True, flags="", size=10, mtime=100): return {"name": name, "enabled": enabled, "flags": flags, "size": size, "mtime": mtime}
+    old_ = {"version": 1, "name": "A", "created": "2026-11-22 10:00:00", "profile": "Step",
+            "mods": [M("One"), M("Two"), M("Three"), M("Four"), M("Gone"), M("Off", False), M("Upd", version="1.0")],
+            "plugins": [PL("Skyrim.esm", flags="M"), PL("A.esp"), PL("B.esp"), PL("C.esp"), PL("D.esp", enabled=False), PL("E.esp")],
+            "files": {"x\\1": ["One", 1, 5], "x\\2": ["One", 1, 5], "x\\3": ["One", 1, 5], "x\\gone": ["Two", 1, 5],
+                      "x\\same": ["Two", 1, 5], "x\\touched": ["Three", 1, 5]}}
+    new_ = {"version": 1, "name": "", "created": "2026-11-22 12:00:00", "profile": "Step",
+            "mods": [M("Two"), M("Three"), M("One"), M("== Grass ==", sep=True), M("Four"), M("New"), M("Off"), M("Upd", version="2.0")],
+            "plugins": [PL("Skyrim.esm", flags="M"), PL("B.esp"), PL("A.esp"), PL("C.esp", flags="L"), PL("D.esp"), PL("E.esp", size=11), PL("F.esp")],
+            "files": {"x\\1": ["New", 1, 5], "x\\2": ["New", 1, 5], "x\\3": ["New", 1, 5], "x\\same": ["Two", 1, 5],
+                      "x\\touched": ["Three", 1, 6], "x\\fresh": ["New", 1, 5]}}
+    d_ = sn.diff(old_, new_, examples=2)
+    check("snapshot diff: mods added, removed, switched, updated, moved (relative order only)",
+          d_["mods"]["added"] == [{"name": "== Grass ==", "separator": True}, {"name": "New", "separator": False}]
+          and d_["mods"]["removed"] == [{"name": "Gone", "separator": False}] and d_["mods"]["enabled"] == ["Off"]
+          and d_["mods"]["disabled"] == [] and d_["mods"]["updated"] == [{"name": "Upd", "old": "1.0", "new": "2.0"}]
+          and d_["mods"]["moved"] == ["One"])
+    check("snapshot diff: plugins added, switched, moved, flags, changed on disk",
+          d_["plugins"]["added"] == ["F.esp"] and d_["plugins"]["removed"] == [] and d_["plugins"]["enabled"] == ["D.esp"]
+          and d_["plugins"]["moved"] in (["A.esp"], ["B.esp"]) and d_["plugins"]["flags"] == [{"name": "C.esp", "old": "", "new": "L"}]
+          and d_["plugins"]["changed_on_disk"] == ["E.esp"])
+    check("snapshot diff: files grouped by owner, examples cut",
+          d_["files"]["winner_changed"] == [{"from": "One", "to": "New", "files": 3, "examples": ["x\\1", "x\\2"]}]
+          and d_["files"]["added"] == [{"owner": "New", "files": 1, "examples": ["x\\fresh"]}]
+          and d_["files"]["removed"] == [{"owner": "Two", "files": 1, "examples": ["x\\gone"]}]
+          and d_["files"]["content_changed"] == [{"owner": "Three", "files": 1, "examples": ["x\\touched"]}]
+          and d_["totals"]["files_winner_changed"] == 3)
+    check("snapshot diff of identical snapshots is empty", sn.diff(old_, old_)["totals"] == {k: 0 for k in sn.diff(old_, old_)["totals"]})
+    sd_ = tempfile.mkdtemp()
+    snap_ = sn.make("Before grass", "Step", old_["mods"], old_["plugins"], v4, "2026-11-22 16:01:33")
+    fn_ = os.path.join(sd_, sn.file_name(snap_["created"], snap_["name"]))
+    sn.write(fn_, snap_)
+    check("snapshot file name, round trip and VFS winners",
+          os.path.basename(fn_) == "2026-11-22 1601 Before grass.json.gz" and sn.load(fn_) == snap_
+          and snap_["files"]["meshes\\x.nif"] == ["C", 1, 1_700_000_000])
+    open(os.path.join(sd_, "2026-11-22 1700 Broken.json.gz"), "w").write("not gzip")
+    check("snapshot load names a damaged file", raises(ValueError, sn.load, os.path.join(sd_, "2026-11-22 1700 Broken.json.gz")))
+    try:
+        sn.load(os.path.join(sd_, "2026-11-22 1700 Broken.json.gz")); msg_ = ""
+    except ValueError as e:
+        msg_ = str(e)
+    import gzip as _gz, json as _js
+    good_ = bytearray(_gz.compress(_js.dumps(old_).encode()))
+    good_[len(good_) // 2:len(good_) // 2 + 8] = b"\x00" * 8  # damaged in the middle: header fine, data not
+    mid_ = os.path.join(sd_, "x mid.json.gz"); open(mid_, "wb").write(bytes(good_))
+    shape_ = os.path.join(sd_, "x shape.json.gz"); open(shape_, "wb").write(_gz.compress(_js.dumps({"version": 1, "files": {}}).encode()))
+    def _err(path):
+        try:
+            sn.load(path); return ""
+        except ValueError as e:
+            return str(e)
+    check("snapshot load names a file damaged in the middle or with the wrong shape",
+          "x mid.json.gz" in _err(mid_) and "x shape.json.gz" in _err(shape_))
+    os.remove(mid_); os.remove(shape_)
+    lst_ = sn.listing(sd_)
+    check("snapshot listing newest first, damaged ones with an error, find is case-insensitive",
+          "Broken.json.gz" in msg_ and [x["name"] for x in lst_] == ["Broken", "Before grass"] and "error" in lst_[0]
+          and sn.find(sd_, "before GRASS") == fn_ and sn.find(sd_, "nope") is None)
+    shutil.rmtree(sd_)
     # -- asset paths in records --
     from mo2_mcp import assets
     check("asset_path prefixes", assets.asset_path(b"Data/Meshes/Foo.NIF\0", "meshes") == "meshes\\foo.nif"
@@ -592,7 +659,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 40 tools", len(names)==40)
+        check("tools/list has 42 tools", len(names)==42)
         e,t = call("get_status"); s=json.loads(t)
         check("get_status counts", not e and s["mods"]=={"total":4,"enabled":3,"separators":2} and s["plugins"]["enabled"]==3)
         e,t = call("list_mods", {"separator":"Fixes"}); print(t)
@@ -1450,6 +1517,47 @@ def client():
         for top in (os.path.join(al, "interface"), os.path.join(nb, "interface")):
             for dp in sorted((d for d, _, _ in os.walk(top)), reverse=True):
                 if not os.listdir(dp): os.rmdir(dp)
+        # -- snapshot / diff_since --
+        snap_dir = os.path.join(org.profilePath(), "mo2mcp_snapshots")
+        order_saved, active_saved = list(org.ml.order), set(org.ml.active)
+        e,t = call("snapshot", {"name": "Before"}); r = json.loads(t) if not e else {}
+        check("snapshot writes its file into the profile", not e and os.path.isfile(r.get("file", "")) and r["name"] == "Before"
+              and os.path.dirname(r["file"]) == snap_dir and r["files"] > 0 and r["mods"] > 0)
+        e,t = call("snapshot", {"name": "before"})
+        check("snapshot refuses a name that is taken", e and "already" in t)
+        tex = org.ml.mods["Tex Mod"].p
+        added_f = os.path.join(tex, "textures", "rocks", "new.dds"); open(added_f, "wb").write(b"new")
+        fx = os.path.join(tex, "textures", "effects", "fx.dds"); fx_t = os.path.getmtime(fx); os.utime(fx, (fx_t + 500, fx_t + 500))
+        org.ml.active.discard("Ice Skating")
+        org.ml.order.remove("Step - TexGen_Output"); org.ml.order.append("Step - TexGen_Output")
+        add_mod("Snap New", {"meshes/snapnew.nif": ("n", 0)})
+        e,t = call("diff_since", {"name": "before"}); r = json.loads(t) if not e else {}
+        fa = {g["owner"]: g["examples"] for g in r.get("files", {}).get("added", [])}
+        check("diff_since: mods added, switched off and moved",
+              not e and r["mods"]["added"] == [{"name": "Snap New", "separator": False}] and r["mods"]["disabled"] == ["Ice Skating"]
+              and r["mods"]["moved"] == ["Step - TexGen_Output"] and r["since"][:10] == time.strftime("%Y-%m-%d"))
+        want_totals = {k: 0 for k in r.get("totals", {})} | {"mods_added": 1, "mods_disabled": 1, "mods_moved": 1,
+                                                             "files_added": 2, "files_removed": 1, "files_content_changed": 1}
+        check("diff_since: nothing else changed", not e and r["totals"] == want_totals)
+        co = json.loads(call("check_outputs")[1])["outputs"]
+        check("diff_since keeps check_outputs' verdict, reasons and hints",
+              r["outputs"] == [{k: row[k] for k in ("mod", "verdict", "reasons", "hints") if k in row}
+                               for row in co if row.get("verdict") != "up to date"]
+              and any("hints" in o for o in r["outputs"]))
+        check("diff_since: files added, changed and gone with the switched-off mod",
+              fa.get("Snap New") == ["meshes\\snapnew.nif"] and fa.get("Tex Mod") == ["textures\\rocks\\new.dds"]
+              and {"owner": "Tex Mod", "files": 1, "examples": ["textures\\effects\\fx.dds"]} in r["files"]["content_changed"]
+              and any(g["owner"] == "Ice Skating" for g in r["files"]["removed"]) and isinstance(r.get("outputs"), list))
+        e,t = call("diff_since"); r = json.loads(t) if not e else {}
+        check("diff_since without a name lists the snapshots", not e and [x["name"] for x in r["snapshots"]] == ["Before"])
+        open(os.path.join(snap_dir, "2026-01-01 0000 Junk.json.gz"), "w").write("not a snapshot")
+        e,t = call("diff_since", {"name": "junk"})
+        check("diff_since names a damaged snapshot", e and "Junk.json.gz" in t)
+        e,t = call("diff_since", {"name": "nope"})
+        check("diff_since: unknown snapshot", e and "Before" in t)
+        shutil.rmtree(snap_dir); os.remove(added_f); os.utime(fx, (fx_t, fx_t))
+        org.ml.order[:] = order_saved; org.ml.active.clear(); org.ml.active.update(active_saved)
+        shutil.rmtree(org.ml.mods.pop("Snap New").p)
         # -- missing_assets (records asking for files nothing provides) --
         from fixtures import make_plugin as _mp
         def zs(s): return s.encode() + b"\0"
@@ -1515,7 +1623,7 @@ def client():
         org.pl.order.remove("ccTest.esl"); del org.pl.st["ccTest.esl"]
         org.pl.order.remove("Assets.esp"); del org.pl.st["Assets.esp"]; del org.plugin_files["Skyrim.esm"]
         org.pl.order.remove("Bwin.esp"); del org.pl.st["Bwin.esp"]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==40)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==42)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

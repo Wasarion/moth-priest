@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, assets, crashlog, dds, interface, loot, nif, outputs, patches, pex, records, scripts, swf, toollogs, vfs
+from . import animations, assets, crashlog, dds, interface, loot, nif, outputs, patches, pex, records, scripts, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -79,6 +79,18 @@ def _check_name(name: str) -> str:
     if not name or BAD_NAME.search(name) or name.endswith((".", " ")) or len(name) > 200:
         raise ToolError('Invalid name. Avoid \\ / : * ? " < > | and a trailing dot or space.')
     return name
+
+
+def _plugin_flags(pl: Any, name: str) -> list[str]:
+    """M (master), L (light), Md (medium), as MO2 shows them."""
+    flags = []
+    if pl.isMasterFlagged(name) or pl.hasMasterExtension(name):
+        flags.append("M")
+    if pl.isLightFlagged(name) or pl.hasLightExtension(name):
+        flags.append("L")
+    if getattr(pl, "isMediumFlagged", None) and pl.isMediumFlagged(name):
+        flags.append("Md")
+    return flags
 
 
 class Mo2Tools:
@@ -262,13 +274,7 @@ class Mo2Tools:
                 continue
             if text and text not in name.lower():
                 continue
-            flags = []
-            if pl.isMasterFlagged(name) or pl.hasMasterExtension(name):
-                flags.append("M")
-            if pl.isLightFlagged(name) or pl.hasLightExtension(name):
-                flags.append("L")
-            if getattr(pl, "isMediumFlagged", None) and pl.isMediumFlagged(name):
-                flags.append("Md")
+            flags = list(_plugin_flags(pl, name))
             if pl.hasNoRecords(name):
                 flags.append("E")
             lo = pl.loadOrder(name)
@@ -342,6 +348,80 @@ class Mo2Tools:
             ini = os.path.join(game.documentsDirectory().absolutePath(), "Skyrim.ini")
         return vfs.VfsInput(mods, self.org.overwritePath(), game.dataDirectory().absolutePath(), plugins,
                             ini if os.path.isfile(ini) else None)
+
+    def _snapshot_now(self, name: str) -> tuple[dict[str, Any], str]:
+        """A snapshot of the build as it is now, and the profile's snapshot folder."""
+        def collect() -> tuple[list[dict[str, Any]], list[dict[str, Any]], str, str]:
+            ml, pl = self.org.modList(), self.org.pluginList()
+            mods = []
+            for n in ml.allModsByProfilePriority():
+                mod = ml.getMod(n)
+                if mod is None or mod.isOverwrite() or mod.isBackup():
+                    continue
+                mods.append({"name": n, "enabled": _flag(ml.state(n), mobase.ModState.ACTIVE),
+                             "version": mod.version().displayString(), "nexus_id": mod.nexusId(),
+                             "separator": mod.isSeparator()})
+            plugins = []
+            for p in sorted(pl.pluginNames(), key=pl.priority):
+                path = self.org.resolvePath(p)
+                try:
+                    st = os.stat(path) if path else None
+                except OSError:
+                    st = None
+                plugins.append({"name": p, "enabled": pl.state(p) == mobase.PluginState.ACTIVE,
+                                "flags": "".join(_plugin_flags(pl, p)), "size": st.st_size if st else -1,
+                                "mtime": int(st.st_mtime) if st else 0})
+            return mods, plugins, self.org.profileName(), self.org.profilePath()
+
+        mods, plugins, profile, profile_dir = self.invoke(collect, 60)
+        index = vfs.build(self.invoke(self._vfs_input, 60))
+        created = time.strftime("%Y-%m-%d %H:%M:%S")
+        return snapshots.make(name, profile, mods, plugins, index, created), os.path.join(profile_dir, "mo2mcp_snapshots")
+
+    def snapshot(self, args: dict[str, Any]) -> Any:
+        name = str(args.get("name") or "").strip()
+        if (not re.fullmatch(r"[A-Za-z0-9 _.&()'-]{1,60}", name) or ".." in name or not name.strip(". ")
+                or re.fullmatch(r"(?i)con|prn|aux|nul|com\d|lpt\d", name)):
+            raise ToolError("Give 'name': letters, digits, spaces and _ . & ( ) ' - (e.g. 'Before grass').")
+        t0 = time.time()
+        if snapshots.find(os.path.join(self.invoke(self.org.profilePath, 30), "mo2mcp_snapshots"), name):
+            raise ToolError(f"A snapshot named '{name}' already exists. Use another name (old ones are kept until you delete them).")
+        snap, folder = self._snapshot_now(name)
+        if args.get("note"):
+            snap["note"] = str(args["note"])
+        path = os.path.join(folder, snapshots.file_name(snap["created"], name))
+        snapshots.write(path, snap)
+        log.info(f"snapshot '{name}' written to {path}")
+        return {"name": name, "file": path, "created": snap["created"], "mods": len(snap["mods"]),
+                "plugins": len(snap["plugins"]), "files": len(snap["files"]),
+                "size_kb": round(os.path.getsize(path) / 1024), "seconds": round(time.time() - t0, 1)}
+
+    def diff_since(self, args: dict[str, Any]) -> Any:
+        name = str(args.get("name") or "").strip()
+        folder = os.path.join(self.invoke(self.org.profilePath, 30), "mo2mcp_snapshots")
+        if not name:
+            return {"snapshots": snapshots.listing(folder), "folder": folder}
+        path = snapshots.find(folder, name)
+        if path is None:
+            names = ", ".join(r["name"] for r in snapshots.listing(folder)) or "none yet"
+            raise ToolError(f"No snapshot named '{name}'. Snapshots: {names}.")
+        try:
+            old = snapshots.load(path)
+        except ValueError as e:
+            raise ToolError(str(e)) from e
+        new, _ = self._snapshot_now("")
+        out: dict[str, Any] = {"since": old["created"], "snapshot": old["name"]}
+        if old.get("note"):
+            out["snapshot_note"] = old["note"]
+        out |= snapshots.diff(old, new, max(1, int(args.get("max_groups") or 30)),
+                              max(0, int(args["examples"])) if args.get("examples") is not None else 3)
+        out["outputs"] = [{k: row[k] for k in ("mod", "verdict", "reasons", "hints") if k in row}
+                          for row in self.check_outputs({}).get("outputs", []) if row.get("verdict") != "up to date"]
+        out["note"] = ("Mods and plugins 'moved' means their order changed relative to the others, not just the number. "
+                       "A mod renamed in MO2 shows as removed + added, and its files as winner_changed. Files are grouped "
+                       "by owner; content_changed means the same mod wins with another size or time. outputs: generated "
+                       "outputs check_outputs finds out of date now. Reads only.")
+        return out
 
     def file_winner(self, args: dict[str, Any]) -> Any:
         pattern = vfs.norm(str(args["path"]))
@@ -2596,6 +2676,17 @@ class Mo2Tools:
                  {"name": s, "winners": names, "plugins": names, "signatures": names, "ignore": names,
                   "include_official": b, "overwrite": b, "verify": b},
                  self.build_patch, required=["name"], writes=True, main_thread=False, timeout=600),
+            Tool("snapshot", "Save the build as it is now, as a known-good state to compare with later: every mod (on/off, "
+                 "version, Nexus id, order), every plugin (on/off, flags, load order, file size and time) and the winner "
+                 "of every file in the virtual Data folder. Writes only its own file, <profile>\\mo2mcp_snapshots\\<date> "
+                 "<name>.json.gz (about 3 MB); old snapshots are kept until you delete them.",
+                 {"name": s, "note": s}, self.snapshot, required=["name"], writes=True, main_thread=False, timeout=600),
+            Tool("diff_since", "What changed since a snapshot: mods and plugins added, removed, switched on or off, updated, "
+                 "moved (relative order) or re-flagged, plugins changed on disk, files whose winning mod changed or whose "
+                 "content changed (grouped by mod), and generated outputs now out of date. Without a name: list the "
+                 "snapshots. Reads only.",
+                 {"name": s, "max_groups": {"type": "integer"}, "examples": {"type": "integer"}},
+                 self.diff_since, main_thread=False, timeout=600),
             Tool("check_outputs", "Is generated output out of date? For each output mod (name contains 'Output', or the "
                  "names given) made by Pandora, PGPatcher, xLODGen, TexGen or DynDOLOD: when it was made, enabled mods "
                  "with relevant files newer than it, whether the profile's lists were saved since, missing masters of "

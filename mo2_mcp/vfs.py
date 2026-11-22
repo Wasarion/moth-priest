@@ -41,6 +41,7 @@ class Source:
     owner: str                       # mod name, "Overwrite", "data", plugin name, or the game archive's name
     archive: str | None = None       # archive path for kind "bsa"
     size: int = 0
+    mtime: float = 0.0               # the file's time; for an archive entry, the archive's
 
 
 @dataclass
@@ -77,9 +78,9 @@ def game_archives(game_ini: str | None) -> list[str]:
 
 
 def _walk(root: str):
-    """Yield (relative lower path, size) of files under root, skipping .mohidden and root meta.ini.
+    """Yield (relative lower path, size, mtime) of files under root, skipping .mohidden and root meta.ini.
 
-    os.scandir gives the size without an extra stat call per file on Windows, which matters for
+    os.scandir gives size and time without an extra stat call per file on Windows, which matters for
     a few hundred thousand files."""
     stack = [("", root)]
     while stack:
@@ -100,7 +101,8 @@ def _walk(root: str):
                         continue
                     if not rel_dir and low == "meta.ini":
                         continue
-                    yield rel, entry.stat().st_size
+                    st = entry.stat()
+                    yield rel, st.st_size, st.st_mtime
                 except OSError:
                     continue
 
@@ -131,8 +133,12 @@ def build(inp: VfsInput) -> Vfs:
             out.unreadable.append({"archive": path, "owner": owner, "error": str(e)})
             return
         out.archives.append((path, owner))
+        try:
+            when = os.path.getmtime(path)
+        except OSError:
+            when = 0.0
         for e in entries:
-            files.setdefault(e.path, []).append(Source("bsa", owner, path, e.size))
+            files.setdefault(e.path, []).append(Source("bsa", owner, path, e.size, when))
 
     for name in game_archives(inp.game_ini):
         path = phys.get(name.lower())
@@ -145,17 +151,17 @@ def build(inp: VfsInput) -> Vfs:
         for n in mine:
             used.add(n)
             add_archive(phys[n], plugin)
-    for rel, size in _walk(inp.data_dir):
+    for rel, size, when in _walk(inp.data_dir):
         if not rel.endswith(".bsa"):
-            files.setdefault(rel, []).append(Source("data", "data", None, size))
+            files.setdefault(rel, []).append(Source("data", "data", None, size, when))
     for name, folder in inp.mods:
-        for rel, size in _walk(folder):
+        for rel, size, when in _walk(folder):
             if "\\" not in rel and rel.endswith(".bsa"):
                 continue
-            files.setdefault(rel, []).append(Source("mod", name, None, size))
+            files.setdefault(rel, []).append(Source("mod", name, None, size, when))
     if os.path.isdir(inp.overwrite):
-        for rel, size in _walk(inp.overwrite):
-            files.setdefault(rel, []).append(Source("overwrite", "Overwrite", None, size))
+        for rel, size, when in _walk(inp.overwrite):
+            files.setdefault(rel, []).append(Source("overwrite", "Overwrite", None, size, when))
     for sources in files.values():
         sources.reverse()
     return out

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.23.0
+
+- New tool `snapshot` (writes only its own file): saves the build as a known-good state in `<profile>\mo2mcp_snapshots\<date> <name>.json.gz` (gzip JSON, about 3 MB for a 278,000-file build): every mod (on/off, version, Nexus id, order, separators), every plugin (on/off, M/L/Md flags, load order, file size and time) and the winner of every file in the virtual Data folder (mod, size, time). Names are unique; old snapshots are kept until deleted by hand. Optional `note`.
+- New tool `diff_since` (reads only): what changed since a snapshot. Mods and plugins added, removed, switched on or off, updated (version), moved (relative order: adding one mod doesn't count every later mod as moved) and re-flagged; plugins changed on disk; files whose winner changed (grouped by old → new mod), added, removed or with new content (same mod, other size or time), grouped by mod with examples; and the generated outputs `check_outputs` now finds out of date. Without a name it lists the snapshots. Options `max_groups`, `examples`.
+- `vfs.py`: every source now carries its file time (from the folder walk; for an archive entry, the archive's time). New module `snapshots.py` (no MO2 import).
+
 ## 0.22.0
 
 - New tool `build_patch` (writes, only into xEdit's `Edit Scripts` folder):
