@@ -1,5 +1,6 @@
 { mo2-mcp: Step - Apply Patch Plan
-  Written by mo2-mcp's build_patch. Builds a patch from a plan in "Edit Scripts\mo2-mcp\<name>.txt".
+  Written by mo2-mcp's build_patch. Builds a patch from the newest plan build_patch wrote: the name is in
+  "Edit Scripts\mo2-mcp\last.txt", the plan in "Edit Scripts\mo2-mcp\<name>.txt".
 
   Plan: the first line is "# mo2-mcp patch plan 1|<Patch>.esp"; then one line per record:
     master|ObjectID|winning plugin|EditorID|path;path=Source plugin|...
@@ -70,8 +71,13 @@ begin
       planName := Trim(last[0]);
   end;
   last.Free;
-  if not InputQuery('Step - Apply Patch Plan', 'Plan name (Edit Scripts\mo2-mcp\<name>.txt):', planName) then
+  { No input box: xEdit's InputQuery mangles a default read from a file (shown as Chinese-looking text).
+    The plan is the newest one build_patch wrote; run build_patch again to point last.txt at another. }
+  if planName = '' then begin
+    AddMessage('No plan in Edit Scripts\mo2-mcp\last.txt - run build_patch first.');
     Exit;
+  end;
+  AddMessage('Plan: Edit Scripts\mo2-mcp\' + planName + '.txt');
   if not FileExists(ScriptsPath + 'mo2-mcp\' + planName + '.txt') then begin
     AddMessage('No plan named ' + planName + ' - stopping.');
     Exit;

@@ -1629,9 +1629,10 @@ class Mo2Tools:
             script = f.read()
         with open(script_path, "w", encoding="utf-8", newline="\r\n") as f:
             f.write(script)
-        with open(plan_path, "w", encoding="utf-8", newline="") as f:
+        # with a byte order mark: without one xEdit's script engine may read the file as ANSI or UTF-16
+        with open(plan_path, "w", encoding="utf-8-sig", newline="") as f:
             f.write(text)
-        with open(os.path.join(plans_dir, "last.txt"), "w", encoding="utf-8") as f:
+        with open(os.path.join(plans_dir, "last.txt"), "w", encoding="utf-8-sig", newline="") as f:
             f.write(name + "\r\n")
         log.info(f"build_patch wrote {plan_path} ({len(recs)} records)")
         by_winner = collections.Counter(r.winner for r in recs)

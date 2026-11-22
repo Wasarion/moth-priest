@@ -925,8 +925,9 @@ def client():
         check("build_patch: face data of an NPC without FaceGen comes back", "kept" not in r)
         script_f = os.path.join(es, "Step - Apply Patch Plan.pas")
         check("build_patch writes the plan, last.txt and the script",
-              os.path.isfile(plan_f) and open(plan_f).read().startswith("# mo2-mcp patch plan 1|Test Patch.esp")
-              and open(os.path.join(es, "mo2-mcp", "last.txt")).read().strip() == "Test Patch"
+              os.path.isfile(plan_f) and open(plan_f, encoding="utf-8-sig").read().startswith("# mo2-mcp patch plan 1|Test Patch.esp")
+              and open(os.path.join(es, "mo2-mcp", "last.txt"), "rb").read() == b"\xef\xbb\xbfTest Patch\r\n"
+              and open(plan_f, "rb").read(3) == b"\xef\xbb\xbf"  # xEdit reads text without a BOM as ANSI/UTF-16
               and open(script_f).readline().startswith("{ mo2-mcp: Step - Apply Patch Plan"))
         e,t = call("build_patch", {"name": "Test Patch", "winners": ["PWin.esp"]})
         check("build_patch won't replace a plan without overwrite", e and "overwrite" in t)
