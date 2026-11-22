@@ -24,7 +24,7 @@ The assistant reads and changes MO2 through MO2's own plugin interface, so every
 
 No extra software is needed: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows.
 
-> Status: v0.14.1, a personal learning project. Every tool has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. Feedback and pull requests welcome.
+> Status: v0.15.0, a personal learning project. Every tool has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104, except `file_winner` (new; its index was tested on the live build outside MO2). Feedback and pull requests welcome.
 
 ## How it works
 
@@ -45,6 +45,7 @@ AI client ⇄ (stdio) ⇄ bridge.ps1 ⇄ (HTTP, 127.0.0.1 + token) ⇄ mo2_mcp p
 | `list_plugins` | Right pane with load order, flags (master/light/medium/no records) and providing mod |
 | `get_mod` | Version, Nexus id, notes, plugins and (optionally) file list of one mod |
 | `file_origins` | Which mod wins a file in the virtual Data folder, and which it overrides |
+| `file_winner` | Every source of a file in the virtual Data folder - loose files, Overwrite, the game's Data folder, mod BSAs and the game's own archives - in the order the game uses, and which one wins. BSAs count by the load order of the plugin that loads them. Accepts `*` globs. Reads only |
 | `get_mod_conflicts` | Loose-file conflicts of one mod: which mods it overrides and which override it, with examples |
 | `plugin_header` | Reads plugin files directly: flags, header version, masters, records and new records, and whether each could be a light (ESL) plugin as is, needs header 1.71, needs FormID compacting, or has too many records. Without names it checks every enabled full plugin and counts your full plugin slots. Reads only |
 | `list_skse_plugins` | Every SKSE plugin DLL in your mods (enabled or not) and the game's Data folder: its mod, whether another copy wins, and whether it loaded in the last game start (read from `skse64.log`, with the plugin's name and version) |

@@ -1,0 +1,58 @@
+"""Small asset files built in code for the tests (no binary test data in the repo)."""
+
+import struct
+import zlib
+
+
+def lz4_stored_frame(data: bytes) -> bytes:
+    """An LZ4 frame holding data as one stored (uncompressed) block: valid, needs no compressor."""
+    return (0x184D2204).to_bytes(4, "little") + bytes([0x60, 0x40, 0x82]) + \
+        (len(data) | 0x80000000).to_bytes(4, "little") + data + bytes(4)
+
+
+def make_bsa(path, files, compress=False, toggled=frozenset(), version=105):
+    """Write a BSA (v105 SSE or v104 LE) with folder and file names. files: {'dir\\\\name.ext': bytes}."""
+    folders = {}
+    for name, data in files.items():
+        d, f = name.lower().replace("/", "\\").rsplit("\\", 1)
+        folders.setdefault(d, []).append((f, data))
+    flags = 0x1 | 0x2 | (0x4 if compress else 0)
+    rec = 24 if version == 105 else 16
+    total_dir = sum(len(d) + 1 for d in folders)
+    total_file = sum(len(f) + 1 for fl in folders.values() for f, _ in fl)
+    nfiles = sum(len(fl) for fl in folders.values())
+    head = b"BSA\0" + struct.pack("<8I", version, 36, flags, len(folders), nfiles, total_dir, total_file, 0)
+    records_start = 36 + rec * len(folders)
+    blocks_size = sum(1 + len(d) + 1 + 16 * len(fl) for d, fl in folders.items())
+    data_start = records_start + blocks_size + total_file
+    # encode file contents
+    payloads = []
+    for d, fl in folders.items():
+        for f, data in fl:
+            full = d + "\\" + f
+            packed = compress != (full in toggled)
+            if packed:
+                body = struct.pack("<I", len(data)) + (lz4_stored_frame(data) if version == 105 else zlib.compress(data))
+            else:
+                body = data
+            payloads.append((body, full in toggled))
+    folder_records, blocks, names, data_blob = b"", b"", b"", b""
+    offset, k, pos = data_start, 0, records_start
+    for d, fl in folders.items():
+        if version == 105:
+            folder_records += struct.pack("<QIIQ", 0, len(fl), 0, pos + total_file)
+        else:
+            folder_records += struct.pack("<QII", 0, len(fl), pos + total_file)
+        block = bytes([len(d) + 1]) + d.encode() + b"\0"
+        for f, _ in fl:
+            body, toggle = payloads[k]
+            size = len(body) | (0x40000000 if toggle else 0)
+            block += struct.pack("<QII", 0, size, offset)
+            offset += len(body)
+            data_blob += body
+            names += f.encode() + b"\0"
+            k += 1
+        blocks += block
+        pos += len(block)
+    with open(path, "wb") as fh:
+        fh.write(head + folder_records + blocks + names + data_blob)

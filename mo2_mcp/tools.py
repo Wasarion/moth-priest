@@ -7,6 +7,7 @@ approach of Antiarc123's "MCP - MO2" plugin (Nexus Mods site mod 2549, GPL-3.0-o
 from __future__ import annotations
 
 import collections
+import fnmatch
 import logging
 import os
 import re
@@ -23,7 +24,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import crashlog, loot, outputs, records, toollogs
+from . import crashlog, loot, outputs, records, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -319,6 +320,55 @@ class Mo2Tools:
         if not origins:
             raise ToolError(f"'{rel}' is not in the virtual Data folder.")
         return {"path": rel, "winner": origins[0], "also_provided_by": origins[1:], "resolved": self.org.resolvePath(rel)}
+
+    def _vfs_input(self) -> vfs.VfsInput:
+        """MO2 state the virtual Data folder index needs (GUI thread: call through self.invoke)."""
+        ml, pl = self.org.modList(), self.org.pluginList()
+        mods = []
+        for name in ml.allModsByProfilePriority():
+            mod = ml.getMod(name)
+            if mod is None or not _flag(ml.state(name), mobase.ModState.ACTIVE):
+                continue
+            if mod.isSeparator() or mod.isOverwrite() or mod.isBackup() or mod.isForeign():
+                continue
+            mods.append((name, mod.absolutePath()))
+        plugins = sorted((p for p in pl.pluginNames() if pl.state(p) == mobase.PluginState.ACTIVE), key=pl.priority)
+        game = self.org.managedGame()
+        if self.org.profile().localSettingsEnabled():
+            ini = os.path.join(self.org.profilePath(), "skyrim.ini")
+        else:
+            ini = os.path.join(game.documentsDirectory().absolutePath(), "Skyrim.ini")
+        return vfs.VfsInput(mods, self.org.overwritePath(), game.dataDirectory().absolutePath(), plugins,
+                            ini if os.path.isfile(ini) else None)
+
+    def file_winner(self, args: dict[str, Any]) -> Any:
+        pattern = vfs.norm(str(args["path"]))
+        limit = max(1, int(args.get("max") or 50))
+        inp = self.invoke(self._vfs_input, 60)
+        index = vfs.build(inp)
+        folders = {os.path.normcase(os.path.normpath(f)): n for n, f in inp.mods}
+        folders[os.path.normcase(os.path.normpath(inp.data_dir))] = "data"
+
+        def show(src: vfs.Source) -> dict[str, Any]:
+            out: dict[str, Any] = {"kind": src.kind, "owner": src.owner}
+            if src.archive:
+                out["archive"] = os.path.basename(src.archive)
+                out["archive_in"] = folders.get(os.path.normcase(os.path.dirname(os.path.normpath(src.archive))), "?")
+            out["size"] = src.size
+            return out
+
+        if any(c in pattern for c in "*?["):
+            paths = sorted(p for p in index.files if fnmatch.fnmatchcase(p, pattern))
+        else:
+            paths = [pattern] if pattern in index.files else []
+        result: dict[str, Any] = {"matches": [{"path": p, "winner": show(index.files[p][0]),
+                                               "overridden": [show(x) for x in index.files[p][1:]]} for p in paths[:limit]]}
+        if len(paths) > limit:
+            result["more"] = len(paths) - limit
+        if index.unreadable:
+            result["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
+                                             for u in index.unreadable]
+        return result
 
     def get_mod_conflicts(self, args: dict[str, Any]) -> Any:
         ml = self.org.modList()
@@ -1610,6 +1660,12 @@ class Mo2Tools:
                  {"filter": s, "enabled_only": b}, self.list_plugins),
             Tool("get_mod", "Details of one mod: version, Nexus id, notes, plugins, optionally its file list.",
                  {"name": s, "list_files": b, "max_files": {"type": "integer"}}, self.get_mod, ["name"]),
+            Tool("file_winner", "Every source of a file in the virtual Data folder - loose files in mods, Overwrite, the game's "
+                 "Data folder, mod BSAs and the game's own archives - in the order the game uses, winner first. BSAs count by "
+                 "the load order of the plugin that loads them; loose files always beat archives. Path relative to Data, any "
+                 "case or slashes; * and ? work as a glob, e.g. 'meshes/clutter/*.nif'.",
+                 {"path": {"type": "string"}, "max": {"type": "integer"}}, self.file_winner, required=["path"],
+                 main_thread=False, timeout=300),
             Tool("file_origins", "Which mod wins a file in the virtual Data folder, and which mods it overrides. Path relative to Data, e.g. 'meshes/x.nif'.",
                  {"path": s}, self.file_origins, ["path"]),
             Tool("get_mod_conflicts", "Loose-file conflicts of one enabled mod: which mods it overrides and which override it, with example files.",

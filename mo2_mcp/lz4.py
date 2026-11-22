@@ -1,0 +1,89 @@
+"""LZ4 decompression in pure Python (block and frame format), for compressed SSE BSA files and saves.
+
+Format: https://github.com/lz4/lz4/blob/dev/doc/lz4_Block_format.md and lz4_Frame_format.md.
+Only decompression; checksums are skipped, not verified.
+"""
+
+from __future__ import annotations
+
+import struct
+
+FRAME_MAGIC = 0x184D2204
+
+
+def _length(data: bytes, pos: int, value: int) -> tuple[int, int]:
+    """Extend a 4-bit length of 15 with following bytes of 255."""
+    if value == 15:
+        while True:
+            if pos >= len(data):
+                raise ValueError("LZ4: truncated length")
+            b = data[pos]
+            pos += 1
+            value += b
+            if b != 255:
+                break
+    return value, pos
+
+
+def _decode(data: bytes, out: bytearray) -> None:
+    """Decode one LZ4 block and append to out (matches may reach back into earlier output)."""
+    pos, end = 0, len(data)
+    while pos < end:
+        token = data[pos]
+        pos += 1
+        n, pos = _length(data, pos, token >> 4)
+        if pos + n > end:
+            raise ValueError("LZ4: truncated literals")
+        out += data[pos:pos + n]
+        pos += n
+        if pos >= end:
+            break  # the last sequence has literals only
+        if pos + 2 > end:
+            raise ValueError("LZ4: truncated offset")
+        offset = data[pos] | data[pos + 1] << 8
+        pos += 2
+        if offset == 0 or offset > len(out):
+            raise ValueError("LZ4: bad match offset")
+        length, pos = _length(data, pos, token & 15)
+        length += 4
+        start = len(out) - offset
+        if length <= offset:
+            out += out[start:start + length]
+        else:  # overlapping copy repeats the last `offset` bytes
+            for k in range(length):
+                out.append(out[start + k])
+
+
+def block_decompress(data: bytes, size: int | None = None) -> bytes:
+    out = bytearray()
+    _decode(data, out)
+    if size is not None and len(out) != size:
+        raise ValueError(f"LZ4: expected {size} bytes, got {len(out)}")
+    return bytes(out)
+
+
+def frame_decompress(data: bytes) -> bytes:
+    if len(data) < 7 or struct.unpack_from("<I", data, 0)[0] != FRAME_MAGIC:
+        raise ValueError("LZ4: not an LZ4 frame")
+    flg = data[4]
+    pos = 6 + (8 if flg & 0x08 else 0) + (4 if flg & 0x01 else 0) + 1  # FLG, BD, size, dict id, header checksum
+    out = bytearray()
+    while True:
+        if pos + 4 > len(data):
+            raise ValueError("LZ4: truncated frame")
+        (size,) = struct.unpack_from("<I", data, pos)
+        pos += 4
+        if size == 0:
+            break
+        stored, size = size & 0x80000000, size & 0x7FFFFFFF
+        if pos + size > len(data):
+            raise ValueError("LZ4: truncated block")
+        block = data[pos:pos + size]
+        pos += size
+        if stored:
+            out += block
+        else:
+            _decode(block, out)
+        if flg & 0x10:
+            pos += 4  # block checksum
+    return bytes(out)

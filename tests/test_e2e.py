@@ -211,8 +211,92 @@ def check(label, cond):
     print(("PASS " if cond else "FAIL ")+label); 
     if not cond: failures.append(label)
 
+def raises(exc, fn, *a):
+    try: fn(*a)
+    except exc: return True
+    except Exception: return False
+    return False
+
+def pure_tests():
+    """Format readers that need no MO2: run before the plugin tests."""
+    from mo2_mcp import lz4
+    check("lz4 literals", lz4.block_decompress(bytes([0x50]) + b"hello") == b"hello")
+    blk = bytes([0x35]) + b"abc" + (3).to_bytes(2, "little") + bytes([0x00])
+    check("lz4 overlapping match", lz4.block_decompress(blk) == b"abcabcabcabc")
+    frame = (0x184D2204).to_bytes(4, "little") + bytes([0x60, 0x40, 0x82]) + len(blk).to_bytes(4, "little") + blk + bytes(4)
+    check("lz4 frame", lz4.frame_decompress(frame) == b"abcabcabcabc")
+    stored = (0x184D2204).to_bytes(4, "little") + bytes([0x60, 0x40, 0x82]) + (5 | 0x80000000).to_bytes(4, "little") + b"plain" + bytes(4)
+    check("lz4 frame stored block", lz4.frame_decompress(stored) == b"plain")
+    check("lz4 bad magic", raises(ValueError, lz4.frame_decompress, b"xxxx"))
+    check("lz4 truncated", raises(ValueError, lz4.block_decompress, bytes([0x50]) + b"he"))
+    # -- BSA --
+    from mo2_mcp import bsa
+    from fixtures import make_bsa
+    d = tempfile.mkdtemp()
+    p105, p104, pt, junk = (os.path.join(d, n) for n in ("a.bsa", "b.bsa", "t.bsa", "junk.bsa"))
+    make_bsa(p105, {"meshes\\a\\x.nif": b"NIF1", "textures\\a\\y.dds": b"DDS1"}, compress=True)
+    idx = bsa.read_index(p105)
+    check("bsa names", sorted(e.path for e in idx) == ["meshes\\a\\x.nif", "textures\\a\\y.dds"])
+    check("bsa read lz4", bsa.read_file(p105, next(e for e in idx if e.path.endswith("x.nif"))) == b"NIF1")
+    make_bsa(p104, {"scripts\\s.pex": b"PEX!"}, compress=True, version=104)
+    check("bsa read zlib v104", bsa.read_file(p104, bsa.read_index(p104)[0]) == b"PEX!")
+    make_bsa(pt, {"a\\b.txt": b"plain", "a\\c.txt": b"packed"}, compress=True, toggled={"a\\b.txt"})
+    ti = {e.path: e for e in bsa.read_index(pt)}
+    check("bsa toggled file", bsa.read_file(pt, ti["a\\b.txt"]) == b"plain" and bsa.read_file(pt, ti["a\\c.txt"]) == b"packed")
+    check("bsa names helper", bsa.names(pt) == ["a\\b.txt", "a\\c.txt"])
+    open(junk, "wb").write(b"not a bsa at all, just text")
+    check("bsa not a bsa", raises(ValueError, bsa.read_index, junk))
+    open(junk, "wb").write(open(p105, "rb").read()[:60])
+    check("bsa truncated", raises(ValueError, bsa.read_index, junk))
+    import struct as _st
+    blob = bytearray(open(p105, "rb").read()); _st.pack_into("<I", blob, 20, 0xFFFFFFFF)  # absurd file count
+    open(junk, "wb").write(bytes(blob))
+    check("bsa absurd header is ValueError", raises(ValueError, bsa.read_index, junk))
+    open(junk, "wb").write(open(p105, "rb").read()[:-3])  # data area cut short (partial download)
+    check("bsa truncated data area", raises(ValueError, bsa.read_index, junk))
+    # -- virtual Data folder --
+    from mo2_mcp import vfs
+    root = tempfile.mkdtemp()
+    def put(*parts, data=b"x"):
+        fp = os.path.join(root, *parts); os.makedirs(os.path.dirname(fp), exist_ok=True); open(fp, "wb").write(data); return fp
+    put("A", "meshes", "x.nif"); put("C", "meshes", "x.nif"); put("A", "meshes", "a.nif.mohidden"); put("A", "meta.ini")
+    put("OW", "meshes", "x.nif"); put("data", "Skyrim.esm"); put("data", "meshes", "loose.nif")
+    os.makedirs(os.path.join(root, "B"), exist_ok=True); os.makedirs(os.path.join(root, "D"), exist_ok=True)
+    make_bsa(os.path.join(root, "B", "B.bsa"), {"meshes\\x.nif": b"b", "textures\\t.dds": b"b", "meshes\\onlyb.nif": b"b"})
+    make_bsa(os.path.join(root, "D", "D - Textures.bsa"), {"textures\\t.dds": b"d"})
+    make_bsa(os.path.join(root, "D", "E.bsa"), {"meshes\\fromdisabled.nif": b"e"})
+    make_bsa(os.path.join(root, "data", "Skyrim - Misc.bsa"), {"meshes\\loose.nif": b"v", "meshes\\vanilla.nif": b"v"})
+    put("D", "F.bsa", data=b"garbage")
+    def inp(plugins=("Skyrim.esm", "B.esp", "D.esp", "F.esp"), mods=("A", "B", "C", "D"), ow="OW"):
+        return vfs.VfsInput([(m, os.path.join(root, m)) for m in mods], os.path.join(root, ow), os.path.join(root, "data"), list(plugins), None)
+    v = vfs.build(inp())
+    w = lambda p: [(s.kind, s.owner) for s in v.files.get(p, [])]
+    check("vfs overwrite wins", w("meshes\\x.nif")[0] == ("overwrite", "Overwrite"))
+    v2 = vfs.build(inp(ow="nothere"))
+    check("vfs mod priority and loose beats bsa", [(s.kind, s.owner) for s in v2.files["meshes\\x.nif"]] == [("mod", "C"), ("mod", "A"), ("bsa", "B.esp")])
+    check("vfs bsa by plugin order", w("textures\\t.dds")[0] == ("bsa", "D.esp"))
+    check("vfs bsa by plugin order reversed", vfs.build(inp(plugins=("Skyrim.esm", "D.esp", "B.esp"))).files["textures\\t.dds"][0].owner == "B.esp")
+    check("vfs disabled plugin bsa ignored", "meshes\\fromdisabled.nif" not in v.files)
+    check("vfs mohidden and meta.ini skipped", "meshes\\a.nif" not in v.files and "meshes\\a.nif.mohidden" not in v.files and "meta.ini" not in v.files)
+    check("vfs bad bsa listed", any(u["archive"].endswith("F.bsa") for u in v.unreadable) and "meshes\\onlyb.nif" in v.files)
+    check("vfs game data loose over game archive", w("meshes\\loose.nif") == [("data", "data"), ("bsa", "Skyrim - Misc.bsa")])
+    check("vfs game archive file", w("meshes\\vanilla.nif") == [("bsa", "Skyrim - Misc.bsa")] and v.files["meshes\\vanilla.nif"][0].archive.endswith("Skyrim - Misc.bsa"))
+    check("vfs archives in load order", [os.path.basename(a) for a, _ in v.archives] == ["Skyrim - Misc.bsa", "B.bsa", "D - Textures.bsa"])
+    ga = vfs.game_archives(None)
+    check("vfs default archive list", ga[0] == "Skyrim - Misc.bsa" and "Skyrim - Textures8.bsa" in ga and ga[-1] == "Skyrim - Patch.bsa")
+    ini = put("Skyrim.ini", data=b"junk line\n[Archive]\nsResourceArchiveList=X.bsa, Y.bsa\nsResourceArchiveList2=Z.bsa\n")
+    check("vfs archive list from ini", vfs.game_archives(ini) == ["X.bsa", "Y.bsa", "Z.bsa"])
+    for n in ("Lux.bsa", "Lux - Resources.bsa", "Mid.bsa", "Mid - Extra.bsa", "Mid - Textures.bsa"):
+        make_bsa(os.path.join(root, "D", n), {"textures\\lux.dds": n.encode()})
+    v3 = vfs.build(inp(plugins=("Lux.esm", "Mid.esp", "Lux - Resources.esp")))
+    check("vfs archive belongs to its own plugin", v3.files["textures\\lux.dds"][0].owner == "Lux - Resources.esp")
+    check("vfs only <plugin>.bsa and <plugin> - Textures.bsa load",
+          sorted(os.path.basename(a) for a, _ in v3.archives if "Mid" in a) == ["Mid - Textures.bsa", "Mid.bsa"])
+    check("vfs norm", vfs.norm("Data/Meshes/X.NIF") == "meshes\\x.nif" and vfs.norm("\\textures\\A.dds") == "textures\\a.dds")
+
 def client():
     try:
+        pure_tests()
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
@@ -225,7 +309,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 32 tools", len(names)==32)
+        check("tools/list has 33 tools", len(names)==33)
         e,t = call("get_status"); s=json.loads(t)
         check("get_status counts", not e and s["mods"]=={"total":4,"enabled":3,"separators":2} and s["plugins"]["enabled"]==3)
         e,t = call("list_mods", {"separator":"Fixes"}); print(t)
@@ -740,7 +824,24 @@ def client():
                                            "in_module":"SkyrimSE.exe","first_mod_dll":None}])
         e,t = call("read_crash_log", {"file":"crash-2026-11-20-10-00-00.log"}); r=json.loads(t)
         check("read_crash_log by file name", not e and r["exception"]=="EXCEPTION_STACK_OVERFLOW" and r["suspects"]==[])
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==32)
+        # -- file_winner (virtual Data folder with BSAs) --
+        from fixtures import make_bsa as _mk
+        mods_root = os.path.join(tmp, "mods")
+        _mk(os.path.join(mods_root, "SKSE", "Bwin.bsa"), {"meshes\\test\\x.nif": b"bsa-x", "meshes\\test\\y.nif": b"bsa-y"})
+        os.makedirs(os.path.join(mods_root, "SSE Engine Fixes", "meshes", "test"), exist_ok=True)
+        open(os.path.join(mods_root, "SSE Engine Fixes", "meshes", "test", "x.nif"), "wb").write(b"loose")
+        org.pl.order.append("Bwin.esp"); org.pl.st["Bwin.esp"] = mobase.PluginState.ACTIVE
+        e,t = call("file_winner", {"path": "Meshes/Test/X.NIF"}); r=json.loads(t); m = r["matches"][0] if r.get("matches") else {}
+        check("file_winner loose over bsa", not e and m.get("path")=="meshes\\test\\x.nif"
+              and m["winner"]=={"kind":"mod","owner":"SSE Engine Fixes","size":5}
+              and m["overridden"]==[{"kind":"bsa","owner":"Bwin.esp","archive":"Bwin.bsa","archive_in":"SKSE","size":5}])
+        e,t = call("file_winner", {"path": "meshes\\test\\*.nif"}); r=json.loads(t)
+        check("file_winner glob", not e and [x["path"] for x in r["matches"]]==["meshes\\test\\x.nif","meshes\\test\\y.nif"]
+              and r["matches"][1]["winner"]["owner"]=="Bwin.esp")
+        e,t = call("file_winner", {"path": "meshes/none.nif"}); r=json.loads(t)
+        check("file_winner missing", not e and r["matches"]==[])
+        org.pl.order.remove("Bwin.esp"); del org.pl.st["Bwin.esp"]
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==33)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

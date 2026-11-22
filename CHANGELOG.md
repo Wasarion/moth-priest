@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.0
+
+- New tool `file_winner`: every source of a file in the virtual Data folder and which one wins, **including files inside BSAs** (MO2's own file origins only know loose files). Order, lowest to highest: the game's archives from `sResourceArchiveList`/`sResourceArchiveList2` (Skyrim.ini, or the SSE defaults), the archives of each active plugin in load order (`<Plugin>.bsa` and `<Plugin> - Textures.bsa`, the two SSE loads), loose files in the game's Data folder, loose files in enabled mods by priority, Overwrite. `*`/`?` globs list several files.
+- New modules, used by the tools that come next: `lz4.py` (pure-Python LZ4 block and frame decoder), `bsa.py` (reads SSE v105 and LE v104 archives: file lists and single files, LZ4 or zlib; a truncated or corrupt archive is reported as unreadable instead of stopping the index) and `vfs.py` (the index of the virtual Data folder, built from a small snapshot of MO2's state, no MO2 import).
+
 ## 0.14.1
 
 - `record_conflicts` reports far less noise. The first live run (370 plugins, about 8 seconds) listed 16,340 records with lost changes, most of them not real. Now ignored: unused bytes the game skips and plugins fill with leftovers (condition padding, cell grid flags, the 4th byte of cell lighting colours, NPC skill and weapon critical-data padding), cell region lists (XCLR) that only changed order, and positions/rotations of placed references that differ only by rounding (under 0.01). About 7,500 records remain, real conflicts such as landscape, water, sounds, object bounds and NPC records.
