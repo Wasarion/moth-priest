@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.21.0
+
+- New tool `check_interface`:
+  - **menus**: every `.swf` the game sees, by the mod or archive that wins it, with its compression (none, zlib, LZMA), SWF version and class (base game, counted only; replaces the base game; new). Files that are not valid SWF are listed as unreadable.
+  - **as3**: menus made for ActionScript 3, which Skyrim's Scaleform can't run.
+  - **lost_skyui**: a menu built on SkyUI (exports `__Packages.skyui.*` or imports from a `skyui` folder) that another mod's copy, not built on SkyUI, now beats.
+  - **fonts**: `interface/fontconfig.txt` — font libraries it loads that are missing, and `map` lines whose font no loaded library defines (case-insensitive).
+  - **translations**: `interface/translations/*.txt` not in UTF-16 LE with a BOM (SkyUI and SKSE need it), and files more than one mod provides.
+  - Filters: `mod` and `path` (glob), for the menus only.
+- New modules (no MO2 import): `swf.py` reads SWF files (compression, version, exports, imports, fonts, ActionScript 3 flag; refuses headers claiming over 128 MB or too little for a SWF, and caps the LZMA dictionary at the file size), `interface.py` holds the SkyUI, fontconfig and translation checks.
+
 ## 0.20.0
 
 - New tool `check_animations`:

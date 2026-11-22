@@ -446,6 +446,46 @@ def pure_tests():
                                        "", "D:/SSE/data/Meshes/x.hkx", "nonsense line", "D:\\Data\\Games\\SSE\\Data\\meshes\\y.hkx"])
     check("pandora previous output paths (the last Data folder counts)",
           paths_ == ["meshes\\actors\\character\\behaviors\\0_master.hkx", "meshes\\x.hkx", "meshes\\y.hkx"] and odd_ == ["nonsense line"])
+    # -- SWF --
+    from mo2_mcp import swf
+    from fixtures import make_swf
+    for comp in ("none", "zlib", "lzma"):
+        s_ = swf.read(make_swf(comp, 10, exports=["__Packages.skyui.A", "X"], imports=["skyui/itemcard.swf"], fonts=["Futura Condensed"]))
+        check(f"swf {comp}: version, exports, imports, fonts",
+              (s_.compression, s_.version, s_.exports, s_.imports, s_.fonts, s_.as3)
+              == (comp, 10, ["__Packages.skyui.A", "X"], ["skyui/itemcard.swf"], ["Futura Condensed"], False))
+    check("swf as3 flag", swf.read(make_swf(as3=True)).as3)
+    check("swf refuses junk", raises(swf.SwfError, swf.read, b"not a flash file at all"))
+    check("swf refuses truncated zlib", raises(swf.SwfError, swf.read, make_swf("zlib", exports=["A"] * 50)[:30]))
+    check("swf refuses a tag past the end", raises(swf.SwfError, swf.read, make_swf(bad_tag=True)))
+    huge = bytearray(make_swf("zlib")); huge[4:8] = struct.pack("<I", swf.MAX_SIZE + 1)
+    check("swf refuses a huge claimed size", raises(swf.SwfError, swf.read, bytes(huge)))
+    tiny = bytearray(make_swf("zlib")); tiny[4:8] = struct.pack("<I", 0)
+    check("swf refuses a header length too small for a body (no unbounded zlib)", raises(swf.SwfError, swf.read, bytes(tiny)))
+    import lzma as _lzma
+    seen_dict = []
+    _real_dec = _lzma.LZMADecompressor
+    def _spy(*a, **k):
+        seen_dict.append(k["filters"][0]["dict_size"]); return _real_dec(*a, **k)
+    big_dict = bytearray(make_swf("lzma", exports=["A"])); big_dict[13:17] = struct.pack("<I", 0xFFFFFFFF)
+    _lzma.LZMADecompressor = _spy
+    try:
+        ok_ = swf.read(bytes(big_dict)).exports == ["A"]
+    finally:
+        _lzma.LZMADecompressor = _real_dec
+    check("swf lzma: a forged dictionary size is clamped to the file size", ok_ and seen_dict and seen_dict[0] <= max(len(big_dict) * 4, 4096))
+    from mo2_mcp import interface as ui
+    check("skyui base by export or import", [ui.skyui_based(swf.Swf("zlib", 15, False, e, i, [])) for e, i in
+          [(["__Packages.skyui.util.Tween"], []), ([], ["skyui\\ConfigPanel.swf"]), (["__Packages.Shared.GlobalFunc"], ["gfxfontlib.swf"])]]
+          == [True, True, False])
+    libs, maps = ui.fontconfig('\ufefffontlib "Interface\\Fonts_EN.swf"\r\n\r\n  FONTLIB   "Interface\\x.swf"\n'
+                               'map "$A" = "Dragon_script" Normal\nmap "$B"="Controller  Buttons" Normal\nvalidNameChars "abc"\n# x\n')
+    check("fontconfig libs and maps", libs == ["interface\\fonts_en.swf", "interface\\x.swf"]
+          and maps == [("$A", "Dragon_script"), ("$B", "Controller  Buttons")])
+    check("missing fonts, case-insensitive, spaces kept",
+          ui.missing_fonts(maps + [("$C", "Nope")], ["dragon_script", "Controller Buttons"]) ==
+          [{"name": "$B", "font": "Controller  Buttons"}, {"name": "$C", "font": "Nope"}])
+    check("utf16 bom", [ui.utf16(b) for b in (b"\xff\xfe$\x00", b"$TEXT", b"")] == [True, False, False])
     # -- NIF --
     from mo2_mcp import nif
     from fixtures import make_nif, nif_texture_set, nif_effect_shader
@@ -497,7 +537,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 38 tools", len(names)==38)
+        check("tools/list has 39 tools", len(names)==39)
         e,t = call("get_status"); s=json.loads(t)
         check("get_status counts", not e and s["mods"]=={"total":4,"enabled":3,"separators":2} and s["plugins"]["enabled"]==3)
         e,t = call("list_mods", {"separator":"Fixes"}); print(t)
@@ -1215,6 +1255,64 @@ def client():
             for dp in sorted((d for d, _, _ in os.walk(top)), reverse=True):
                 if not os.listdir(dp): os.rmdir(dp)
         org.pl.order.remove("Unofficial Skyrim Special Edition Patch.esp"); del org.pl.st["Unofficial Skyrim Special Edition Patch.esp"]
+        # -- check_interface --
+        from fixtures import make_swf as _swf
+        nb = os.path.join(org.modsPath(), "New Behavior")
+        ui_bsa = os.path.join(tmp, "gamedata", "Skyrim - Interface.bsa")
+        _mk(ui_bsa, {"interface\\bookmenu.swf": _swf("zlib", exports=["__Packages.Shared.GlobalFunc"]),
+                     "interface\\fonts_en.swf": _swf("zlib", fonts=["Dragon_script", "Controller  Buttons"]),
+                     "interface\\fontconfig.txt": b'fontlib "Interface\\fonts_en.swf"\r\n'})
+        made = [ui_bsa,
+                put(al, "interface/bookmenu.swf", _swf("zlib", imports=["skyui/itemcard.swf"])),
+                put(al, "interface/as3.swf", _swf("zlib", as3=True)), put(al, "interface/z.swf", _swf("lzma", 17)),
+                put(al, "interface/junk.swf", b"no flash here"),
+                put(al, "interface/fontconfig.txt", '\ufefffontlib "Interface\\Fonts_EN.swf"\r\nfontlib "Interface\\gone.swf"\r\n'
+                    'map "$A" = "dragon_script" Normal\r\nmap "$B" = "NoSuchFont" Normal\r\n'),
+                put(al, "interface/translations/x_english.txt", "\ufeff$X\tx".encode("utf-16-le")),
+                put(al, "interface/translations/y_english.txt", "$Y\ty"),
+                put(nb, "interface/bookmenu.swf", _swf("none", 10, exports=["__Packages.Shared.GlobalFunc"])),
+                put(nb, "interface/translations/x_english.txt", "\ufeff$X\tx2".encode("utf-16-le"))]
+        e,t = call("check_interface"); r = json.loads(t) if not e else {}
+        gi = {g["mod"]: g for g in r.get("groups", [])}
+        check("check_interface: classes, compression and problems",
+              not e and r["files"] == 4 and r["classes"] == {"game": 1, "replaces_game": 1, "new": 2}
+              and r["compression"] == {"none": 1, "zlib": 2, "lzma": 1} and r["problems"] == {"as3": 1, "lost_skyui": 1}
+              and [x["path"] for x in r.get("unreadable", [])] == ["interface\\junk.swf"])
+        check("check_interface: a SkyUI-based menu lost to another mod's copy",
+              r.get("lost_skyui") == [{"path": "interface\\bookmenu.swf", "winner": "New Behavior", "skyui_copies": ["Address Library"]}]
+              and r.get("as3") == [{"path": "interface\\as3.swf", "owner": "Address Library"}])
+        check("check_interface: problem files come first in the examples",
+              gi.get("Address Library", {}).get("examples", [{}])[0].get("path") == "interface\\as3.swf"
+              and gi.get("New Behavior", {}).get("examples", [{}])[0].get("also") == ["Address Library", "Skyrim - Interface.bsa"])
+        fo = r.get("fonts", {})
+        check("check_interface: fontconfig libraries and fonts",
+              fo.get("found") is True and fo["owner"] == "Address Library" and fo["missing_fontlibs"] == ["interface\\gone.swf"]
+              and fo["fontlibs"] == [{"path": "interface\\fonts_en.swf", "owner": "Skyrim - Interface.bsa", "fonts": 2}]
+              and fo["missing_fonts"] == [{"name": "$B", "font": "NoSuchFont"}])
+        tr = r.get("translations", {})
+        check("check_interface: translation encoding and files two mods provide",
+              tr.get("files") == 2 and tr["not_utf16"] == [{"path": "interface\\translations\\y_english.txt", "owner": "Address Library",
+                                                            "start": "24590979"}]  # "$Y\ty"
+              and tr["same_name"] == [{"path": "interface\\translations\\x_english.txt", "winner": "New Behavior", "also": ["Address Library"]}])
+        oar_swf = put(al, "meshes/actors/character/animations/openanimationreplacer/m/x.swf", _swf("zlib"))
+        e,t = call("check_interface", {"path": "meshes/*"}); r = json.loads(t) if not e else {}
+        check("check_interface: a .swf in an OAR folder is counted, not an error", not e and r["files"] == 1 and r["classes"]["new"] == 1)
+        os.remove(oar_swf)
+        for dp in sorted((d for d, _, _ in os.walk(os.path.join(al, "meshes"))), reverse=True):
+            if not os.listdir(dp): os.rmdir(dp)
+        e,t = call("check_interface", {"mod": "new behavior", "examples": 0}); r = json.loads(t) if not e else {}
+        check("check_interface mod filter and examples 0", not e and [g["mod"] for g in r["groups"]] == ["New Behavior"]
+              and r["groups"][0]["examples"] == [] and r["fonts"]["found"] is True)
+        os.remove(os.path.join(al, "interface", "fontconfig.txt"))
+        _mk(ui_bsa, {"interface\\bookmenu.swf": _swf("zlib")})
+        e,t = call("check_interface", {"path": "interface/z.swf"}); r = json.loads(t) if not e else {}
+        check("check_interface: no fontconfig is not an error", not e and r["fonts"] == {"found": False} and r["files"] == 1
+              and r["compression"] == {"none": 0, "zlib": 0, "lzma": 1} and r["versions"] == {"17": 1})
+        made.remove(os.path.join(al, "interface", "fontconfig.txt"))
+        for fp in made: os.remove(fp)
+        for top in (os.path.join(al, "interface"), os.path.join(nb, "interface")):
+            for dp in sorted((d for d, _, _ in os.walk(top)), reverse=True):
+                if not os.listdir(dp): os.rmdir(dp)
         # -- missing_assets (records asking for files nothing provides) --
         from fixtures import make_plugin as _mp
         def zs(s): return s.encode() + b"\0"
@@ -1280,7 +1378,7 @@ def client():
         org.pl.order.remove("ccTest.esl"); del org.pl.st["ccTest.esl"]
         org.pl.order.remove("Assets.esp"); del org.pl.st["Assets.esp"]; del org.plugin_files["Skyrim.esm"]
         org.pl.order.remove("Bwin.esp"); del org.pl.st["Bwin.esp"]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==38)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==39)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

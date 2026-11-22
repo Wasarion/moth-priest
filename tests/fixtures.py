@@ -213,3 +213,36 @@ def make_hkx(kind):
     if kind == "xml":
         return b'  <?xml version="1.0" encoding="ascii"?>\n<hkpackfile classversion="8">' + bytes(10)
     return b"not havok at all, really" + bytes(40)
+
+
+def make_swf(compression="none", version=15, exports=(), imports=(), fonts=(), as3=False, bad_tag=False):
+    """A small Flash file: FileAttributes, DefineFont2 per font, ImportAssets per url, ExportAssets, End.
+    compression: "none" (FWS), "zlib" (CWS) or "lzma" (ZWS). bad_tag: the last tag claims more bytes than exist."""
+    import lzma
+
+    def tag(code, data):
+        if len(data) < 0x3F:
+            return struct.pack("<H", code << 6 | len(data)) + data
+        return struct.pack("<HI", code << 6 | 0x3F, len(data)) + data
+
+    tags = tag(69, bytes([0x08 if as3 else 0, 0, 0, 0]))
+    for i, f in enumerate(fonts):
+        name = f.encode("latin-1") + b"\0"
+        tags += tag(48, struct.pack("<HBBB", i + 1, 0, 0, len(name)) + name + bytes(4))
+    for u in imports:
+        tags += tag(57, u.encode() + b"\0" + struct.pack("<HH", 1, 1) + b"x\0")
+    if exports:
+        tags += tag(56, struct.pack("<H", len(exports)) + b"".join(struct.pack("<H", i) + e.encode() + b"\0"
+                                                                    for i, e in enumerate(exports)))
+    tags += struct.pack("<H", 0x3F << 6 | 0x3F) + struct.pack("<I", 1000) + b"ab" if bad_tag else tag(0, b"")
+    body = b"\x00" + struct.pack("<HH", 30 << 8, 1) + tags  # empty RECT (nbits 0), 30 fps, 1 frame
+    length = struct.pack("<I", 8 + len(body))
+    if compression == "zlib":
+        return b"CWS" + bytes([version]) + length + zlib.compress(body)
+    if compression == "lzma":
+        lc, lp, pb, dict_size = 3, 0, 2, 1 << 16
+        packed = lzma.compress(body, format=lzma.FORMAT_RAW,
+                               filters=[{"id": lzma.FILTER_LZMA1, "lc": lc, "lp": lp, "pb": pb, "dict_size": dict_size}])
+        props = bytes([(pb * 5 + lp) * 9 + lc]) + struct.pack("<I", dict_size)
+        return b"ZWS" + bytes([version]) + length + struct.pack("<I", len(packed)) + props + packed
+    return b"FWS" + bytes([version]) + length + body

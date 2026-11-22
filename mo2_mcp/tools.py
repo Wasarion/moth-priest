@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, assets, crashlog, dds, loot, nif, outputs, pex, records, scripts, toollogs, vfs
+from . import animations, assets, crashlog, dds, interface, loot, nif, outputs, pex, records, scripts, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -468,6 +468,153 @@ class Mo2Tools:
                           "Pandora's last run that another mod now wins or that are gone, mod behavior files its output "
                           "replaces, and whether USSEP's behavior fixes are lost (USSEP patch not ticked). Reads only.")
         return result
+
+    def check_interface(self, args: dict[str, Any]) -> Any:
+        pattern = vfs.norm(str(args.get("path") or ""))
+        wanted = str(args.get("mod") or "").lower()
+        max_groups = max(1, int(args.get("max_groups") or 30))
+        n_examples = max(0, int(args["examples"])) if args.get("examples") is not None else 5
+        inp = self.invoke(self._vfs_input, 60)
+        index = vfs.build(inp)
+        # the base game's archives and those of Bethesda's plugins (Creation Club)
+        game = {n.lower() for n in vfs.game_archives(inp.game_ini)} | {p.lower() for p in inp.plugins if OFFICIAL.match(p)}
+        cache: dict[str, dict[str, Any]] = {}
+        unreadable: list[dict[str, str]] = []
+
+        def is_game(src: vfs.Source) -> bool:
+            return src.kind == "bsa" and src.owner.lower() in game
+
+        def chosen(path: str, src: vfs.Source) -> bool:
+            if pattern and not (fnmatch.fnmatchcase(path, pattern) if any(c in pattern for c in "*?[") else path == pattern):
+                return False
+            return not wanted or src.owner.lower() == wanted or bool(src.archive and os.path.basename(src.archive).lower() == wanted)
+
+        def load(path: str, src: vfs.Source) -> swf.Swf | None:
+            try:
+                return swf.read(vfs.read(inp, path, src, cache))
+            except (OSError, KeyError, ValueError) as e:  # SwfError is a ValueError
+                unreadable.append({"path": path, "owner": src.owner, "error": str(e)[:200]})
+                return None
+
+        classes: dict[str, int] = dict.fromkeys(("game", "replaces_game", "new"), 0)
+        compression: dict[str, int] = dict.fromkeys(("none", "zlib", "lzma"), 0)
+        versions: collections.Counter[str] = collections.Counter()
+        groups: dict[str, dict[str, Any]] = {}
+        as3: list[dict[str, str]] = []
+        lost: list[dict[str, Any]] = []
+        for path, srcs in sorted(index.files.items()):
+            if not path.endswith(".swf") or not chosen(path, srcs[0]):
+                continue
+            src = srcs[0]
+            s = load(path, src)
+            if s is None:
+                continue
+            cls = animations.classify(path, srcs, game)
+            if cls in ("oar", "dar"):  # an animation-folder class; for a menu only game / replaces_game / new count
+                cls = "replaces_game" if any(is_game(o) for o in srcs) else "new"
+            classes[cls] += 1
+            compression[s.compression] += 1
+            versions[str(s.version)] += 1
+            skyui = interface.skyui_based(s)
+            problem = False
+            if s.as3:
+                as3.append({"path": path, "owner": src.owner})
+                problem = True
+            if not skyui:
+                copies = []
+                for other in srcs[1:]:
+                    if not is_game(other):
+                        o = load(path, other)
+                        if o is not None and interface.skyui_based(o):
+                            copies.append(other.owner)
+                if copies:
+                    lost.append({"path": path, "winner": src.owner, "skyui_copies": copies})
+                    problem = True
+            if is_game(src):
+                continue  # Bethesda's own: counted, not listed
+            g = groups.setdefault(src.owner, {"mod": src.owner, "files": 0, "replaces_game": 0, "new": 0,
+                                              "problems": 0, "examples": []})
+            g["files"] += 1
+            g[cls] += 1
+            g["problems"] += problem
+            g["examples"].append((not problem, {"path": path, "class": cls, "version": s.version, "compression": s.compression,
+                                                "skyui": skyui, "also": [o.owner for o in srcs[1:]]}))
+        rows = sorted(groups.values(), key=lambda g: (-g["problems"], -g["files"], g["mod"]))
+        for g in rows:
+            g["examples"] = [x for _, x in sorted(g["examples"], key=lambda t: t[0])][:n_examples]
+            del g["problems"]
+        result: dict[str, Any] = {
+            "files": sum(classes.values()), "classes": classes, "compression": compression,
+            "versions": dict(sorted(versions.items(), key=lambda kv: int(kv[0]))),
+            "problems": {"as3": len(as3), "lost_skyui": len(lost)}, "groups": rows[:max_groups]}
+        if len(rows) > max_groups:
+            result["more_groups"] = len(rows) - max_groups
+        result["as3"] = as3
+        result["lost_skyui"] = lost
+        result["fonts"] = self._fontconfig_health(inp, index, cache, load)
+        result["translations"] = self._translations_health(inp, index, cache, unreadable)
+        if unreadable:
+            result["unreadable"] = unreadable[:50]
+            if len(unreadable) > 50:
+                result["unreadable_more"] = len(unreadable) - 50
+        if index.unreadable:
+            result["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
+                                             for u in index.unreadable]
+        result["note"] = ("Every interface file (.swf) the game sees, by the mod or archive that wins it: class (game = "
+                          "Bethesda's own, counted only; replaces_game; new), compression and SWF version. as3: menus made "
+                          "for ActionScript 3, which Skyrim can't run. lost_skyui: a menu built on SkyUI that another mod's "
+                          "copy, not built on SkyUI, now beats. fonts: interface/fontconfig.txt - font libraries that are "
+                          "missing and mapped fonts no library defines. translations: files not in UTF-16 LE with a BOM "
+                          "(SkyUI and SKSE need it) and files more than one mod provides. Filters apply to the .swf part "
+                          "only. Reads only.")
+        return result
+
+    def _fontconfig_health(self, inp: vfs.VfsInput, index: vfs.Vfs, cache: dict[str, dict[str, Any]],
+                           load: Callable[[str, vfs.Source], swf.Swf | None]) -> dict[str, Any]:
+        path = "interface\\fontconfig.txt"
+        if path not in index.files:
+            return {"found": False}
+        src = index.files[path][0]
+        try:
+            text = vfs.read(inp, path, src, cache).decode("utf-8-sig", errors="replace")
+        except (OSError, KeyError, ValueError) as e:
+            return {"found": False, "owner": src.owner, "note": f"interface/fontconfig.txt can't be read ({e})."}
+        libs, maps = interface.fontconfig(text)
+        out: dict[str, Any] = {"found": True, "owner": src.owner, "fontlibs": [], "missing_fontlibs": []}
+        defined: list[str] = []
+        failed = False
+        for lib in libs:
+            if lib not in index.files:
+                out["missing_fontlibs"].append(lib)
+                continue
+            s = load(lib, index.files[lib][0])
+            if s is None:
+                failed = True
+                continue
+            defined += s.fonts
+            out["fontlibs"].append({"path": lib, "owner": index.files[lib][0].owner, "fonts": len(s.fonts)})
+        if failed:
+            out["note"] = "A font library can't be read (see unreadable), so mapped fonts were not checked."
+        else:
+            out["missing_fonts"] = interface.missing_fonts(maps, defined)
+        return out
+
+    def _translations_health(self, inp: vfs.VfsInput, index: vfs.Vfs, cache: dict[str, dict[str, Any]],
+                             unreadable: list[dict[str, str]]) -> dict[str, Any]:
+        paths = sorted(p for p in index.files if p.startswith(interface.TRANSLATIONS) and p.endswith(".txt"))
+        not_utf16, same = [], []
+        for path in paths:
+            srcs = index.files[path]
+            try:
+                head = vfs.read(inp, path, srcs[0], cache, limit=4)
+            except (OSError, KeyError, ValueError) as e:
+                unreadable.append({"path": path, "owner": srcs[0].owner, "error": str(e)[:200]})
+                continue
+            if not interface.utf16(head):
+                not_utf16.append({"path": path, "owner": srcs[0].owner, "start": head.hex()})
+            if len(srcs) > 1:
+                same.append({"path": path, "winner": srcs[0].owner, "also": [s.owner for s in srcs[1:]]})
+        return {"files": len(paths), "not_utf16": not_utf16, "same_name": same}
 
     def _pandora_health(self, inp: vfs.VfsInput, index: vfs.Vfs, game: set[str]) -> dict[str, Any]:
         found = [(name, folder) for name, folder in inp.mods if outputs.detect_kind(folder) == "pandora"]
@@ -2243,6 +2390,13 @@ class Mo2Tools:
                  "Filters: mod, path (* glob). Reads only.",
                  {"mod": s, "path": s, "max_groups": {"type": "integer"}, "examples": {"type": "integer"}},
                  self.check_animations, main_thread=False, timeout=600),
+            Tool("check_interface", "Check the interface files the game sees: every menu (.swf) by the mod or archive "
+                 "that wins it, with compression and SWF version; menus made for ActionScript 3 (Skyrim can't run them); "
+                 "SkyUI-based menus that another mod's non-SkyUI copy now beats; interface/fontconfig.txt (missing font "
+                 "libraries, mapped fonts no library defines); and translation files that are not UTF-16 with a BOM or "
+                 "that more than one mod provides. Filters (menus only): mod, path (* glob). Reads only.",
+                 {"mod": s, "path": s, "max_groups": {"type": "integer"}, "examples": {"type": "integer"}},
+                 self.check_interface, main_thread=False, timeout=600),
             Tool("check_scripts", "Check Papyrus scripts in three parts: overrides (a script more than one mod provides where "
                  "the winning copy lacks properties, states or functions another mod's copy has), properties (script "
                  "properties plugin records set that the winning script doesn't declare - DynDOLOD's 'property not "
