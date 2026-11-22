@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.0
+
+- New tool `missing_assets`: meshes and textures that the winning records of the load order ask for and that nothing in the virtual Data folder provides (loose files and BSAs both count, through the `file_winner` index). Fields read: `MODL`/`MOD2`-`MOD5`/`DMDL` (models), `ICON`/`MICO` (icons), `TX00`-`TX07` in texture sets, head-part `NAM1` (tri files), race `ANAM` (skeletons), projectile `NAM1` (muzzle flash), effect-shader textures. Grouped by the plugin that wins the record, with the number of record fields and of different files. `MODL` in armor (`ARMO`) and armor-addon (`ARMA`) records holds FormIDs, not a path, and is skipped. To keep noise out: paths Bethesda's own plugins also ask for are only counted (`vanilla_missing`), records Bethesda's plugins win are skipped unless `include_official`, and generated LOD, terrain and facegen paths are never reported. Textures inside NIFs come with the NIF reader in 0.17.0.
+- New module `assets.py` (no MO2 import). `records.Scanner.keys` can leave record types out.
+- A record with damaged compressed data no longer stops `record_conflicts` or `missing_assets`: it is read as empty and its plugin is listed under `unreadable` with the count.
+- `record_conflicts` and `missing_assets` look up the plugin names given in `plugins`/`ignore` on MO2's GUI thread (before, `record_conflicts` did it from its worker thread).
+
 ## 0.15.0
 
 - New tool `file_winner`: every source of a file in the virtual Data folder and which one wins, **including files inside BSAs** (MO2's own file origins only know loose files). Order, lowest to highest: the game's archives from `sResourceArchiveList`/`sResourceArchiveList2` (Skyrim.ini, or the SSE defaults), the archives of each active plugin in load order (`<Plugin>.bsa` and `<Plugin> - Textures.bsa`, the two SSE loads), loose files in the game's Data folder, loose files in enabled mods by priority, Overwrite. `*`/`?` globs list several files.

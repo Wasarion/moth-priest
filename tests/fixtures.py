@@ -56,3 +56,26 @@ def make_bsa(path, files, compress=False, toggled=frozenset(), version=105):
         pos += len(block)
     with open(path, "wb") as fh:
         fh.write(head + folder_records + blocks + names + data_blob)
+
+
+def make_plugin(path, masters, recs, flags=0):
+    """Write a minimal Skyrim plugin. recs: (sig, form_id, [(subrecord, bytes)], record_flags);
+    record flag 0x40000 stores the body zlib-compressed, as the game does."""
+    def sub(t, v):
+        return t.encode() + struct.pack("<H", len(v)) + v
+
+    hdr = sub("HEDR", struct.pack("<fII", 1.71, len(recs), 0x800))
+    for m in masters:
+        hdr += sub("MAST", m.encode() + b"\0") + sub("DATA", b"\0" * 8)
+    data = b"TES4" + struct.pack("<IIIIHH", len(hdr), flags, 0, 0, 44, 0) + hdr
+    groups: dict[str, bytes] = {}
+    for sig, form_id, fields, rflags in recs:
+        body = b"".join(sub(t, v) for t, v in fields)
+        if rflags & 0x40000:
+            body = struct.pack("<I", len(body)) + zlib.compress(body)
+        groups[sig] = groups.get(sig, b"") + sig.encode() + struct.pack("<IIIIHH", len(body), rflags, form_id, 0, 44, 0) + body
+    for sig, body in groups.items():
+        data += b"GRUP" + struct.pack("<I4sIHHHH", 24 + len(body), sig.encode(), 0, 0, 0, 0, 0) + body
+    with open(path, "wb") as f:
+        f.write(data)
+    return path

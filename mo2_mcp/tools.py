@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import crashlog, loot, outputs, records, toollogs, vfs
+from . import assets, crashlog, loot, outputs, records, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -865,14 +865,8 @@ class Mo2Tools:
                           "existing save. xEdit (-PseudoESL) and ESLifier also check facegen and INI references.")
         return result
 
-    def record_conflicts(self, args: dict[str, Any]) -> Any:
-        focus = {self._plugin_name(n).lower() for n in args.get("plugins") or []}
-        ignore = {self._plugin_name(n).lower() for n in args.get("ignore") or []}
-        sigs = {str(x).strip() for x in args.get("signatures") or []} or None
-        reverted_only = bool(args.get("reverted_only"))
-        max_groups = int(args.get("max_groups") or 30)
-        n_examples = int(args.get("examples") or 3)
-
+    def _plugin_sources(self, ignore: set[str] | None = None) -> tuple[list[records.Source], dict[str, str], list[dict[str, str]]]:
+        """Active plugins in load order as record sources, the mod each comes from, and those that can't be read."""
         def collect() -> list[tuple[str, str, str]]:
             pl = self.org.pluginList()
             active = [p for p in pl.pluginNames() if pl.state(p) == mobase.PluginState.ACTIVE]
@@ -882,7 +876,7 @@ class Mo2Tools:
         origin: dict[str, str] = {}
         unreadable: list[dict[str, str]] = []
         for name, mod, path in self.invoke(collect, 60):
-            if name.lower() in ignore:
+            if ignore and name.lower() in ignore:
                 continue
             src = records.Source(name, path, bool(OFFICIAL.match(name)))
             why = "File not found through MO2's virtual Data folder." if not path or not os.path.isfile(path) else records.probe(src)
@@ -891,6 +885,17 @@ class Mo2Tools:
                 continue
             sources.append(src)
             origin[name] = mod
+        return sources, origin, unreadable
+
+    def record_conflicts(self, args: dict[str, Any]) -> Any:
+        focus = self._plugin_names_lower(args.get("plugins"))
+        ignore = self._plugin_names_lower(args.get("ignore"))
+        sigs = {str(x).strip() for x in args.get("signatures") or []} or None
+        reverted_only = bool(args.get("reverted_only"))
+        max_groups = int(args.get("max_groups") or 30)
+        n_examples = int(args.get("examples") or 3)
+
+        sources, origin, unreadable = self._plugin_sources(ignore)
         losses, stats, scan = records.find_losses(sources, focus or None, sigs, bool(args.get("include_official")))
         if reverted_only:
             losses = [x for x in losses if x.reverted]
@@ -926,6 +931,60 @@ class Mo2Tools:
                           "is undone - usually a missing patch. 'overwritten': the winner has its own value, which is often "
                           "intended. Fields are subrecord types (e.g. DESC, PKID, VMAD); open the records in xEdit to see "
                           "them. Reads files only; nothing is changed and no patch is made.")
+        return result
+
+    def _plugin_names_lower(self, names: Any) -> set[str]:
+        """Exact plugin names, lower case (GUI thread: for worker-thread tools)."""
+        wanted = list(names or [])
+        return self.invoke(lambda: {self._plugin_name(n).lower() for n in wanted}, 60) if wanted else set()
+
+    def missing_assets(self, args: dict[str, Any]) -> Any:
+        focus = self._plugin_names_lower(args.get("plugins"))
+        include_official = bool(args.get("include_official"))
+        max_groups = max(1, int(args.get("max_groups") or 30))
+        n_examples = max(1, int(args.get("examples") or 5))
+        sources, origin, unreadable = self._plugin_sources()
+        index = vfs.build(self.invoke(self._vfs_input, 60))
+        asks, official, damaged = assets.wanted_assets(sources)
+        unreadable += [{"plugin": name, "error": f"{n} record(s) could not be read (damaged data); the rest was checked."}
+                       for name, n in damaged.items()]
+        asks = [a for a in asks if (include_official or not sources[a.plugin].official)
+                and (not focus or sources[a.plugin].name.lower() in focus)]
+        found, vanilla = assets.missing(asks, official, index.files.__contains__,
+                                        {i for i, x in enumerate(sources) if x.official} if include_official else None)
+        groups: dict[int, dict[str, Any]] = {}
+        for a in found:
+            g = groups.setdefault(a.plugin, {"plugin": sources[a.plugin].name, "mod": origin.get(sources[a.plugin].name),
+                                             "missing": 0, "files": set(), "types": collections.Counter(), "examples": []})
+            g["missing"] += 1
+            g["files"].add(a.path)
+            g["types"][a.sig] += 1
+            if len(g["examples"]) < n_examples:
+                label = f"{a.sig} {a.edid} [{a.ref}]" if a.edid else f"{a.sig} [{a.ref}]"
+                g["examples"].append({"path": a.path, "field": a.field, "record": label})
+        rows = sorted(groups.values(), key=lambda g: (-g["missing"], g["plugin"]))
+        for g in rows:
+            g["types"] = dict(g["types"].most_common())
+            g["files"] = len(g["files"])
+        result: dict[str, Any] = {
+            "plugins_checked": len(sources),
+            "records_checked": len({(a.plugin, a.ref) for a in asks}),
+            "paths_checked": len(asks),
+            "missing": len(found),
+            "vanilla_missing": vanilla,
+            "groups": rows[:max_groups],
+        }
+        if len(rows) > max_groups:
+            result["more_groups"] = len(rows) - max_groups
+        if unreadable:
+            result["unreadable"] = unreadable
+        if index.unreadable:
+            result["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
+                                             for u in index.unreadable]
+        result["note"] = ("Meshes and textures that the winning version of a record asks for and that no loose file or BSA "
+                          "provides, grouped by the plugin that wins the record ('missing': record fields, 'files': different files). vanilla_missing: missing paths Bethesda's own "
+                          "plugins ask for too (counted, not listed). Textures inside NIF files are not checked yet. Look a record "
+                          "up in xEdit by its FormID, or in game with DevBench. Reads files only.")
         return result
 
     def check_outputs(self, args: dict[str, Any]) -> Any:
@@ -1699,6 +1758,13 @@ class Mo2Tools:
                  "(Bethesda's own files skipped), with a count of full plugin slots. candidates_only keeps those that can "
                  "be flagged light without changing FormIDs. Reads files only.",
                  {"names": names, "candidates_only": b}, self.plugin_header, main_thread=False, timeout=900),
+            Tool("missing_assets", "Meshes and textures that plugin records ask for and that nothing in the virtual Data "
+                 "folder provides (loose files and BSAs both count). Only the winning version of each record is checked; "
+                 "grouped by the plugin that wins it, with example records (FormID, type, EditorID) and paths. Paths "
+                 "Bethesda's own plugins also ask for are only counted. Filters: plugins (only records these win), "
+                 "include_official. Reads files only; can take a minute.",
+                 {"plugins": names, "include_official": b, "max_groups": {"type": "integer"}, "examples": {"type": "integer"}},
+                 self.missing_assets, main_thread=False, timeout=900),
             Tool("record_conflicts", "Record conflicts between enabled plugins, like xEdit's conflict losers: for every "
                  "record two or more plugins override, which changes of earlier plugins the winning plugin doesn't keep, "
                  "grouped by loser and winner plugin, with the lost fields (subrecord types) and example records. "

@@ -106,6 +106,7 @@ class Scanner:
         self.sources = sources
         self.owners: dict[str, int] = {}
         self.owner_names: list[str] = []
+        self.errors: dict[str, int] = {}  # plugin name -> records that could not be read (damaged data)
 
     def _owner(self, name: str) -> int:
         n = self.owners.get(name)
@@ -114,14 +115,17 @@ class Scanner:
             self.owner_names.append(name)
         return n
 
-    def keys(self, i: int, wanted: set[int] | None = None) -> dict[int, int]:
-        """key -> record offset for the records in source i (only those in wanted, if given)."""
+    def keys(self, i: int, wanted: set[int] | None = None, skip: set[bytes] | None = None) -> dict[int, int]:
+        """key -> record offset for the records in source i (only those in wanted, if given; record types
+        in skip left out)."""
         src, out = self.sources[i], {}
         with open(src.path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
             start = _header(data, src)
             owners = [self._owner(m) for m in src.masters]
             last = len(owners) - 1
-            for pos, _sig, form_id in _walk(data, start, len(data)):
+            for pos, sig, form_id in _walk(data, start, len(data)):
+                if skip and sig in skip:
+                    continue
                 key = owners[min(form_id >> 24, last)] << 24 | (form_id & 0xFFFFFF)
                 if wanted is None or key in wanted:
                     out[key] = pos
@@ -134,21 +138,25 @@ class Scanner:
                 sig = bytes(data[pos:pos + 4]).decode("ascii", "replace")
                 size, flags = struct.unpack_from("<II", data, pos + 4)
                 body = b"" if flags & FLAG_DELETED else bytes(data[pos + 24:pos + 24 + size])
-                if body and flags & FLAG_COMPRESSED:
-                    body = zlib.decompress(body[4:])
                 fields: dict[str, list[bytes]] = {}
-                p, big = 0, None
-                while p + 6 <= len(body):
-                    t = body[p:p + 4].decode("ascii", "replace")
-                    (n,) = struct.unpack_from("<H", body, p + 4)
-                    if t == "XXXX":
-                        (big,) = struct.unpack_from("<I", body, p + 6)
+                try:
+                    if body and flags & FLAG_COMPRESSED:
+                        body = zlib.decompress(body[4:])
+                    p, big = 0, None
+                    while p + 6 <= len(body):
+                        t = body[p:p + 4].decode("ascii", "replace")
+                        (n,) = struct.unpack_from("<H", body, p + 4)
+                        if t == "XXXX":
+                            (big,) = struct.unpack_from("<I", body, p + 6)
+                            p += 6 + n
+                            continue
+                        if big is not None:
+                            n, big = big, None
+                        fields.setdefault(t, []).append(body[p + 6:p + 6 + n])
                         p += 6 + n
-                        continue
-                    if big is not None:
-                        n, big = big, None
-                    fields.setdefault(t, []).append(body[p + 6:p + 6 + n])
-                    p += 6 + n
+                except (zlib.error, struct.error):
+                    self.errors[src.name] = self.errors.get(src.name, 0) + 1
+                    fields = {}  # damaged record: counted, read as empty
                 edid = fields.get("EDID", [b""])[0].split(b"\0", 1)[0].decode("cp1252", "replace")
                 out[key] = Version(i, sig, fields, edid)
         return out

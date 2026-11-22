@@ -55,7 +55,9 @@ class ModList:
 
 class PluginList:
     def __init__(s): s.order=["Skyrim.esm","Update.esm","EngineFixes.esp"]; s.st={p:mobase.PluginState.ACTIVE for p in s.order}; s.light=set(); s.mast={}
-    def pluginNames(s): return list(s.order)
+    def pluginNames(s):
+        if threading.current_thread() is not threading.main_thread(): s.offthread = getattr(s, "offthread", 0) + 1
+        return list(s.order)
     def priority(s,n): return s.order.index(n)
     def loadOrder(s,n): return s.order.index(n) if s.st[n]==mobase.PluginState.ACTIVE else -1
     def state(s,n): return s.st[n]
@@ -293,6 +295,47 @@ def pure_tests():
     check("vfs only <plugin>.bsa and <plugin> - Textures.bsa load",
           sorted(os.path.basename(a) for a, _ in v3.archives if "Mid" in a) == ["Mid - Textures.bsa", "Mid.bsa"])
     check("vfs norm", vfs.norm("Data/Meshes/X.NIF") == "meshes\\x.nif" and vfs.norm("\\textures\\A.dds") == "textures\\a.dds")
+    # -- asset paths in records --
+    from mo2_mcp import assets
+    check("asset_path prefixes", assets.asset_path(b"Data/Meshes/Foo.NIF\0", "meshes") == "meshes\\foo.nif"
+          and assets.asset_path(b"armor\\a.nif\0", "meshes") == "meshes\\armor\\a.nif"
+          and assets.asset_path(b"\0", "meshes") == "")
+    check("paths_in fields", assets.paths_in("TXST", {"TX00": [b"a_d.dds\0"], "TX01": [b"a_n.dds\0"], "EDID": [b"X\0"]})
+          == [("TX00", "textures\\a_d.dds"), ("TX01", "textures\\a_n.dds")]
+          and assets.paths_in("HDPT", {"NAM1": [b"x.tri\0"]}) == [("NAM1", "meshes\\x.tri")]
+          and assets.paths_in("NPC_", {"NAM1": [b"x\0"]}) == [])
+    check("ARMO and ARMA MODL are FormIDs, not paths",
+          assets.paths_in("ARMO", {"MODL": [b"\x12\x34\x01\x04"], "MOD2": [b"a.nif\0"]}) == [("MOD2", "meshes\\a.nif")]
+          and assets.paths_in("ARMA", {"MODL": [b"\x19\x00\x01\x00"], "MOD3": [b"f.nif\0"]}) == [("MOD3", "meshes\\f.nif")])
+    check("asset_path ignores binary values and bare slashes", assets.asset_path(b"i\xab\x01\x04", "meshes") == ""
+          and assets.asset_path(b"\\\0", "meshes") == "")
+    from mo2_mcp import records
+    from fixtures import make_plugin
+    pd = tempfile.mkdtemp()
+    def z(s): return s.encode() + b"\0"
+    pb = make_plugin(os.path.join(pd, "Base.esm"), [], [
+        ("STAT", 0x000800, [("EDID", z("Rock")), ("MODL", z("a.nif"))], 0),
+        ("STAT", 0x000801, [("EDID", z("Packed")), ("MODL", z("packed.nif"))], 0x40000),
+        ("REFR", 0x000802, [("MODL", z("ref.nif"))], 0)], flags=1)
+    pm = make_plugin(os.path.join(pd, "Mod.esp"), ["Base.esm"], [("STAT", 0x000800, [("EDID", z("Rock")), ("MODL", z("b.nif"))], 0)])
+    ps = make_plugin(os.path.join(pd, "Strip.esp"), ["Base.esm"], [("STAT", 0x000800, [("EDID", z("Rock"))], 0)])
+    def srcs(*ps_): return [records.Source(os.path.basename(p), p, os.path.basename(p) == "Base.esm") for p in ps_]
+    asks, official, _ = assets.wanted_assets(srcs(pb, pm))
+    rock = [a for a in asks if a.edid == "Rock"]
+    check("assets winner only", len(rock) == 1 and rock[0].path == "meshes\\b.nif" and rock[0].plugin == 1
+          and rock[0].ref == "Base.esm:000800" and rock[0].field == "MODL" and rock[0].sig == "STAT")
+    asks3, _, _ = assets.wanted_assets(srcs(pb, pm, ps))
+    check("assets override without the model", not [a for a in asks3 if a.edid == "Rock"])
+    check("assets compressed record", any(a.path == "meshes\\packed.nif" for a in asks))
+    check("assets official paths", {"meshes\\a.nif", "meshes\\packed.nif"} <= official and "meshes\\b.nif" not in official)
+    check("assets skipped types", not any("ref.nif" in a.path for a in asks) and "meshes\\ref.nif" not in official)
+    pbad = make_plugin(os.path.join(pd, "Bad.esp"), ["Base.esm"], [
+        ("STAT", 0x01000900, [("EDID", z("Fine")), ("MODL", z("fine.nif"))], 0),
+        ("STAT", 0x01000901, [("EDID", z("Damaged")), ("MODL", z("damaged.nif"))], 0x40000)])
+    raw = bytearray(open(pbad, "rb").read()); raw[-6:] = b"\xff" * 6; open(pbad, "wb").write(bytes(raw))  # break the zlib stream
+    asks_b, _, errors = assets.wanted_assets(srcs(pb, pbad))
+    check("assets damaged record: run goes on, plugin reported", any(a.path == "meshes\\fine.nif" for a in asks_b)
+          and errors == {"Bad.esp": 1})
 
 def client():
     try:
@@ -309,7 +352,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 33 tools", len(names)==33)
+        check("tools/list has 34 tools", len(names)==34)
         e,t = call("get_status"); s=json.loads(t)
         check("get_status counts", not e and s["mods"]=={"total":4,"enabled":3,"separators":2} and s["plugins"]["enabled"]==3)
         e,t = call("list_mods", {"separator":"Fixes"}); print(t)
@@ -840,8 +883,38 @@ def client():
               and r["matches"][1]["winner"]["owner"]=="Bwin.esp")
         e,t = call("file_winner", {"path": "meshes/none.nif"}); r=json.loads(t)
         check("file_winner missing", not e and r["matches"]==[])
+        # -- missing_assets (records asking for files nothing provides) --
+        from fixtures import make_plugin as _mp
+        def zs(s): return s.encode() + b"\0"
+        org.plugin_files["Skyrim.esm"] = _mp(os.path.join(pdir, "Skyrim.esm"), [], [
+            ("STAT", 0x000900, [("EDID", zs("VanillaRock")), ("MODL", zs("vanillamissing.nif"))], 0)], flags=1)
+        src = _mp(os.path.join(tmp, "Assets_src.esp"), ["Skyrim.esm"], [
+            ("STAT", 0x01000800, [("EDID", zs("Loose")), ("MODL", zs("test\\x.nif"))], 0),
+            ("STAT", 0x01000801, [("EDID", zs("InBsa")), ("MODL", zs("Meshes/Test/Y.nif"))], 0),
+            ("STAT", 0x01000802, [("EDID", zs("Nobody")), ("MODL", zs("nobody.nif"))], 0),
+            ("STAT", 0x01000803, [("EDID", zs("Vanilla")), ("MODL", zs("vanillamissing.nif"))], 0),
+            ("STAT", 0x01000804, [("EDID", zs("Lod")), ("MODL", zs("lod\\x.nif"))], 0)])
+        add_plugin("Assets.esp", open(src, "rb").read(), ["Skyrim.esm"])
+        e,t = call("missing_assets"); r=json.loads(t)
+        g = r["groups"][0] if r.get("groups") else {}
+        check("missing_assets reports only the path nothing provides", not e and r["missing"]==1 and len(r["groups"])==1
+              and g.get("plugin")=="Assets.esp" and g.get("types")=={"STAT":1} and g.get("files")==1
+              and g.get("examples")==[{"path":"meshes\\nobody.nif","field":"MODL","record":"STAT Nobody [Assets.esp:000802]"}])
+        check("missing_assets: vanilla paths counted, not listed", r.get("vanilla_missing")==1)
+        check("missing_assets: unreadable plugins listed", any(x["plugin"]=="Broken.esp" for x in r.get("unreadable", [])))
+        e,t = call("missing_assets", {"include_official":True}); r=json.loads(t)
+        check("missing_assets include_official lists Bethesda's own missing paths",
+              not e and any(g["plugin"]=="Skyrim.esm" and g["examples"][0]["path"]=="meshes\\vanillamissing.nif" for g in r["groups"]))
+        org.pl.offthread = 0
+        e,t = call("missing_assets", {"plugins":["Fix.esp"]}); r=json.loads(t)
+        check("missing_assets plugins filter", not e and r["groups"]==[] and r["missing"]==0)
+        e,t = call("record_conflicts", {"plugins":["Fix.esp"], "ignore":["Old.esp"]})
+        check("plugin names resolved on MO2's GUI thread", not e and org.pl.offthread==0)
+        e,t = call("missing_assets", {"plugins":["NoSuch.esp"]})
+        check("missing_assets unknown plugin name is an error", e and "NoSuch.esp" in t)
+        org.pl.order.remove("Assets.esp"); del org.pl.st["Assets.esp"]; del org.plugin_files["Skyrim.esm"]
         org.pl.order.remove("Bwin.esp"); del org.pl.st["Bwin.esp"]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==33)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==34)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:
