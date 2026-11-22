@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.24.0
+
+- New tool `inspect_save` (reads only): opens a Skyrim SE save (`.ess`) from the profile's saves folder (or the game's, without local saves) — the newest, or one whose file name contains `save`.
+  - **save**: player, level, location, race, save number, game date, when it was saved, compression (none, zlib, LZ4).
+  - **plugins**: plugins and light plugins the save uses that are not active now, marked `disabled` (plugin unticked), `mod disabled: <mod>` (its mod is switched off) or `not installed`; active plugins the save didn't have. Names compare without case. Load order is not compared (the game matches records by plugin name).
+  - **sections**: every part of the uncompressed save with bytes and percent (Papyrus, change forms, form ID array, the global data blocks), biggest first; change forms by form type (count and bytes).
+  - **skse_cosave_bytes** for the `.skse` co-save, and **recent**: the 10 newest saves from their headers.
+- New module `saves.py` (no MO2 import): SE save header, plugin lists and section sizes (format from UESP, checked on live saves). Refuses non-SE saves, damaged files and claimed sizes over 512 MB, and never unpacks more than the save claims (`lz4.block_decompress` now stops at the expected size).
+
 ## 0.23.0
 
 - New tool `snapshot` (writes only its own file): saves the build as a known-good state in `<profile>\mo2mcp_snapshots\<date> <name>.json.gz` (gzip JSON, about 3 MB for a 278,000-file build): every mod (on/off, version, Nexus id, order, separators), every plugin (on/off, M/L/Md flags, load order, file size and time) and the winner of every file in the virtual Data folder (mod, size, time). Names are unique; old snapshots are kept until deleted by hand. Optional `note`.

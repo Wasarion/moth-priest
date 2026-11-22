@@ -25,9 +25,9 @@ def _length(data: bytes, pos: int, value: int) -> tuple[int, int]:
     return value, pos
 
 
-def _decode(data: bytes, out: bytearray, limit: int | None = None) -> None:
+def _decode(data: bytes, out: bytearray, limit: int | None = None, cap: int | None = None) -> None:
     """Decode one LZ4 block and append to out (matches may reach back into earlier output).
-    Stops as soon as out holds at least limit bytes."""
+    Stops as soon as out holds at least limit bytes; raises once out would grow past cap."""
     pos, end = 0, len(data)
     while pos < end:
         if limit is not None and len(out) >= limit:
@@ -37,6 +37,8 @@ def _decode(data: bytes, out: bytearray, limit: int | None = None) -> None:
         n, pos = _length(data, pos, token >> 4)
         if pos + n > end:
             raise ValueError("LZ4: truncated literals")
+        if cap is not None and len(out) + n > cap:
+            raise ValueError(f"LZ4: more than the expected {cap} bytes")
         out += data[pos:pos + n]
         pos += n
         if pos >= end or (limit is not None and len(out) >= limit):
@@ -49,6 +51,8 @@ def _decode(data: bytes, out: bytearray, limit: int | None = None) -> None:
             raise ValueError("LZ4: bad match offset")
         length, pos = _length(data, pos, token & 15)
         length += 4
+        if cap is not None and len(out) + length > cap:
+            raise ValueError(f"LZ4: more than the expected {cap} bytes")
         start = len(out) - offset
         if length <= offset:
             out += out[start:start + length]
@@ -58,9 +62,10 @@ def _decode(data: bytes, out: bytearray, limit: int | None = None) -> None:
 
 
 def block_decompress(data: bytes, size: int | None = None, limit: int | None = None) -> bytes:
-    """Decompress one block; with limit, only (at least) the first limit bytes, returned cut to limit."""
+    """Decompress one block; with limit, only (at least) the first limit bytes, returned cut to limit.
+    With size, the output may never grow past it (a damaged block can't unpack to gigabytes)."""
     out = bytearray()
-    _decode(data, out, limit)
+    _decode(data, out, limit, size if limit is None else None)
     if limit is not None:
         return bytes(out[:limit])
     if size is not None and len(out) != size:

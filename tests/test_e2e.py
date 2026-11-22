@@ -608,6 +608,40 @@ def pure_tests():
     check("a record a loser deleted is skipped, never planned as 'remove every field'",
           recs_d == [] and len(sk_d) == 1 and "deleted" in sk_d[0].reason and "DDel.esp" in sk_d[0].reason)
     shutil.rmtree(fd_)
+    # -- saves --
+    from mo2_mcp import saves as sv
+    from fixtures import make_ess
+    for comp_, cname_ in ((0, "none"), (1, "zlib"), (2, "lz4")):
+        raw_ = make_ess(["Skyrim.esm", "Update.esm", "Mod.esp"], ["Light.esp"], compression=comp_, player="Åsa", papyrus=5000)
+        sv_ = sv.read(raw_)
+        check(f"save {cname_}: header, plugins, sections, change forms",
+              (sv_.header.player, sv_.header.level, sv_.header.location, sv_.header.save_number, sv_.header.compression)
+              == ("Åsa", 3, "Riverwood", 7, comp_)
+              and sv_.plugins == ["Skyrim.esm", "Update.esm", "Mod.esp"] and sv_.light_plugins == ["Light.esp"]
+              and sv_.sections[0][0] == "Papyrus" and sum(b for _, b in sv_.sections) == sv_.body_size
+              and "Other" not in dict(sv_.sections)  # every byte accounted for by a known section
+              and [(t, c) for t, c, _ in sv_.change_forms] == [("ACHR", 1), ("REFR", 2)]
+              and sv.read_header(raw_) == sv_.header)
+    raw_ = make_ess(["Skyrim.esm"])
+    check("save refuses a truncated file", raises(sv.SaveError, sv.read, raw_[:len(raw_) - 40]))
+    check("save refuses a wrong magic", raises(sv.SaveError, sv.read, b"NOT_A_SAVEGAME" + raw_[14:]))
+    check("save refuses an Oldrim (version 9) save", raises(sv.SaveError, sv.read, make_ess(["Skyrim.esm"], version=9)))
+    check("save refuses a huge claimed size", raises(sv.SaveError, sv.read, make_ess(["Skyrim.esm"], ulen_override=sv.MAX_BODY + 1)))
+    check("save filetime as text (UTC)", sv.filetime_text(132_000_000_000_000_000) == "2019-04-17 18:40")
+    bad_ = {}
+    for dmg_, comp_ in (("shot", 2), ("loc_offset", 0), ("gd_length", 0), ("cf_lensize", 0), ("overlap", 0), ("lz4_offset", 2),
+                        ("zlib", 1), ("bomb", 1), ("bomb", 2)):
+        try:
+            sv.read(make_ess(["Skyrim.esm"], compression=comp_, damage=dmg_)); bad_[f"{dmg_}/{comp_}"] = "read"
+        except sv.SaveError:
+            pass
+        except Exception as e:  # anything else escaping is the bug
+            bad_[f"{dmg_}/{comp_}"] = repr(e)[:80]
+    check("save: every damaged kind is a SaveError, never another exception", bad_ == {})
+    check("save filetime past year 9999 is text, not a crash", sv.filetime_text(0xFFFFFFFFFFFFFFFF) == "invalid date"
+          and sv.read(make_ess(["Skyrim.esm"], damage="filetime")).header.filetime == 0xFFFFFFFFFFFFFFFF)
+    check("save header with a huge screenshot size", raises(sv.SaveError, sv.read_header, make_ess(["Skyrim.esm"], damage="shot")[:200])
+          or raises(sv.SaveError, sv.read, make_ess(["Skyrim.esm"], damage="shot")))
     # -- NIF --
     from mo2_mcp import nif
     from fixtures import make_nif, nif_texture_set, nif_effect_shader
@@ -659,7 +693,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 42 tools", len(names)==42)
+        check("tools/list has 43 tools", len(names)==43)
         e,t = call("get_status"); s=json.loads(t)
         check("get_status counts", not e and s["mods"]=={"total":4,"enabled":3,"separators":2} and s["plugins"]["enabled"]==3)
         e,t = call("list_mods", {"separator":"Fixes"}); print(t)
@@ -1558,6 +1592,40 @@ def client():
         shutil.rmtree(snap_dir); os.remove(added_f); os.utime(fx, (fx_t, fx_t))
         org.ml.order[:] = order_saved; org.ml.active.clear(); org.ml.active.update(active_saved)
         shutil.rmtree(org.ml.mods.pop("Snap New").p)
+        # -- inspect_save --
+        from fixtures import make_ess as _ess
+        sdir = os.path.join(org.profilePath(), "saves"); os.makedirs(sdir, exist_ok=True)
+        e,t = call("inspect_save")
+        check("inspect_save: no saves names the folder", e and sdir in t)
+        old_s = os.path.join(sdir, "Save1_Older.ess"); open(old_s, "wb").write(_ess(["Skyrim.esm"], player="Old"))
+        os.utime(old_s, (time.time() - 3600, time.time() - 3600))
+        new_s = os.path.join(sdir, "Save2_Newer.ess")
+        open(new_s, "wb").write(_ess(["Skyrim.esm", "AsIs.esp", "Gone.esp", "Overrides.ESP", "Dependent.esp"], ["Light.esp"], papyrus=50000))
+        open(new_s[:-4] + ".skse", "wb").write(b"x" * 123)
+        org.pl.st["Dependent.esp"] = mobase.PluginState.INACTIVE
+        add_mod("Switched Off Mod", {"OffPlugin.esp": ("p", 0)}, active=False)
+        open(new_s, "wb").write(_ess(["Skyrim.esm", "AsIs.esp", "Gone.esp", "Overrides.ESP", "Dependent.esp", "OffPlugin.esp"], ["Light.esp"], papyrus=50000))
+        e,t = call("inspect_save"); r = json.loads(t) if not e else {}
+        check("inspect_save: the newest save, missing and new plugins (case doesn't count)",
+              not e and r["file"].endswith("Save2_Newer.ess") and r["save"]["player"] == "Tester" and r["save"]["compression"] == "lz4"
+              and r["plugins"]["missing"] == [{"plugin": "Gone.esp", "status": "not installed"}, {"plugin": "Dependent.esp", "status": "disabled"},
+                                              {"plugin": "OffPlugin.esp", "status": "mod disabled: Switched Off Mod"}]
+              and "Big.esp" in r["plugins"]["new"] and "Overrides.esp" not in r["plugins"]["new"] and "Light.esp" not in r["plugins"]["new"]
+              and r["plugins"]["in_save"] == 6 and r["plugins"]["light_in_save"] == 1)
+        check("inspect_save: sections, change forms, co-save and recent saves",
+              r["sections"][0]["name"] == "Papyrus" and r["change_forms"]["by_type"][0]["type"] == "ACHR"
+              and r["skse_cosave_bytes"] == 123 and [x["file"] for x in r["recent"]] == ["Save2_Newer.ess", "Save1_Older.ess"])
+        e,t = call("inspect_save", {"save": "older"}); r = json.loads(t) if not e else {}
+        check("inspect_save picks a save by part of its name", not e and r["save"]["player"] == "Old" and "skse_cosave_bytes" not in r)
+        open(old_s, "wb").write(_ess(["Skyrim.esm"])[:200])
+        e,t = call("inspect_save", {"save": "older"})
+        check("inspect_save names a damaged save", e and "Save1_Older.ess" in t)
+        open(new_s, "wb").write(_ess(["Skyrim.esm"], damage="filetime"))
+        e,t = call("inspect_save", {"save": "newer"}); r = json.loads(t) if not e else {}
+        check("inspect_save: an impossible save date is shown, not a crash, also in recent",
+              not e and r["save"]["saved"].startswith("invalid date") and r["recent"][0]["saved"].startswith("invalid date"))
+        org.pl.st["Dependent.esp"] = mobase.PluginState.ACTIVE
+        shutil.rmtree(sdir); org.ml.order.remove("Switched Off Mod"); shutil.rmtree(org.ml.mods.pop("Switched Off Mod").p)
         # -- missing_assets (records asking for files nothing provides) --
         from fixtures import make_plugin as _mp
         def zs(s): return s.encode() + b"\0"
@@ -1623,7 +1691,7 @@ def client():
         org.pl.order.remove("ccTest.esl"); del org.pl.st["ccTest.esl"]
         org.pl.order.remove("Assets.esp"); del org.pl.st["Assets.esp"]; del org.plugin_files["Skyrim.esm"]
         org.pl.order.remove("Bwin.esp"); del org.pl.st["Bwin.esp"]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==42)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==43)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

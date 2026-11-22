@@ -246,3 +246,84 @@ def make_swf(compression="none", version=15, exports=(), imports=(), fonts=(), a
         props = bytes([(pb * 5 + lp) * 9 + lc]) + struct.pack("<I", dict_size)
         return b"ZWS" + bytes([version]) + length + struct.pack("<I", len(packed)) + props + packed
     return b"FWS" + bytes([version]) + length + body
+
+
+def make_ess(plugins, light=(), compression=2, papyrus=1000, change_forms=(("REFR", 2, 10), ("ACHR", 1, 300)),
+             player="Tester", version=12, ulen_override=None, damage=None):
+    """A small Skyrim SE save (.ess): header, 2x2 screenshot, then the body (none / zlib / an LZ4 block of
+    literals only, so no compressor is needed) with plugin lists, location table, global data tables 1-3
+    (table 3's stored count one short, as in real saves), change forms, form ID array, visited worldspaces and
+    the unknown table 3. damage: "shot" (huge screenshot size), "filetime" (date past year 9999), "loc_offset"
+    (an offset past the end), "gd_length" (a global data block longer than the save), "cf_lensize" (a change form
+    with length size 3), "overlap" (unknown table 3 pointing into the form ID array), "lz4_offset" (a match
+    reaching before the start), "zlib" (broken zlib data), "bomb" (a body far bigger than it claims)."""
+    types = ["REFR", "ACHR", "PMIS", "PGRE", "PBEA", "PFLA", "CELL", "INFO", "QUST", "NPC_"]
+
+    def ws(s):
+        b = s.encode("cp1252")
+        return struct.pack("<H", len(b)) + b
+
+    head = struct.pack("<II", version, 7) + ws(player) + struct.pack("<I", 3) + ws("Riverwood") + ws("000.01.02") + ws("NordRace")
+    ft = 0xFFFFFFFFFFFFFFFF if damage == "filetime" else 132_000_000_000_000_000
+    shot = 0xFFFFFFFF if damage == "shot" else 2
+    head += struct.pack("<HffQII", 0, 1.0, 2.0, ft, shot, 2) + struct.pack("<H", compression)
+    pre = b"TESV_SAVEGAME" + struct.pack("<I", len(head)) + head + bytes(2 * 2 * 4)
+    body_start = len(pre)
+    info = struct.pack("<B", len(plugins)) + b"".join(ws(p) for p in plugins)
+    info += struct.pack("<H", len(light)) + b"".join(ws(p) for p in light)
+
+    def gd(t, n):
+        return struct.pack("<II", t, n) + bytes(n)
+
+    t1 = b"".join(gd(t, 10) for t in range(9))
+    if damage == "gd_length":
+        t1 = struct.pack("<II", 0, 0x7FFFFFF0) + t1[8:]
+    t2 = b"".join(gd(t, 4) for t in range(100, 115) if t != 104)
+    t3 = b"".join(gd(t, papyrus if t == 1001 else 6) for t in range(1000, 1006))
+    cf = b""
+    for name, count, size in change_forms:
+        ls = 0 if size < 256 else 1
+        fmt = "B" if ls == 0 else "H"
+        for i in range(count):
+            bits = 3 if damage == "cf_lensize" else ls
+            cf += bytes(3) + struct.pack("<IBB", 0, types.index(name) | bits << 6, 74) + struct.pack("<" + fmt * 2, size, 0) + bytes(size)
+    n_cf = sum(c for _, c, _ in change_forms)
+    tail_ids = struct.pack("<I", 3) + bytes(12)
+    visited = struct.pack("<I", 1) + bytes(4)
+    unknown = struct.pack("<I", 4) + bytes(4)
+    lead = 1 + 4 + len(info) + 100
+    off_t1 = lead
+    off_t2 = off_t1 + len(t1)
+    off_cf = off_t2 + len(t2)
+    off_t3 = off_cf + len(cf)
+    off_fa = off_t3 + len(t3)
+    off_u3 = off_fa + len(tail_ids) + len(visited)
+    if damage == "loc_offset":
+        off_t2 = 0x7FFFFFF0
+    if damage == "overlap":
+        off_u3 = off_fa
+    loc = struct.pack("<10I", off_fa + body_start, off_u3 + body_start, off_t1 + body_start, off_t2 + body_start,
+                      off_cf + body_start, off_t3 + body_start, 9, 14, 5, n_cf) + bytes(60)
+    body = struct.pack("<BI", 78, len(info)) + info + loc + t1 + t2 + cf + t3 + tail_ids + visited + unknown
+    if compression == 0:
+        return pre + body
+    if damage == "bomb":
+        body = bytes(len(body) * 50)  # unpacks to far more than the claimed length
+    if compression == 1:
+        packed = zlib.compress(body)
+        if damage == "zlib":
+            packed = packed[:10] + bytes(10) + packed[20:]
+    elif damage == "lz4_offset":
+        packed = bytes([0x10]) + b"A" + struct.pack("<H", 500) + bytes([0x10]) + b"B"  # a match 500 bytes back after 1 byte
+    else:
+        n = len(body)
+        token = bytes([0xF0]) if n >= 15 else bytes([n << 4])
+        ext = b""
+        if n >= 15:
+            rest = n - 15
+            ext = b"\xff" * (rest // 255) + bytes([rest % 255])
+        packed = token + ext + body
+    ulen = len(body) if ulen_override is None else ulen_override
+    if damage == "bomb":
+        ulen = len(body) // 50
+    return pre + struct.pack("<II", ulen, len(packed)) + packed

@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, assets, crashlog, dds, interface, loot, nif, outputs, patches, pex, records, scripts, snapshots, swf, toollogs, vfs
+from . import animations, assets, crashlog, dds, interface, loot, nif, outputs, patches, pex, records, saves, scripts, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -421,6 +421,105 @@ class Mo2Tools:
                        "A mod renamed in MO2 shows as removed + added, and its files as winner_changed. Files are grouped "
                        "by owner; content_changed means the same mod wins with another size or time. outputs: generated "
                        "outputs check_outputs finds out of date now. Reads only.")
+        return out
+
+    def inspect_save(self, args: dict[str, Any]) -> Any:
+        wanted = str(args.get("save") or "").strip().lower()
+        max_types = max(1, int(args.get("max_types") or 15))
+
+        def collect() -> tuple[str, dict[str, bool], list[tuple[str, str]]]:
+            if self.org.profile().localSavesEnabled():
+                folder = os.path.join(self.org.profilePath(), "saves")
+            else:
+                folder = self.org.managedGame().savesDirectory().absolutePath()
+            pl, ml = self.org.pluginList(), self.org.modList()
+            off = []  # (mod, folder) of switched-off mods: MO2 doesn't list their plugins
+            for n in ml.allModsByProfilePriority():
+                mod = ml.getMod(n)
+                if mod is not None and not mod.isSeparator() and not _flag(ml.state(n), mobase.ModState.ACTIVE):
+                    off.append((n, mod.absolutePath()))
+            return folder, {p: pl.state(p) == mobase.PluginState.ACTIVE for p in pl.pluginNames()}, off
+
+        folder, known, off_mods = self.invoke(collect, 60)
+
+        def mtime(path: str) -> float:
+            try:
+                return os.path.getmtime(path)
+            except OSError:  # the game's autosave rotation may delete it meanwhile
+                return 0.0
+
+        try:
+            found = [os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith(".ess")]
+        except OSError:
+            found = []
+        if not found:
+            raise ToolError(f"No saves (.ess) in {folder}.")
+        found.sort(key=mtime, reverse=True)
+        chosen = [f for f in found if wanted in os.path.basename(f).lower()] if wanted else found
+        if not chosen:
+            raise ToolError(f"No save whose name contains '{wanted}'. Newest: "
+                            + ", ".join(os.path.basename(f) for f in found[:5]))
+        path = chosen[0]
+        others = ", ".join(os.path.basename(f) for f in found if f != path)[:400]
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+            save = saves.read(data)
+        except (OSError, saves.SaveError) as e:
+            raise ToolError(f"{os.path.basename(path)}: {e}. Other saves: {others or 'none'}") from e
+        h = save.header
+        active = {p.lower(): p for p, on in known.items() if on}
+        lower_known = {p.lower() for p in known}
+        in_save = save.plugins + save.light_plugins
+        in_off_mod: dict[str, str] = {}
+        for mod_name, mod_dir in off_mods:
+            try:
+                for entry in os.listdir(mod_dir):
+                    if entry.lower().endswith((".esp", ".esm", ".esl")):
+                        in_off_mod.setdefault(entry.lower(), mod_name)
+            except OSError:
+                continue
+
+        def status(p: str) -> str:
+            if p.lower() in lower_known:
+                return "disabled"
+            if p.lower() in in_off_mod:
+                return f"mod disabled: {in_off_mod[p.lower()]}"
+            return "not installed"
+
+        missing = [{"plugin": p, "status": status(p)} for p in in_save if p.lower() not in active]
+        missing.sort(key=lambda m: m["status"] != "not installed")
+        save_set = {p.lower() for p in in_save}
+        out: dict[str, Any] = {
+            "file": path, "file_size": len(data),
+            "save": {"number": h.save_number, "player": h.player, "level": h.level, "location": h.location,
+                     "game_date": h.game_date, "race": h.race, "saved": saves.filetime_text(h.filetime) + " UTC",
+                     "compression": saves.COMPRESSION[h.compression]},
+            "plugins": {"in_save": len(save.plugins), "light_in_save": len(save.light_plugins), "missing": missing,
+                        "new": [name for low, name in active.items() if low not in save_set]},
+            "sections": [{"name": n, "bytes": b, "percent": round(100 * b / save.body_size, 1)} for n, b in save.sections],
+            "change_forms": {"count": sum(c for _, c, _ in save.change_forms),
+                             "by_type": [{"type": t, "count": c, "bytes": b} for t, c, b in save.change_forms[:max_types]]},
+        }
+        cosave = os.path.splitext(path)[0] + ".skse"
+        if os.path.isfile(cosave):
+            out["skse_cosave_bytes"] = os.path.getsize(cosave)
+        recent = []
+        for f in found[:10]:
+            row: dict[str, Any] = {"file": os.path.basename(f)}
+            try:
+                with open(f, "rb") as fh:
+                    rh = saves.read_header(fh.read(4096))
+                row |= {"number": rh.save_number, "player": rh.player, "level": rh.level, "location": rh.location,
+                        "saved": saves.filetime_text(rh.filetime) + " UTC"}
+            except (OSError, saves.SaveError) as e:
+                row["error"] = str(e)
+            recent.append(row)
+        out["recent"] = recent
+        out["note"] = ("missing: plugins the save uses that are not active now (the game drops their data from the save, "
+                       "which can break quests and items); new: active plugins the save didn't have (usually fine). Load "
+                       "order changes are not compared: the game matches records by plugin name. sections: what the "
+                       "uncompressed save is made of; Papyrus is usually the biggest. Reads only.")
         return out
 
     def file_winner(self, args: dict[str, Any]) -> Any:
@@ -2676,6 +2775,11 @@ class Mo2Tools:
                  {"name": s, "winners": names, "plugins": names, "signatures": names, "ignore": names,
                   "include_official": b, "overwrite": b, "verify": b},
                  self.build_patch, required=["name"], writes=True, main_thread=False, timeout=600),
+            Tool("inspect_save", "Open a Skyrim SE save (.ess; the newest, or one whose file name contains 'save'): player, "
+                 "level, location, save number, game date; the plugins the save needs that are missing or switched off now, "
+                 "and active plugins it didn't have; how its size is made up (Papyrus, change forms by type, ...); the SKSE "
+                 "co-save size; and the 10 newest saves. Reads only.",
+                 {"save": s, "max_types": {"type": "integer"}}, self.inspect_save, main_thread=False, timeout=300),
             Tool("snapshot", "Save the build as it is now, as a known-good state to compare with later: every mod (on/off, "
                  "version, Nexus id, order), every plugin (on/off, flags, load order, file size and time) and the winner "
                  "of every file in the virtual Data folder. Writes only its own file, <profile>\\mo2mcp_snapshots\\<date> "
