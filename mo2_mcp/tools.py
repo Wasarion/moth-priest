@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import collections
 import datetime
+import json
 import fnmatch
 import logging
 import os
@@ -25,7 +26,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import assets, crashlog, dds, loot, nif, outputs, pex, records, scripts, toollogs, vfs
+from . import animations, assets, crashlog, dds, loot, nif, outputs, pex, records, scripts, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -370,6 +371,136 @@ class Mo2Tools:
             result["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
                                              for u in index.unreadable]
         return result
+
+    def check_animations(self, args: dict[str, Any]) -> Any:
+        pattern = vfs.norm(str(args.get("path") or ""))
+        wanted = str(args.get("mod") or "").lower()
+        max_groups = max(1, int(args.get("max_groups") or 30))
+        n_examples = max(0, int(args["examples"])) if args.get("examples") is not None else 5
+        inp = self.invoke(self._vfs_input, 60)
+        index = vfs.build(inp)
+        # the base game's archives and those of Bethesda's plugins (Creation Club)
+        game = {n.lower() for n in vfs.game_archives(inp.game_ini)} | {p.lower() for p in inp.plugins if OFFICIAL.match(p)}
+        cache: dict[str, dict[str, Any]] = {}
+        unreadable: list[dict[str, str]] = []
+
+        def chosen(path: str, src: vfs.Source) -> bool:
+            if pattern and not (fnmatch.fnmatchcase(path, pattern) if any(c in pattern for c in "*?[") else path == pattern):
+                return False
+            return not wanted or src.owner.lower() == wanted or bool(src.archive and os.path.basename(src.archive).lower() == wanted)
+
+        paths = [p for p, srcs in index.files.items() if chosen(p, srcs[0])]
+        classes: dict[str, int] = dict.fromkeys(("game", "replaces_game", "new", "oar", "dar"), 0)
+        formats: dict[str, int] = dict.fromkeys(("se", "le", "tagfile", "xml", "unknown"), 0)
+        groups: dict[str, dict[str, Any]] = {}
+        for path in paths:
+            if not path.endswith(".hkx"):
+                continue
+            srcs = index.files[path]
+            src = srcs[0]
+            try:
+                kind = animations.header(vfs.read(inp, path, src, cache, limit=64))
+            except (OSError, KeyError, ValueError) as e:
+                unreadable.append({"path": path, "owner": src.owner, "error": str(e)})
+                continue
+            cls = animations.classify(path, srcs, game)
+            classes[cls] += 1
+            formats[kind] += 1
+            if kind == "unknown":
+                unreadable.append({"path": path, "owner": src.owner, "error": "not a Havok file (no packfile, tagfile or XML header)"})
+                continue
+            if src.kind == "bsa" and src.owner.lower() in game:
+                continue  # Bethesda's own: counted, not listed
+            g = groups.setdefault(src.owner, {"mod": src.owner, "files": 0, "replaces_game": 0, "new": 0, "oar": 0,
+                                              "dar": 0, "formats": collections.Counter(), "examples": []})
+            g["files"] += 1
+            if cls != "game":
+                g[cls] += 1
+            g["formats"][kind] += 1
+            g["examples"].append({"path": path, "format": kind, "class": cls})
+        rows = sorted(groups.values(), key=lambda g: (-(g["formats"]["le"] + g["formats"]["xml"]), -g["files"], g["mod"]))
+        for g in rows:
+            g["examples"] = sorted(g["examples"], key=lambda x: x["format"] not in ("le", "xml"))[:n_examples]
+            g["formats"] = dict(g["formats"].most_common())
+
+        def owner(path: str) -> str:
+            return index.files[path][0].owner
+
+        configs = animations.oar_config_paths(paths)
+        bad_configs = []
+        for path in configs:
+            try:
+                # plain utf-8: OAR's JSON reader does not skip a byte order mark, so a config with one is unreadable
+                json.loads(vfs.read(inp, path, index.files[path][0], cache).decode("utf-8"))
+            except (OSError, KeyError, ValueError) as e:  # UnicodeDecodeError and JSONDecodeError are ValueErrors
+                bad_configs.append({"path": path, "owner": owner(path), "error": str(e)[:200]})
+        hkx_paths = [p for p in paths if p.endswith(".hkx")]
+        all_paths = list(index.files)  # a config or conditions file counts even when the filters leave it out
+
+        def folder_owner(folder: str) -> str:
+            return owner(next(p for p in hkx_paths if p.startswith(folder + "\\")))
+
+        oar_missing = sorted(set(animations.oar_folders_without_config(all_paths)) &
+                             {p.rsplit("\\", 1)[0] for p in hkx_paths})
+        dar_missing = sorted(set(animations.dar_folders_without_conditions(all_paths)) &
+                             {p.rsplit("\\", 1)[0] for p in hkx_paths})
+        result: dict[str, Any] = {
+            "files": sum(classes.values()), "classes": classes, "formats": formats,
+            "problems": {"le": formats["le"], "xml": formats["xml"]}, "groups": rows[:max_groups]}
+        if len(rows) > max_groups:
+            result["more_groups"] = len(rows) - max_groups
+        result["oar"] = {"configs": len(configs), "bad_configs": bad_configs,
+                         "folders_without_config": [{"path": f, "owner": folder_owner(f)} for f in oar_missing]}
+        result["dar"] = {"folders": len({p.rsplit("\\", 1)[0] for p in hkx_paths if animations.DAR in p}),
+                         "folders_without_conditions": [{"path": f, "owner": folder_owner(f)} for f in dar_missing]}
+        result["pandora"] = self._pandora_health(inp, index, game)
+        if unreadable:
+            result["unreadable"] = unreadable[:50]
+            if len(unreadable) > 50:
+                result["unreadable_more"] = len(unreadable) - 50
+        if index.unreadable:
+            result["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
+                                             for u in index.unreadable]
+        result["note"] = ("Every animation file (.hkx) the game sees, by the mod or archive that wins it. formats: se (works), "
+                          "le (Oldrim 32-bit: crashes SE), xml (the game can't load it), tagfile (works). classes: game "
+                          "(Bethesda's own, counted only), replaces_game, new, oar, dar. oar/dar: folders the replacers "
+                          "skip (no config.json / _conditions.txt) and configs that are not valid JSON. pandora: files of "
+                          "Pandora's last run that another mod now wins or that are gone, mod behavior files its output "
+                          "replaces, and whether USSEP's behavior fixes are lost (USSEP patch not ticked). Reads only.")
+        return result
+
+    def _pandora_health(self, inp: vfs.VfsInput, index: vfs.Vfs, game: set[str]) -> dict[str, Any]:
+        found = [(name, folder) for name, folder in inp.mods if outputs.detect_kind(folder) == "pandora"]
+        listed = [(name, folder, outputs._find(folder, "pandora_engine", "previousoutput.txt")) for name, folder in found]
+        listed = [x for x in listed if x[2]]
+        if not listed:
+            why = "No enabled Pandora output mod." if not found else f"{found[-1][0]} has no Pandora_Engine/PreviousOutput.txt."
+            return {"found": False, "note": why}
+        name, folder, list_path = listed[-1]  # the highest priority one
+        try:
+            with open(str(list_path), encoding="utf-8-sig", errors="replace") as f:
+                paths, odd = animations.previous_output(f)
+        except OSError as e:
+            return {"found": False, "note": f"{name}: Pandora_Engine/PreviousOutput.txt can't be read ({e})."}
+        not_won = [{"path": p, "winner": index.files[p][0].owner} for p in paths
+                   if p in index.files and index.files[p][0].owner != name]
+        missing = [p for p in paths if p not in index.files]
+        overrides = []
+        for p, srcs in index.files.items():
+            if srcs[0].kind == "mod" and srcs[0].owner == name and p.endswith(".hkx") and "\\behaviors\\" in p:
+                mods = [s.owner for s in srcs[1:] if not (s.kind == "bsa" and s.owner.lower() in game)]
+                if mods:
+                    overrides.append({"path": p, "mods": mods})
+        overrides.sort(key=lambda x: x["path"])
+        last = outputs.pandora_last_run(folder)
+        ussep = any(m.lower().startswith("unofficial skyrim special edition patch") for x in overrides for m in x["mods"])
+        out: dict[str, Any] = {"found": True, "output_mod": name, "files_last_run": len(paths), "not_won": not_won,
+                               "missing": missing, "overrides_mod_files": overrides,
+                               "patches_in_last_run": last if last is not None else "unknown (no ActiveMods.json)",
+                               "ussep_patch_not_in_last_run": bool(ussep and (last is None or "ussep" not in last))}
+        if odd:
+            out["lines_not_understood"] = odd[:10]
+        return out
 
     def check_scripts(self, args: dict[str, Any]) -> Any:
         parts = [str(x).lower() for x in (args.get("parts") or ["overrides", "properties", "log"])]
@@ -2104,6 +2235,14 @@ class Mo2Tools:
                  "case or slashes; * and ? work as a glob, e.g. 'meshes/clutter/*.nif'.",
                  {"path": {"type": "string"}, "max": {"type": "integer"}}, self.file_winner, required=["path"],
                  main_thread=False, timeout=300),
+            Tool("check_animations", "Check every animation file (.hkx) the game sees, by the mod or archive that wins it: "
+                 "format (SE, Oldrim/LE that crashes SE, XML the game can't load, tagfile), whether it replaces a "
+                 "base-game file, is new, or belongs to OAR or DAR; OAR folders without config.json and configs that "
+                 "are not valid JSON; DAR folders without _conditions.txt; and Pandora's output: files of its last run "
+                 "another mod now wins or that are gone, mod behavior files it replaces, and lost USSEP behavior fixes. "
+                 "Filters: mod, path (* glob). Reads only.",
+                 {"mod": s, "path": s, "max_groups": {"type": "integer"}, "examples": {"type": "integer"}},
+                 self.check_animations, main_thread=False, timeout=600),
             Tool("check_scripts", "Check Papyrus scripts in three parts: overrides (a script more than one mod provides where "
                  "the winning copy lacks properties, states or functions another mod's copy has), properties (script "
                  "properties plugin records set that the winning script doesn't declare - DynDOLOD's 'property not "

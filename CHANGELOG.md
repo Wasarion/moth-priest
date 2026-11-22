@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.20.0
+
+- New tool `check_animations`:
+  - **files**: every `.hkx` the game sees, by the mod or archive that wins it, with its format from the first 64 bytes. The formats are `se`; `le` (Oldrim 32-bit, crashes SE); `xml` (the game can't load it); `tagfile`; and `unknown`, which is listed as unreadable.
+  - **classes**: base game (counted only), replaces the base game, new, OAR, DAR.
+  - **oar**: OAR mod and submod folders with animations but no `config.json` (OAR skips them), and `config.json`/`user.json` files that are not valid JSON (a byte order mark counts as invalid: OAR can't read it).
+  - **dar**: numbered `_CustomConditions` folders with animations but no `_conditions.txt`.
+  - **pandora**: files listed in the output's `PreviousOutput.txt` that another mod now wins or that are gone, mod behavior files the output replaces, and whether USSEP's behavior fixes are lost (USSEP among them and `ussep` not ticked in the last run).
+  - Filters: `mod` and `path` (glob).
+- New module `animations.py` (no MO2 import): HKX header kinds, classes, OAR/DAR folder checks, Pandora's output list.
+
 ## 0.19.0
 
 - New tool `check_scripts`, in three parts (`parts` picks some):

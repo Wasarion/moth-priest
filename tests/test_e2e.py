@@ -418,6 +418,34 @@ def pure_tests():
     check("papyrus log entries", [(e.kind, e.category, e.script) for e in entries_] ==
           [("warning", "property_not_found", "myscript"), ("error", "missing_script", "gonescript"), ("error", "other", "somescript")])
     check("papyrus log counters (real suspended-stack wording)", stats_ == {"lines": 9, "stack_dumps": 1, "suspended_stack_warnings": 1})
+    # -- animations (.hkx headers, OAR/DAR folders, Pandora output list) --
+    from mo2_mcp import animations as an
+    from fixtures import make_hkx
+    check("hkx header kinds", [an.header(make_hkx(k)) for k in ("se", "le", "tagfile", "xml", "junk")] == ["se", "le", "tagfile", "xml", "unknown"]
+          and an.header(b"") == "unknown")
+    S_ = vfs.Source
+    g_ = {"skyrim - animations.bsa"}
+    check("hkx classify", [an.classify(p_, s_, g_) for p_, s_ in [
+        ("meshes\\actors\\character\\animations\\openanimationreplacer\\m\\s\\a.hkx", [S_("mod", "M")]),
+        ("meshes\\actors\\character\\animations\\dynamicanimationreplacer\\_customconditions\\100\\a.hkx", [S_("mod", "M")]),
+        ("meshes\\a.hkx", [S_("bsa", "Skyrim - Animations.bsa", "x")]),
+        ("meshes\\b.hkx", [S_("mod", "M"), S_("bsa", "Skyrim - Animations.bsa", "x")]),
+        ("meshes\\c.hkx", [S_("mod", "M")])]] == ["oar", "dar", "game", "replaces_game", "new"])
+    oar_ = "meshes\\actors\\character\\animations\\openanimationreplacer\\mod\\"
+    oar2_ = oar_.replace("\\mod\\", "\\mod2\\")
+    files_ = [oar_ + "config.json", oar_ + "sub1\\config.json", oar_ + "sub1\\a.hkx", oar_ + "sub2\\b.hkx", oar_ + "sub2\\user.json",
+              oar_ + "sub1\\_variants_mt_idle\\c.hkx", oar_ + "sub1\\male\\d.hkx", oar2_ + "s\\config.json", oar2_ + "s\\x.hkx"]
+    check("oar: config.json needed in the mod folder and each submod, not in deeper folders",
+          an.oar_folders_without_config(files_) == sorted([oar_ + "sub2", oar2_.rstrip("\\")]))
+    check("oar config paths", an.oar_config_paths(files_) == sorted([oar_ + "config.json", oar_ + "sub1\\config.json", oar_ + "sub2\\user.json",
+                                                                     oar2_ + "s\\config.json"]))
+    dar_ = "meshes\\actors\\character\\animations\\dynamicanimationreplacer\\_customconditions\\"
+    check("dar folders without conditions", an.dar_folders_without_conditions(
+        [dar_ + "100\\_conditions.txt", dar_ + "100\\a.hkx", dar_ + "200\\b.hkx", dar_ + "skyrim.esm\\00000007\\c.hkx"]) == [dar_ + "200"])
+    paths_, odd_ = an.previous_output(["\ufeffC:\\Games\\Skyrim Special Edition\\Data\\meshes\\actors\\character\\Behaviors\\0_Master.hkx",
+                                       "", "D:/SSE/data/Meshes/x.hkx", "nonsense line", "D:\\Data\\Games\\SSE\\Data\\meshes\\y.hkx"])
+    check("pandora previous output paths (the last Data folder counts)",
+          paths_ == ["meshes\\actors\\character\\behaviors\\0_master.hkx", "meshes\\x.hkx", "meshes\\y.hkx"] and odd_ == ["nonsense line"])
     # -- NIF --
     from mo2_mcp import nif
     from fixtures import make_nif, nif_texture_set, nif_effect_shader
@@ -469,7 +497,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 37 tools", len(names)==37)
+        check("tools/list has 38 tools", len(names)==38)
         e,t = call("get_status"); s=json.loads(t)
         check("get_status counts", not e and s["mods"]=={"total":4,"enabled":3,"separators":2} and s["plugins"]["enabled"]==3)
         e,t = call("list_mods", {"separator":"Fixes"}); print(t)
@@ -1117,6 +1145,76 @@ def client():
         for pn in ("ScriptBase.esp", "ScriptUser.esp"):
             org.pl.order.remove(pn); del org.pl.st[pn]
         os.remove(misc); os.remove(plog + ".off"); shutil.rmtree(scr); os.remove(os.path.join(al, "ScriptBase.bsa"))
+        # -- check_animations --
+        from fixtures import make_hkx as _hkx
+        def put(root, rel, data):
+            fp = os.path.join(root, *rel.split("/")); os.makedirs(os.path.dirname(fp), exist_ok=True)
+            open(fp, "wb").write(data if isinstance(data, bytes) else data.encode())
+            return fp
+        made = []
+        for rel, kind in (("meshes/an/se.hkx", "se"), ("meshes/an/le.hkx", "le"), ("meshes/an/x.hkx", "xml"), ("meshes/an/junk.hkx", "junk")):
+            made.append(put(al, rel, _hkx(kind)))
+        oarm = "meshes/actors/character/animations/openanimationreplacer/antest/"  # lower case: Linux test file system
+        made += [put(al, oarm + "config.json", '{"name": "AnTest"}'), put(al, oarm + "sub1/config.json", '\ufeff{"priority": 1}'),
+                 put(al, oarm + "sub1/a.hkx", _hkx("se")), put(al, oarm + "sub2/b.hkx", _hkx("se")),
+                 put(al, oarm + "sub3/config.json", "{bad"), put(al, oarm + "sub3/c.hkx", _hkx("se"))]
+        darm = "meshes/actors/character/animations/dynamicanimationreplacer/_customconditions/"
+        made += [put(al, darm + "100/_conditions.txt", "IsFemale()"), put(al, darm + "100/a.hkx", _hkx("se")),
+                 put(al, darm + "200/b.hkx", _hkx("se"))]
+        beh = "meshes/actors/character/behaviors/"
+        po = os.path.join(org.modsPath(), "Pandora_Output")
+        made += [put(po, beh + "1hm_behavior.hkx", _hkx("se")),
+                 put(po, "Pandora_Engine/PreviousOutput.txt",
+                     "\ufeffC:\\Games\\Skyrim Special Edition\\Data\\meshes\\actors\\character\\Behaviors\\0_master.hkx\r\n"
+                     "C:\\Games\\Skyrim Special Edition\\Data\\meshes\\actors\\character\\Behaviors\\1hm_behavior.hkx\r\n"
+                     "C:\\Games\\Skyrim Special Edition\\Data\\meshes\\actors\\character\\Behaviors\\gone.hkx\r\n")]
+        anim_bsa = os.path.join(tmp, "gamedata", "Skyrim - Animations.bsa")
+        _mk(anim_bsa, {"meshes\\an\\se.hkx": _hkx("se"), "meshes\\actors\\character\\behaviors\\1hm_behavior.hkx": _hkx("se")})
+        ussep_bsa = os.path.join(al, "Unofficial Skyrim Special Edition Patch.bsa")
+        _mk(ussep_bsa, {"meshes\\actors\\character\\behaviors\\1hm_behavior.hkx": _hkx("se")})
+        made += [anim_bsa, ussep_bsa]
+        org.pl.order.append("Unofficial Skyrim Special Edition Patch.esp"); org.pl.st["Unofficial Skyrim Special Edition Patch.esp"] = mobase.PluginState.ACTIVE
+        e,t = call("check_animations", {"path": "meshes/an/*"}); r = json.loads(t) if not e else {}
+        ga = {g["mod"]: g for g in r.get("groups", [])}.get("Address Library", {})
+        check("check_animations: formats and classes of the winners",
+              not e and r["files"] == 4 and r["formats"] == {"se": 1, "le": 1, "tagfile": 0, "xml": 1, "unknown": 1}
+              and r["classes"]["replaces_game"] == 1 and r["classes"]["new"] == 3 and r["problems"] == {"le": 1, "xml": 1}
+              and [x["path"] for x in r.get("unreadable", [])] == ["meshes\\an\\junk.hkx"])
+        check("check_animations: problem files come first in the examples",
+              [x["format"] for x in ga.get("examples", [])][:2] in (["le", "xml"], ["xml", "le"]))
+        e,t = call("check_animations"); r = json.loads(t) if not e else {}
+        oarp = oarm.lower().replace("/", "\\")
+        check("check_animations: OAR folder without config and a bad config",
+              not e and {"path": oarp + "sub2", "owner": "Address Library"} in r["oar"]["folders_without_config"]
+              and [x["path"] for x in r["oar"]["bad_configs"]] == [oarp + "sub1\\config.json", oarp + "sub3\\config.json"]  # BOM, invalid
+              and r["oar"]["configs"] >= 3)
+        check("check_animations: DAR folder without _conditions.txt",
+              [x["path"] for x in r["dar"]["folders_without_conditions"]] == [darm.lower().replace("/", "\\") + "200"])
+        pd = r.get("pandora", {})
+        behp = beh.replace("/", "\\")
+        check("check_animations: Pandora files another mod wins, missing ones, and lost USSEP fixes",
+              pd.get("found") is True and pd["output_mod"] == "Pandora_Output" and pd["files_last_run"] == 3
+              and pd["not_won"] == [{"path": behp + "0_master.hkx", "winner": "New Behavior"}]
+              and pd["missing"] == [behp + "gone.hkx"]
+              and pd["overrides_mod_files"] == [{"path": behp + "1hm_behavior.hkx", "mods": ["Unofficial Skyrim Special Edition Patch.esp"]}]
+              and pd["ussep_patch_not_in_last_run"] is True)
+        e,t = call("check_animations", {"mod": "pandora_output", "examples": 0}); r = json.loads(t) if not e else {}
+        check("check_animations mod filter and examples 0", not e and [g["mod"] for g in r["groups"]] == ["Pandora_Output"]
+              and r["groups"][0]["examples"] == [])
+        os.rename(os.path.join(po, "Pandora_Engine", "PreviousOutput.txt"), os.path.join(po, "Pandora_Engine", "PreviousOutput.off"))
+        e,t = call("check_animations", {"path": "meshes/an/*"}); r = json.loads(t) if not e else {}
+        check("check_animations: no Pandora list is not an error", not e and r["pandora"]["found"] is False)
+        os.makedirs(os.path.join(po, "Pandora_Engine", "PreviousOutput.txt"))  # a folder where the list should be: can't be read
+        e,t = call("check_animations", {"path": "meshes/an/*"}); r = json.loads(t) if not e else {}
+        check("check_animations: an unreadable Pandora list is not an error", not e and r["pandora"]["found"] is False
+              and "PreviousOutput.txt" in r["pandora"]["note"])
+        os.rmdir(os.path.join(po, "Pandora_Engine", "PreviousOutput.txt"))
+        made.append(os.path.join(po, "Pandora_Engine", "PreviousOutput.off")); made.remove(os.path.join(po, "Pandora_Engine", "PreviousOutput.txt"))
+        for fp in made: os.remove(fp)
+        for top in (os.path.join(al, "meshes"), os.path.join(po, "meshes")):  # prune the folders the test made, if now empty
+            for dp in sorted((d for d, _, _ in os.walk(top)), reverse=True):
+                if not os.listdir(dp): os.rmdir(dp)
+        org.pl.order.remove("Unofficial Skyrim Special Edition Patch.esp"); del org.pl.st["Unofficial Skyrim Special Edition Patch.esp"]
         # -- missing_assets (records asking for files nothing provides) --
         from fixtures import make_plugin as _mp
         def zs(s): return s.encode() + b"\0"
@@ -1182,7 +1280,7 @@ def client():
         org.pl.order.remove("ccTest.esl"); del org.pl.st["ccTest.esl"]
         org.pl.order.remove("Assets.esp"); del org.pl.st["Assets.esp"]; del org.plugin_files["Skyrim.esm"]
         org.pl.order.remove("Bwin.esp"); del org.pl.st["Bwin.esp"]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==37)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==38)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

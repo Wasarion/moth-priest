@@ -200,3 +200,16 @@ def make_vmad(scripts, version=5, obj_format=2):
         for pname, ptype, raw in props:
             out += ws(pname) + bytes([ptype]) + (b"\1" if version >= 4 else b"") + raw
     return out
+
+
+def make_hkx(kind):
+    """The first bytes of a Havok file: "se" (64-bit packfile), "le" (32-bit, Oldrim), "tagfile", "xml", "junk"."""
+    if kind in ("se", "le"):
+        head = struct.pack("<IIii", 0x57E0E057, 0x10C0C010, 0, 8) + bytes([8 if kind == "se" else 4, 1, 0, 1])
+        head += struct.pack("<iiii", 3, 1, 0, 0) + struct.pack("<ii", 2, 0)
+        return head + b"hk_2010.2.0-r1\0\xff" + bytes(64)
+    if kind == "tagfile":
+        return struct.pack("<II", 0xCAB00D1E, 0xD011FACE) + bytes(60)
+    if kind == "xml":
+        return b'  <?xml version="1.0" encoding="ascii"?>\n<hkpackfile classversion="8">' + bytes(10)
+    return b"not havok at all, really" + bytes(40)
