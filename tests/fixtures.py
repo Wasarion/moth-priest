@@ -133,3 +133,70 @@ def make_dds(width, height, fmt, mips=1, cubemap=False, dx10=None, bits=32, arra
     if fmt == b"DX10":
         out += struct.pack("<5I", dx10, 3, 0x4 if cubemap else 0, array_size, 0)
     return out
+
+
+def make_pex(name, parent="", props=(), states=None, debug=True, user_flags=False, little_endian=False):
+    """A compiled Papyrus script (Skyrim, big-endian) with one object. props: (name, kind) with kind "auto",
+    "read" (a read function) or "full" (read and write functions). states: state name -> function names.
+    Every function has an assign and a callmethod with two extra arguments (the varargs rule)."""
+    e = "<" if little_endian else ">"
+    strings: list[str] = []
+
+    def si(s):
+        if s not in strings:
+            strings.append(s)
+        return struct.pack(e + "H", strings.index(s))
+
+    def ws(s):
+        b = s.encode("cp1252")
+        return struct.pack(e + "H", len(b)) + b
+
+    def ident(s):
+        return b"\x01" + si(s)
+
+    def func():
+        code = b"\x0d" + ident("::temp0") + b"\x03" + struct.pack(e + "i", 1)           # assign
+        code += b"\x17" + ident("Foo") + ident("self") + ident("::nonevar") + b"\x03" + struct.pack(e + "i", 2)
+        code += b"\x03" + struct.pack(e + "i", 5) + b"\x02" + si("text")               # callmethod + 2 varargs
+        return (si("None") + si("") + struct.pack(e + "IB", 0, 0) + struct.pack(e + "H", 1) + si("a") + si("Int")
+                + struct.pack(e + "H", 0) + struct.pack(e + "H", 2) + code)
+
+    states = {"": ["OnInit"]} if states is None else states
+    body = si(parent) + si("") + struct.pack(e + "I", 0) + si("")
+    body += struct.pack(e + "H", 1) + si("::count_var") + si("Int") + struct.pack(e + "I", 0) + b"\x03" + struct.pack(e + "i", 7)
+    body += struct.pack(e + "H", len(props))
+    for pname, kind in props:
+        body += si(pname) + si("Int") + si("") + struct.pack(e + "I", 0)
+        if kind == "auto":
+            body += b"\x07" + si(f"::{pname}_var")
+        elif kind == "read":
+            body += b"\x01" + func()
+        else:
+            body += b"\x03" + func() + func()
+    body += struct.pack(e + "H", len(states))
+    for sname, funcs in states.items():
+        body += si(sname) + struct.pack(e + "H", len(funcs))
+        for fn in funcs:
+            body += si(fn) + func()
+    obj = si(name) + struct.pack(e + "I", len(body) + 4) + body
+    dbg = b"\x00"
+    if debug:
+        dbg = b"\x01" + struct.pack(e + "Q", 0) + struct.pack(e + "H", 1) + si(name) + si("") + si("OnInit") + b"\x00" + struct.pack(e + "HHH", 2, 3, 4)
+    flags = struct.pack(e + "H", 1) + si("hidden") + b"\x00" if user_flags else struct.pack(e + "H", 0)
+    head = struct.pack(e + "IBBHQ", 0xFA57C0DE, 3, 2, 1, 0) + ws(f"{name}.psc") + ws("user") + ws("pc")
+    table = struct.pack(e + "H", len(strings)) + b"".join(ws(s) for s in strings)
+    return head + table + dbg + flags + struct.pack(e + "H", 1) + obj
+
+
+def make_vmad(scripts, version=5, obj_format=2):
+    """A VMAD subrecord: scripts is [(name, [(property, type, raw value bytes)])]."""
+    def ws(s):
+        b = s.encode("cp1252")
+        return struct.pack("<H", len(b)) + b
+
+    out = struct.pack("<hhH", version, obj_format, len(scripts))
+    for name, props in scripts:
+        out += ws(name) + (b"\0" if version >= 4 else b"") + struct.pack("<H", len(props))
+        for pname, ptype, raw in props:
+            out += ws(pname) + bytes([ptype]) + (b"\1" if version >= 4 else b"") + raw
+    return out

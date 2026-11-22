@@ -1,4 +1,4 @@
-import json, os, sys, threading, time, tempfile, urllib.request, configparser
+import json, os, shutil, struct, sys, threading, time, tempfile, urllib.request, configparser
 os.environ["QT_QPA_PLATFORM"]="offscreen"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import mobase
@@ -375,6 +375,49 @@ def pure_tests():
     check("dds BC1 normal maps are fine (vanilla uses them), BC5 is flagged",
           dds.flags("textures\\a_n.dds", bc1n) == [] and dds.flags("textures\\a_n.dds", dds.read_header(make_dds(1024, 1024, b"ATI2", mips=11))) == ["normal_map_format"])
     check("dds short header", raises(ValueError, dds.read_header, make_dds(64, 64, b"DX10", dx10=98)[:140]))
+    # -- PEX --
+    from mo2_mcp import pex
+    from fixtures import make_pex
+    s_ = pex.read(make_pex("MyQuestScript", "Quest", [("PlayerRef", "auto"), ("Count", "read"), ("Gold", "full")],
+                           {"": ["OnInit", "OnUpdate"], "Busy": ["OnUpdate"]}))
+    check("pex reads name, parent, properties, states",
+          (s_.name, s_.parent, s_.properties, s_.states) == ("MyQuestScript", "quest", ["playerref", "count", "gold"],
+                                                            {"": ["oninit", "onupdate"], "busy": ["onupdate"]}))
+    check("pex without debug info or with user flags", pex.read(make_pex("A", debug=False, user_flags=True)).name == "A")
+    check("pex refuses Fallout 4 (little-endian)", raises(pex.PexError, pex.read, make_pex("A", little_endian=True)))
+    check("pex refuses truncated data", raises(pex.PexError, pex.read, make_pex("A", props=[("P", "full")])[:-5]))
+    check("pex refuses not a pex", raises(pex.PexError, pex.read, b"DDS " + bytes(100)))
+    # -- Papyrus: VMAD, declared properties, comparison, log --
+    from mo2_mcp import scripts as sc
+    from fixtures import make_vmad
+    obj_ = struct.pack("<HhI", 0, 0, 0x14)            # object format 2: unused, alias, FormID
+    raw_ = make_vmad([("MyScript", [("PlayerRef", 1, obj_), ("Name", 2, struct.pack("<H", 2) + b"hi"),
+                                    ("Items", 11, struct.pack("<I", 2) + obj_ + obj_), ("Flags", 15, struct.pack("<I", 3) + b"\1\0\1")]),
+                      ("Other", [])])
+    check("vmad scripts and properties", sc.vmad_scripts(raw_) == [("MyScript", ["PlayerRef", "Name", "Items", "Flags"]), ("Other", [])])
+    check("vmad version 3 has no status bytes", sc.vmad_scripts(make_vmad([("A", [("P", 3, b"\0" * 4)])], version=3)) == [("A", ["P"])])
+    check("vmad damaged raises ValueError", raises(ValueError, sc.vmad_scripts, raw_[:-3]))
+    lib_ = {"child": pex.read(make_pex("Child", "Base", [("Own", "auto")])), "base": pex.read(make_pex("Base", "", [("Inherited", "auto")])),
+            "loopa": pex.read(make_pex("LoopA", "LoopB")), "loopb": pex.read(make_pex("LoopB", "LoopA")),
+            "orphan": pex.read(make_pex("Orphan", "Gone"))}
+    check("declared walks parents", sc.declared("Child", lib_.get) == {"own", "inherited"})
+    check("declared: missing script or parent is None, a cycle stops",
+          sc.declared("Nope", lib_.get) is None and sc.declared("Orphan", lib_.get) is None and sc.declared("LoopA", lib_.get) == set())
+    w_ = pex.read(make_pex("S", props=[("A", "auto")], states={"": ["OnInit"]}))
+    l_ = pex.read(make_pex("S", props=[("A", "auto"), ("B", "auto")], states={"": ["OnInit", "OnLoad"], "Busy": ["OnLoad"]}))
+    check("compare lists what the winner lacks", sc.compare(w_, l_) == sc.Lacks(["b"], ["busy"], [".onload", "busy.onload"])
+          and sc.compare(l_, w_) is None)
+    log_ = ["[11/22/2026 - 10:00:00AM] Papyrus log opened (PC-64)",
+            "[11/22/2026 - 10:00:01AM] warning: Property Gold on script MyScript attached to (0001A2B3) cannot be initialized because the script no longer contains that property",
+            "[11/22/2026 - 10:00:02AM] error: Cannot open store for class \"GoneScript\", missing file?",
+            "[11/22/2026 - 10:00:03AM] error: Cannot call Foo() on a None object, aborting function call",
+            "stack:", "\t[ (00012345)].SomeScript.OnUpdate() - \"SomeScript.psc\" Line 12",
+            "[11/22/2026 - 10:00:04AM] Suspended stack count is over our warning threshold, dumping stacks:", "[11/22/2026 - 10:00:05AM] Dumping stack 1:",
+            "garbage \udcff line"]
+    entries_, stats_ = sc.read_log(log_)
+    check("papyrus log entries", [(e.kind, e.category, e.script) for e in entries_] ==
+          [("warning", "property_not_found", "myscript"), ("error", "missing_script", "gonescript"), ("error", "other", "somescript")])
+    check("papyrus log counters (real suspended-stack wording)", stats_ == {"lines": 9, "stack_dumps": 1, "suspended_stack_warnings": 1})
     # -- NIF --
     from mo2_mcp import nif
     from fixtures import make_nif, nif_texture_set, nif_effect_shader
@@ -426,7 +469,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 36 tools", len(names)==36)
+        check("tools/list has 37 tools", len(names)==37)
         e,t = call("get_status"); s=json.loads(t)
         check("get_status counts", not e and s["mods"]=={"total":4,"enabled":3,"separators":2} and s["plugins"]["enabled"]==3)
         e,t = call("list_mods", {"separator":"Fixes"}); print(t)
@@ -1019,6 +1062,61 @@ def client():
         e,t = call("check_textures", {"path": "textures/ct/*", "mod": "cttex.esp"}); r = json.loads(t) if not e else {}
         check("check_textures mod filter", not e and [g["mod"] for g in r["groups"]]==["CtTex.esp"])
         org.pl.order.remove("CtTex.esp"); del org.pl.st["CtTex.esp"]
+        # -- check_scripts --
+        from fixtures import make_pex as _pexf, make_vmad as _vm, make_plugin as _mp0
+        def zs0(s): return s.encode() + b"\0"
+        scr = os.path.join(al, "scripts"); os.makedirs(scr, exist_ok=True)
+        open(os.path.join(scr, "shared.pex"), "wb").write(_pexf("Shared", "", [("Own", "auto")]))
+        open(os.path.join(scr, "child.pex"), "wb").write(_pexf("Child", "Base", [("Mine", "auto")]))
+        open(os.path.join(scr, "vanilla.pex"), "wb").write(_pexf("Vanilla", "", []))
+        _mk(os.path.join(al, "ScriptBase.bsa"), {
+            "scripts\\shared.pex": _pexf("Shared", "", [("Own", "auto"), ("Extra", "auto")], {"": ["OnInit"], "Busy": ["OnInit"]}),
+            "scripts\\base.pex": _pexf("Base", "", [("Inherited", "auto")])}, compress=True)
+        misc = os.path.join(tmp, "gamedata", "Skyrim - Misc.bsa")
+        _mk(misc, {"scripts\\vanilla.pex": _pexf("Vanilla", "", [("Old", "auto")])})
+        i4 = struct.pack("<i", 1)
+        org.plugin_files["ScriptBase.esp"] = _mp0(os.path.join(pdir, "ScriptBase.esp"), ["Skyrim.esm"], [])
+        org.plugin_files["ScriptUser.esp"] = _mp0(os.path.join(pdir, "ScriptUser.esp"), ["Skyrim.esm"], [
+            ("ACTI", 0x01000900, [("EDID", zs0("Lever")), ("VMAD", _vm([("Shared", [("Own", 3, i4), ("Extra", 3, i4)]),
+                                                                       ("Child", [("Inherited", 3, i4), ("Mine", 3, i4)]),
+                                                                       ("Ghost", [("Any", 3, i4)])]))], 0)])
+        for pn in ("ScriptBase.esp", "ScriptUser.esp"):
+            org.pl.order.append(pn); org.pl.st[pn] = mobase.PluginState.ACTIVE
+        logdir = os.path.join(tmp, "docs", "Logs", "Script"); os.makedirs(logdir, exist_ok=True)
+        plog = os.path.join(logdir, "Papyrus.0.log")
+        with open(plog, "w", encoding="cp1252", newline="\r\n") as f:
+            f.write("[11/22/2026 - 10:00:00AM] Papyrus log opened (PC-64)\n"
+                    "[11/22/2026 - 10:00:01AM] warning: Property Gold on script Shared attached to (0001A2B3) cannot be initialized because the script no longer contains that property\n"
+                    "[11/22/2026 - 10:00:02AM] error: Cannot open store for class \"GoneScript\", missing file?\n"
+                    "[11/22/2026 - 10:00:03AM] error: Cannot call Foo() on a None object, aborting function call\n"
+                    "stack:\n\t[ (00012345)].Child.OnUpdate() - \"Child.psc\" Line 12\n")
+        e,t = call("check_scripts"); r = json.loads(t) if not e else {}
+        ov, pr, lg = r.get("overrides", {}), r.get("properties", {}), r.get("log", {})
+        g0 = (ov.get("groups") or [{}])[0]
+        check("check_scripts: an override that lacks what the other copy has, marked when records set it",
+              not e and len(ov.get("groups", [])) == 1 and (g0.get("winner"), g0.get("loser")) == ("Address Library", "ScriptBase.esp")
+              and g0["examples"][0]["properties"] == ["extra"] and g0["examples"][0]["states"] == ["busy"]
+              and g0["examples"][0]["set_by_records"] == ["extra"])
+        check("check_scripts: overrides of the base game only counted", ov.get("official_losers") == 1)
+        pg = {g["plugin"]: g for g in pr.get("groups", [])}.get("ScriptUser.esp", {})
+        check("check_scripts: undeclared property and missing script, inherited property fine",
+              pr.get("undeclared") == 1 and pr.get("missing_scripts") == 1 and pg.get("undeclared") == 1 and pg.get("missing_scripts") == 1
+              and {(x["script"], x["property"]) for x in pg.get("examples", [])} == {("Shared", "Extra"), ("Ghost", None)})
+        lgs = {g["script"]: g for g in lg.get("groups", [])}
+        check("check_scripts: Papyrus log by script and the mod that wins it",
+              lg.get("found") is True and lg.get("errors") == 2 and lg.get("warnings") == 1
+              and lgs.get("shared", {}).get("mod") == "Address Library" and lgs.get("gonescript", {}).get("mod") == "missing"
+              and lgs.get("child", {}).get("categories") == {"other": 1})
+        e,t = call("check_scripts", {"parts": ["log"], "examples": 0}); r = json.loads(t) if not e else {}
+        check("check_scripts parts and examples 0", not e and set(r) - {"note"} == {"log"} and all(g["examples"] == [] for g in r["log"]["groups"]))
+        os.rename(plog, plog + ".off")
+        e,t = call("check_scripts", {"parts": ["log"]}); r = json.loads(t) if not e else {}
+        check("check_scripts: no log says how to turn logging on", not e and r["log"]["found"] is False and "bEnableLogging" in r["log"]["note"])
+        e,t = call("check_scripts", {"parts": ["nope"]})
+        check("check_scripts refuses an unknown part", e)
+        for pn in ("ScriptBase.esp", "ScriptUser.esp"):
+            org.pl.order.remove(pn); del org.pl.st[pn]
+        os.remove(misc); os.remove(plog + ".off"); shutil.rmtree(scr); os.remove(os.path.join(al, "ScriptBase.bsa"))
         # -- missing_assets (records asking for files nothing provides) --
         from fixtures import make_plugin as _mp
         def zs(s): return s.encode() + b"\0"
@@ -1084,7 +1182,7 @@ def client():
         org.pl.order.remove("ccTest.esl"); del org.pl.st["ccTest.esl"]
         org.pl.order.remove("Assets.esp"); del org.pl.st["Assets.esp"]; del org.plugin_files["Skyrim.esm"]
         org.pl.order.remove("Bwin.esp"); del org.pl.st["Bwin.esp"]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==36)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==37)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

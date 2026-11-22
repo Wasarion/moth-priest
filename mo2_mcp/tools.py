@@ -7,6 +7,7 @@ approach of Antiarc123's "MCP - MO2" plugin (Nexus Mods site mod 2549, GPL-3.0-o
 from __future__ import annotations
 
 import collections
+import datetime
 import fnmatch
 import logging
 import os
@@ -24,7 +25,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import assets, crashlog, dds, loot, nif, outputs, records, toollogs, vfs
+from . import assets, crashlog, dds, loot, nif, outputs, pex, records, scripts, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -369,6 +370,213 @@ class Mo2Tools:
             result["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
                                              for u in index.unreadable]
         return result
+
+    def check_scripts(self, args: dict[str, Any]) -> Any:
+        parts = [str(x).lower() for x in (args.get("parts") or ["overrides", "properties", "log"])]
+        unknown = set(parts) - {"overrides", "properties", "log"}
+        if unknown:
+            raise ToolError(f"Unknown part(s): {', '.join(sorted(unknown))}. Use overrides, properties and/or log.")
+        include_official = bool(args.get("include_official"))
+        max_groups = max(1, int(args.get("max_groups") or 30))
+        n_examples = max(0, int(args["examples"])) if args.get("examples") is not None else 5
+        inp = self.invoke(self._vfs_input, 60)
+        index = vfs.build(inp)
+        # the base game's archives and those of Bethesda's plugins (Creation Club)
+        game = {n.lower() for n in vfs.game_archives(inp.game_ini)} | {p.lower() for p in inp.plugins if OFFICIAL.match(p)}
+        cache: dict[str, dict[str, Any]] = {}
+        unreadable: list[dict[str, str]] = []
+        winners: dict[str, pex.Script | None] = {}
+
+        def read_pex(path: str, src: vfs.Source) -> pex.Script | None:
+            try:
+                return pex.read(vfs.read(inp, path, src, cache))
+            except (OSError, KeyError, ValueError) as e:
+                unreadable.append({"path": path, "owner": src.owner, "error": str(e)})
+                return None
+
+        def load(name: str) -> pex.Script | None:
+            if name not in winners:
+                path = f"scripts\\{name}.pex"
+                srcs = index.files.get(path)
+                winners[name] = read_pex(path, srcs[0]) if srcs else None
+            return winners[name]
+
+        result: dict[str, Any] = {}
+        set_props: dict[str, set[str]] = collections.defaultdict(set)  # undeclared properties records set, by script
+        if "properties" in parts:
+            result["properties"] = self._script_properties(index, load, set_props, include_official, max_groups,
+                                                           n_examples, unreadable)
+        if "overrides" in parts:
+            result["overrides"] = self._script_overrides(index, game, read_pex, load, set_props if "properties" in parts else None,
+                                                         include_official, max_groups, n_examples)
+        if "log" in parts:
+            result["log"] = self._papyrus_log(index, max_groups, n_examples)
+        order = ["overrides", "properties", "log"]
+        result = {k: result[k] for k in order if k in result}
+        if unreadable:
+            result["unreadable"] = unreadable[:50]
+            if len(unreadable) > 50:
+                result["unreadable_more"] = len(unreadable) - 50
+        if index.unreadable:
+            result["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
+                                             for u in index.unreadable]
+        result["note"] = ("overrides: scripts more than one mod provides where the winning copy lacks properties, states or "
+                          "functions another copy has (set_by_records: lacking properties that plugin records still set). "
+                          "properties: script properties the winning records set that the winning script (with its parents) "
+                          "doesn't declare - the game logs 'property not found' - and scripts records name that nothing "
+                          "provides. Base-game copies and Bethesda's own records are only counted unless include_official. "
+                          "Scripts on quest aliases are not checked. log: errors and warnings in Papyrus.0.log by script "
+                          "and the mod that wins it. Reads only.")
+        return result
+
+    def _script_properties(self, index: vfs.Vfs, load: Callable[[str], pex.Script | None], set_props: dict[str, set[str]],
+                           include_official: bool, max_groups: int, n_examples: int, unreadable: list[dict[str, str]]) -> dict[str, Any]:
+        sources, origin, bad_plugins = self._plugin_sources()
+        unreadable.extend(bad_plugins)
+        scan = records.Scanner(sources)
+        offsets = [scan.keys(i, skip=scripts.NO_VMAD) for i in range(len(sources))]
+        winner: dict[int, int] = {}
+        for i, offs in enumerate(offsets):
+            for key in offs:
+                winner[key] = i
+        names = {s.name.lower(): s.name for s in sources}
+        decl: dict[str, set[str] | None] = {}
+        counts = collections.Counter()
+        bad_vmad: collections.Counter[str] = collections.Counter()
+        groups: dict[str, dict[str, Any]] = {}
+        for i, src in enumerate(sources):
+            mine = {k: o for k, o in offsets[i].items() if winner[k] == i}
+            for key, v in scan.versions(i, mine).items():
+                raw = v.fields.get("VMAD")
+                if not raw:
+                    continue
+                try:
+                    found = scripts.vmad_scripts(raw[0])
+                except ValueError:
+                    bad_vmad[src.name] += 1
+                    continue
+                counts["records"] += 1
+                owner = scan.owner_names[key >> 24]
+                ref = f"{names.get(owner, owner)}:{key & 0xFFFFFF:06X}"
+                label = f"{v.sig} {v.edid} [{ref}]" if v.edid else f"{v.sig} [{ref}]"
+                for sname, props in found:
+                    if not sname:
+                        continue
+                    counts["scripts"] += 1
+                    counts["properties"] += len(props)
+                    low = sname.lower()
+                    problems: list[str | None] = []
+                    if f"scripts\\{low}.pex" not in index.files:
+                        problems = [None]
+                    else:
+                        if low not in decl:
+                            decl[low] = scripts.declared(low, load)
+                        have = decl[low]
+                        if have is None:
+                            counts["parents_missing"] += 1
+                            continue
+                        problems = [p for p in props if p.lower() not in have]
+                        set_props[low].update(p.lower() for p in problems if p)
+                    for prop in problems:
+                        kind = "missing_scripts" if prop is None else "undeclared"
+                        if src.official and not include_official:
+                            counts[f"official_{kind}"] += 1
+                            continue
+                        counts[kind] += 1
+                        g = groups.setdefault(src.name, {"plugin": src.name, "mod": origin.get(src.name), "records": set(),
+                                                         "undeclared": 0, "missing_scripts": 0, "examples": []})
+                        g["records"].add(key)
+                        g[kind] += 1
+                        if len(g["examples"]) < n_examples:
+                            g["examples"].append({"record": label, "script": sname, "property": prop})
+        unreadable.extend({"plugin": name, "error": f"{n} record(s) could not be read (damaged data); the rest was checked."}
+                          for name, n in scan.errors.items())
+        unreadable.extend({"plugin": name, "error": f"{n} record(s) with a damaged script list (VMAD); the rest was checked."}
+                          for name, n in bad_vmad.items())
+        rows = sorted(groups.values(), key=lambda g: (-(g["undeclared"] + g["missing_scripts"]), g["plugin"]))
+        for g in rows:
+            g["records"] = len(g["records"])
+        out: dict[str, Any] = {k: counts[k] for k in ("records", "scripts", "properties", "undeclared", "missing_scripts",
+                                                       "official_undeclared", "official_missing_scripts", "parents_missing")}
+        out["groups"] = rows[:max_groups]
+        if len(rows) > max_groups:
+            out["more_groups"] = len(rows) - max_groups
+        return out
+
+    def _script_overrides(self, index: vfs.Vfs, game: set[str], read_pex: Callable[[str, vfs.Source], pex.Script | None],
+                          load: Callable[[str], pex.Script | None], set_props: dict[str, set[str]] | None,
+                          include_official: bool, max_groups: int, n_examples: int) -> dict[str, Any]:
+        compared = official = 0
+        overridden: set[str] = set()
+        groups: dict[tuple[str, str], dict[str, Any]] = {}
+        for path, srcs in index.files.items():
+            if len(srcs) < 2 or not path.startswith("scripts\\") or not path.endswith(".pex"):
+                continue
+            compared += 1
+            name = path[8:-4]
+            win = load(name) if "\\" not in name else read_pex(path, srcs[0])
+            if win is None:
+                continue
+            for src in srcs[1:]:
+                lose = read_pex(path, src)
+                lacks = scripts.compare(win, lose) if lose else None
+                if lacks is None:
+                    continue
+                if src.kind == "bsa" and src.owner.lower() in game and not include_official:
+                    official += 1
+                    continue
+                overridden.add(path)
+                g = groups.setdefault((srcs[0].owner, src.owner), {
+                    "winner": srcs[0].owner, "loser": src.owner, "scripts": 0, "lacks_properties": 0,
+                    "lacks_functions": 0, "lacks_states": 0, "examples": []})
+                g["scripts"] += 1
+                g["lacks_properties"] += len(lacks.properties)
+                g["lacks_functions"] += len(lacks.functions)
+                g["lacks_states"] += len(lacks.states)
+                if len(g["examples"]) < n_examples:
+                    used = sorted(set(lacks.properties) & set_props.get(name, set())) if set_props is not None else []
+                    g["examples"].append({"script": win.name, "properties": lacks.properties, "states": lacks.states,
+                                          "functions": lacks.functions[:8], "set_by_records": used})
+        rows = sorted(groups.values(), key=lambda g: (-g["lacks_properties"], -g["scripts"], g["winner"], g["loser"]))
+        out: dict[str, Any] = {"scripts_compared": compared, "overridden": len(overridden), "official_losers": official,
+                               "groups": rows[:max_groups]}
+        if len(rows) > max_groups:
+            out["more_groups"] = len(rows) - max_groups
+        return out
+
+    def _papyrus_log(self, index: vfs.Vfs, max_groups: int, n_examples: int) -> dict[str, Any]:
+        path = self.invoke(lambda: os.path.join(self.org.managedGame().documentsDirectory().absolutePath(),
+                                                "Logs", "Script", "Papyrus.0.log"), 60)
+        if not os.path.isfile(path):
+            return {"found": False, "note": "No Papyrus.0.log: set bEnableLogging=1 under [Papyrus] in Skyrim.ini (the "
+                                            "profile's own INI if the profile uses local settings) and play once."}
+        with open(path, encoding="cp1252", errors="replace", newline="") as f:
+            entries, stats = scripts.read_log(f)
+        groups: dict[str, dict[str, Any]] = {}
+        for e in entries:
+            key = e.script or "?"
+            g = groups.get(key)
+            if g is None:
+                srcs = index.files.get(f"scripts\\{e.script}.pex") if e.script else None
+                mod = "?" if not e.script else srcs[0].owner if srcs else "missing"
+                g = groups[key] = {"script": key, "mod": mod, "errors": 0, "warnings": 0,
+                                   "categories": collections.Counter(), "examples": []}
+            g["errors" if e.kind == "error" else "warnings"] += 1
+            g["categories"][e.category] += 1
+            if len(g["examples"]) < n_examples and e.message not in g["examples"]:
+                g["examples"].append(e.message)
+        rows = sorted(groups.values(), key=lambda g: (-g["errors"], -g["warnings"], g["script"]))
+        for g in rows:
+            g["categories"] = dict(g["categories"].most_common())
+        modified = datetime.datetime.fromtimestamp(os.path.getmtime(path)).isoformat(timespec="seconds")
+        out: dict[str, Any] = {"found": True, "path": path, "modified": modified, "lines": stats["lines"],
+                               "errors": sum(e.kind == "error" for e in entries),
+                               "warnings": sum(e.kind == "warning" for e in entries),
+                               "stack_dumps": stats["stack_dumps"], "suspended_stack_warnings": stats["suspended_stack_warnings"],
+                               "groups": rows[:max_groups]}
+        if len(rows) > max_groups:
+            out["more_groups"] = len(rows) - max_groups
+        return out
 
     def check_textures(self, args: dict[str, Any]) -> Any:
         pattern = vfs.norm(str(args.get("path") or ""))
@@ -1896,6 +2104,15 @@ class Mo2Tools:
                  "case or slashes; * and ? work as a glob, e.g. 'meshes/clutter/*.nif'.",
                  {"path": {"type": "string"}, "max": {"type": "integer"}}, self.file_winner, required=["path"],
                  main_thread=False, timeout=300),
+            Tool("check_scripts", "Check Papyrus scripts in three parts: overrides (a script more than one mod provides where "
+                 "the winning copy lacks properties, states or functions another mod's copy has), properties (script "
+                 "properties plugin records set that the winning script doesn't declare - DynDOLOD's 'property not "
+                 "found' - and scripts records name that nothing provides), log (errors and warnings in Papyrus.0.log "
+                 "by script and the mod that wins it). 'parts' picks some of them; base-game copies and Bethesda's own "
+                 "records are only counted unless include_official. Reads only; about a minute on a big build.",
+                 {"parts": {"type": "array", "items": s}, "include_official": {"type": "boolean"},
+                  "max_groups": {"type": "integer"}, "examples": {"type": "integer"}},
+                 self.check_scripts, main_thread=False, timeout=900),
             Tool("check_textures", "Read the header of every texture the game sees (loose and in BSAs) and report per mod: "
                  "count, file size, estimated video memory (largest first) and likely problems - large uncompressed "
                  "textures, missing mipmaps, sizes that are not a power of two, normal maps in a format that loses a "

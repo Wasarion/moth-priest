@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.19.0
+
+- New tool `check_scripts`, in three parts (`parts` picks some):
+  - **overrides**: every `scripts\*.pex` more than one source provides, where the winning copy lacks properties, states or functions a losing copy has. Grouped by winner and loser. A missing property that winning plugin records still set is listed under `set_by_records`.
+  - **properties**: every script property the winning records set (VMAD) that the winning script and its parents don't declare, and scripts records name that nothing provides. Grouped by plugin, with record examples.
+  - **log**: errors and warnings in `Papyrus.0.log`, by script and the mod that wins it, with counts of stack dumps and suspended-stack warnings (the game's sign of script overload).
+  - Base-game copies and Bethesda's own records are only counted unless `include_official`.
+  - Scripts on quest aliases are not checked.
+  - Record types that never carry scripts are skipped when reading plugins.
+- New module `pex.py` (no MO2 import): reads compiled Papyrus scripts (name, parent, properties, states, functions).
+- New module `scripts.py` (no MO2 import): the VMAD script list, declared properties through parents, comparing two copies of a script, and the Papyrus log.
+
 ## 0.18.0
 
 - New tool `check_textures`: the header of every texture the game sees (loose and in BSAs) and, per mod or archive that wins them, the count, file size and estimated video memory (all mip levels; six faces for cubemaps), largest first. Flags: `uncompressed_large` (uncompressed and over 2048), `no_mipmaps` (over 256, not under `textures\interface\`), `not_power_of_two` (not interface), `normal_map_format` (a `_n`/`_msn` map in BC4/BC5 has only one or two channels). Tuned on the live build: only `textures\` is judged; generated LOD, terrain, facegen and flowmap textures and the base game's and Creation Club archives are counted but not flagged; BC1 normal maps are not flagged (vanilla stores normal maps without specular that way). Files that are not valid textures are listed. Filters `mod` and `path` (glob).
