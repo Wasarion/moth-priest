@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.25.0
+
+- `inspect_save` now reads the save's Papyrus block and adds **papyrus**: the Papyrus version, string count, how many scripts the save defines and how many script instances it holds; **top_scripts** (up to `max_scripts`, default 15) with each script's instance count and the mod giving its `.pex`; and **orphaned** (up to 50, then `orphaned_more`): scripts in the save with no `scripts\<name>.pex` in the Data folder any more, with their instance counts; `undefined: true` when only instances are left (no definition). Unreadable archives are listed, and a **warning** says not to clean when built-in scripts such as `ObjectReference` look orphaned (the Data folder was not read in full). The note points to ReSaver (FallrimTools) for cleaning, on a copy of the save first. A damaged Papyrus block gives `papyrus.error`; the rest of the answer is unchanged.
+- `saves.py`: new `papyrus()` reads the string table, script definitions and script instances (SE layout, checked on 14 live saves). Every count must fit in the block and every index must point into the string table, or it is a `SaveError`. Instances of undefined scripts are counted; more than 10 % of them means a misread and is a `SaveError` too.
+
 ## 0.24.0
 
 - New tool `inspect_save` (reads only): opens a Skyrim SE save (`.ess`) from the profile's saves folder (or the game's, without local saves) — the newest, or one whose file name contains `save`.

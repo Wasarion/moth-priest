@@ -642,6 +642,24 @@ def pure_tests():
           and sv.read(make_ess(["Skyrim.esm"], damage="filetime")).header.filetime == 0xFFFFFFFFFFFFFFFF)
     check("save header with a huge screenshot size", raises(sv.SaveError, sv.read_header, make_ess(["Skyrim.esm"], damage="shot")[:200])
           or raises(sv.SaveError, sv.read, make_ess(["Skyrim.esm"], damage="shot")))
+    pap_raw_ = make_ess(["Skyrim.esm"], scripts={"MyQuestScript": 3, "ObjectReference": 2})
+    pap_ = sv.papyrus(sv.read(pap_raw_).papyrus)
+    check("papyrus: version, defined scripts and instances per script",
+          pap_.version == 6 and sorted(pap_.scripts) == ["MyQuestScript", "ObjectReference"]
+          and pap_.instances == {"MyQuestScript": 3, "ObjectReference": 2} and pap_.strings >= 2)
+    check("papyrus: an index past the string table is a SaveError",
+          raises(sv.SaveError, sv.papyrus, sv.read(make_ess(["Skyrim.esm"], scripts={"A": 1}, damage="pap_index")).papyrus))
+    check("papyrus: more instances than the block can hold is a SaveError",
+          raises(sv.SaveError, sv.papyrus, sv.read(make_ess(["Skyrim.esm"], scripts={"A": 1}, damage="pap_count")).papyrus))
+    check("papyrus: a zero-filled block (no version) is a SaveError",
+          raises(sv.SaveError, sv.papyrus, sv.read(make_ess(["Skyrim.esm"])).papyrus))
+    und_ = sv.papyrus(sv.read(make_ess(["Skyrim.esm"], scripts={"A": 20}, damage="pap_undef")).papyrus)
+    check("papyrus: an instance of a script the save doesn't define is counted and listed as undefined",
+          und_.instances == {"A": 19, "self": 1} and und_.undefined == ["self"])
+    check("papyrus: most instances naming undefined scripts is a misread, a SaveError",
+          raises(sv.SaveError, sv.papyrus, sv.read(make_ess(["Skyrim.esm"], scripts={"A": 20}, damage="pap_misread")).papyrus))
+    check("papyrus: a cut-short block is a SaveError",
+          raises(sv.SaveError, sv.papyrus, sv.read(pap_raw_).papyrus[:30]) and raises(sv.SaveError, sv.papyrus, b""))
     # -- NIF --
     from mo2_mcp import nif
     from fixtures import make_nif, nif_texture_set, nif_effect_shader
@@ -1624,6 +1642,38 @@ def client():
         e,t = call("inspect_save", {"save": "newer"}); r = json.loads(t) if not e else {}
         check("inspect_save: an impossible save date is shown, not a crash, also in recent",
               not e and r["save"]["saved"].startswith("invalid date") and r["recent"][0]["saved"].startswith("invalid date"))
+        add_mod("Script Mod", {"scripts/MyQuestScript.pex": ("p", 0)})
+        open(os.path.join(sdir, "Save3_Pap.ess"), "wb").write(_ess(["Skyrim.esm"], scripts={"GoneScript": 2, "MyQuestScript": 5}))
+        e,t = call("inspect_save", {"save": "save3"}); r = json.loads(t) if not e else {}
+        pp_ = r.get("papyrus", {})
+        check("inspect_save papyrus: counts, top scripts with their mod, orphans (case-insensitive .pex lookup)",
+              not e and pp_.get("found") is True and pp_.get("version") == 6 and pp_.get("scripts_defined") == 2
+              and pp_.get("instances") == 7
+              and pp_.get("top_scripts", [None])[0] == {"script": "MyQuestScript", "instances": 5, "mod": "Script Mod"}
+              and pp_.get("orphaned") == [{"script": "GoneScript", "instances": 2}] and "ReSaver" in r.get("note", ""))
+        e,t = call("inspect_save", {"save": "save3", "max_scripts": 1}); r = json.loads(t) if not e else {}
+        check("inspect_save papyrus: max_scripts limits top_scripts", not e and len(r["papyrus"]["top_scripts"]) == 1)
+        open(os.path.join(sdir, "Save4_BadPap.ess"), "wb").write(_ess(["Skyrim.esm"], scripts={"A": 1}, damage="pap_index"))
+        e,t = call("inspect_save", {"save": "save4"}); r = json.loads(t) if not e else {}
+        check("inspect_save papyrus: a damaged Papyrus block is an error entry, the rest still answers",
+              not e and r["papyrus"]["found"] is True and "string table" in r["papyrus"]["error"]
+              and r["save"]["player"] == "Tester" and "missing" in r["plugins"])
+        open(os.path.join(sdir, "Save5_NoPap.ess"), "wb").write(_ess(["Skyrim.esm"], papyrus=0))
+        e,t = call("inspect_save", {"save": "save5"}); r = json.loads(t) if not e else {}
+        check("inspect_save papyrus: an empty Papyrus block is found: false", not e and r["papyrus"] == {"found": False})
+        open(os.path.join(sdir, "Save6_Undef.ess"), "wb").write(_ess(["Skyrim.esm"], scripts={"MyQuestScript": 20}, damage="pap_undef"))
+        e,t = call("inspect_save", {"save": "save6"}); r = json.loads(t) if not e else {}
+        check("inspect_save papyrus: instances of an undefined script are orphans marked undefined",
+              not e and r["papyrus"].get("orphaned") == [{"script": "self", "instances": 1, "undefined": True}])
+        open(os.path.join(sdir, "Save7_Base.ess"), "wb").write(_ess(["Skyrim.esm"], scripts={f"Gone{n:03}": 1 for n in range(60)} | {"ObjectReference": 1}))
+        add_mod("Bad Archive", {"Big.bsa": ("garbage", 0)})
+        e,t = call("inspect_save", {"save": "save7"}); r = json.loads(t) if not e else {}
+        pp_ = r.get("papyrus", {})
+        check("inspect_save papyrus: unreadable archives listed, a warning when built-in scripts look orphaned, orphans capped",
+              not e and any(u["archive"] == "Big.bsa" for u in pp_.get("archives_unreadable", []))
+              and "ObjectReference" in pp_.get("warning", "") and len(pp_["orphaned"]) == 50 and pp_.get("orphaned_more") == 11)
+        org.ml.order.remove("Bad Archive"); org.ml.active.discard("Bad Archive"); shutil.rmtree(org.ml.mods.pop("Bad Archive").p)
+        org.ml.order.remove("Script Mod"); org.ml.active.discard("Script Mod"); shutil.rmtree(org.ml.mods.pop("Script Mod").p)
         org.pl.st["Dependent.esp"] = mobase.PluginState.ACTIVE
         shutil.rmtree(sdir); org.ml.order.remove("Switched Off Mod"); shutil.rmtree(org.ml.mods.pop("Switched Off Mod").p)
         # -- missing_assets (records asking for files nothing provides) --

@@ -5,7 +5,11 @@ Papyrus, change forms by form type, the form ID array).
 Format from UESP's "Skyrim Mod:Save File Format" (SE: header version 12, body none / zlib / LZ4 block),
 checked on live SE saves. The location table's offsets count from where the uncompressed body would start in
 the file (after header and screenshot, before the two length fields), and global data table 3 holds one more
-entry than its count says. No MO2 import. Reading inside the Papyrus block is not done here.
+entry than its count says. No MO2 import.
+
+papyrus() reads the start of the Papyrus block (global data 1001): its version, string table, script
+definitions and script instances (SE layout, checked on 14 live saves: u32 string count and indexes, 20-byte
+instances with the script name's index at offset 8). The rest of the block is not read.
 """
 
 from __future__ import annotations
@@ -67,6 +71,16 @@ class Save:
     body_size: int
     sections: list[tuple[str, int]] = field(default_factory=list)             # (name, bytes), biggest first
     change_forms: list[tuple[str, int, int]] = field(default_factory=list)    # (type, count, bytes), biggest first
+    papyrus: bytes = b""                                                      # the raw Papyrus block, b"" if none
+
+
+@dataclass
+class Papyrus:
+    version: int
+    strings: int
+    scripts: list[str]            # script names the save defines
+    instances: dict[str, int]     # script name -> instance count
+    undefined: list[str] = field(default_factory=list)  # instance scripts the save doesn't define (sorted)
 
 
 class _R:
@@ -167,12 +181,15 @@ def _read(data: bytes) -> Save:
     if not all(0 <= x <= len(body) for x in (fa, u3, g1, g2, cf, g3)):
         raise SaveError("an offset in the location table points outside the save")
     sizes: dict[str, int] = {"Plugin list and location table": g1}
+    blocks: dict[int, bytes] = {}
 
     def table(pos: int, count: int) -> int:
         for _ in range(count):
             t, n = struct.unpack_from("<II", body, pos)
             if pos + 8 + n > len(body):
                 raise SaveError(f"global data block {t} runs past the end")
+            if t == 1001:
+                blocks[t] = body[pos + 8:pos + 8 + n]
             name = GLOBAL_NAMES.get(t, f"Global data {t}")
             sizes[name] = sizes.get(name, 0) + 8 + n
             pos += 8 + n
@@ -212,4 +229,68 @@ def _read(data: bytes) -> Save:
         sizes["Other"] = other
     return Save(h, form_version, plugins, light, len(body),
                 sorted(sizes.items(), key=lambda kv: -kv[1]),
-                sorted(((n, c, b) for n, (c, b) in by_type.items()), key=lambda x: -x[2]))
+                sorted(((n, c, b) for n, (c, b) in by_type.items()), key=lambda x: -x[2]), blocks.get(1001, b""))
+
+
+PAPYRUS_VERSION = 6
+INSTANCE_SIZE = 20
+UNDEFINED_MAX = 0.1  # more instances than this naming undefined scripts means the layout was misread
+
+
+def papyrus(block: bytes) -> Papyrus:
+    """Scripts and script instances from a save's Papyrus block. SaveError for anything malformed: every count
+    must fit in the block and every index must point into the string table. Instances of a script the save
+    doesn't define (left by a removed mod) are counted and listed in `undefined`; more than 10 % of them means
+    the block was misread, which is a SaveError too."""
+    try:
+        return _papyrus(block)
+    except SaveError:
+        raise
+    except (struct.error, IndexError) as e:
+        raise SaveError(f"damaged Papyrus block: {e}") from e
+
+
+def _papyrus(block: bytes) -> Papyrus:
+    r = _R(block)
+    version = r.u("H")
+    if version != PAPYRUS_VERSION:
+        raise SaveError(f"Papyrus block version {version}: only version {PAPYRUS_VERSION} (SE) is read")
+    n_strings = r.u("I")
+    if n_strings * 2 > len(block) - r.p:  # each string takes at least its 2-byte length
+        raise SaveError(f"the Papyrus string table claims {n_strings} strings, more than the block holds")
+    strings = [r.ws() for _ in range(n_strings)]
+
+    def name(i: int) -> str:
+        if i >= n_strings:
+            raise SaveError(f"a Papyrus name index ({i}) points past the string table ({n_strings} strings)")
+        return strings[i]
+
+    n_scripts = r.u("I")
+    if n_scripts * 12 > len(block) - r.p:
+        raise SaveError(f"the Papyrus block claims {n_scripts} scripts, more than it holds")
+    scripts: list[str] = []
+    for _ in range(n_scripts):
+        script = name(r.u("I"))
+        name(r.u("I"))  # the script's parent type
+        members = r.u("I")
+        if members * 8 > len(block) - r.p:
+            raise SaveError(f"script {script} claims {members} members, more than the block holds")
+        for _ in range(members):
+            name(r.u("I"))
+            name(r.u("I"))
+        scripts.append(script)
+    n_inst = r.u("I")
+    if n_inst * INSTANCE_SIZE > len(block) - r.p:
+        raise SaveError(f"the Papyrus block claims {n_inst} script instances, more than it holds")
+    defined = set(scripts)
+    instances: dict[str, int] = {}
+    for k in range(n_inst):
+        (i,) = struct.unpack_from("<I", block, r.p + k * INSTANCE_SIZE + 8)
+        script = name(i)
+        instances[script] = instances.get(script, 0) + 1
+    undefined = sorted(n for n in instances if n not in defined)
+    stray = sum(instances[n] for n in undefined)
+    if stray > UNDEFINED_MAX * n_inst:
+        raise SaveError(f"{stray} of {n_inst} script instances name scripts the save doesn't define "
+                        f"(e.g. {undefined[0]}): the Papyrus block was not read correctly")
+    return Papyrus(version, n_strings, scripts, instances, undefined)

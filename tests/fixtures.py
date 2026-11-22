@@ -249,14 +249,19 @@ def make_swf(compression="none", version=15, exports=(), imports=(), fonts=(), a
 
 
 def make_ess(plugins, light=(), compression=2, papyrus=1000, change_forms=(("REFR", 2, 10), ("ACHR", 1, 300)),
-             player="Tester", version=12, ulen_override=None, damage=None):
+             player="Tester", version=12, ulen_override=None, damage=None, scripts=None):
     """A small Skyrim SE save (.ess): header, 2x2 screenshot, then the body (none / zlib / an LZ4 block of
     literals only, so no compressor is needed) with plugin lists, location table, global data tables 1-3
     (table 3's stored count one short, as in real saves), change forms, form ID array, visited worldspaces and
     the unknown table 3. damage: "shot" (huge screenshot size), "filetime" (date past year 9999), "loc_offset"
     (an offset past the end), "gd_length" (a global data block longer than the save), "cf_lensize" (a change form
     with length size 3), "overlap" (unknown table 3 pointing into the form ID array), "lz4_offset" (a match
-    reaching before the start), "zlib" (broken zlib data), "bomb" (a body far bigger than it claims)."""
+    reaching before the start), "zlib" (broken zlib data), "bomb" (a body far bigger than it claims).
+    scripts: {name: instance count} builds a real Papyrus block (version 6, string table, one script definition
+    with one member per name, 20-byte instances), zero-padded up to `papyrus` bytes; without it the block is
+    `papyrus` zero bytes. Papyrus damage: "pap_index" (an instance naming a string past the table),
+    "pap_count" (an instance count far bigger than the block), "pap_undef" (the first instance names "self",
+    a string but no defined script, as after a removed mod), "pap_misread" (every instance names "self")."""
     types = ["REFR", "ACHR", "PMIS", "PGRE", "PBEA", "PFLA", "CELL", "INFO", "QUST", "NPC_"]
 
     def ws(s):
@@ -279,7 +284,32 @@ def make_ess(plugins, light=(), compression=2, papyrus=1000, change_forms=(("REF
     if damage == "gd_length":
         t1 = struct.pack("<II", 0, 0x7FFFFFF0) + t1[8:]
     t2 = b"".join(gd(t, 4) for t in range(100, 115) if t != 104)
-    t3 = b"".join(gd(t, papyrus if t == 1001 else 6) for t in range(1000, 1006))
+    def pap_block():
+        names = list(scripts)
+        strings = names + ["Form", "self"]
+        b = struct.pack("<H", 6) + struct.pack("<I", len(strings)) + b"".join(ws(x) for x in strings)
+        b += struct.pack("<I", len(names))
+        for i, _n in enumerate(names):  # name, type, one member (name "self", type "Form")
+            b += struct.pack("<IIIII", i, strings.index("Form"), 1, strings.index("self"), strings.index("Form"))
+        inst = [(i, c) for i, c in enumerate(scripts.values())]
+        total = sum(c for _, c in inst)
+        b += struct.pack("<I", 0x0FFFFFFF if damage == "pap_count" else total)
+        k = 0
+        for i, c in inst:
+            for _ in range(c):
+                name = len(strings) + 5 if damage == "pap_index" else i
+                if damage == "pap_misread" or (damage == "pap_undef" and k == 0):
+                    name = strings.index("self")
+                b += struct.pack("<QIQ", 0x1000 + k, name, 0)
+                k += 1
+        return b + bytes(max(0, papyrus - len(b)))
+
+    def gd3(t):
+        if t == 1001:
+            return gd(t, papyrus) if scripts is None else struct.pack("<II", t, len(pb := pap_block())) + pb
+        return gd(t, 6)
+
+    t3 = b"".join(gd3(t) for t in range(1000, 1006))
     cf = b""
     for name, count, size in change_forms:
         ls = 0 if size < 256 else 1

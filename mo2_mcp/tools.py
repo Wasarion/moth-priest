@@ -426,6 +426,7 @@ class Mo2Tools:
     def inspect_save(self, args: dict[str, Any]) -> Any:
         wanted = str(args.get("save") or "").strip().lower()
         max_types = max(1, int(args.get("max_types") or 15))
+        max_scripts = max(1, int(args.get("max_scripts") or 15))
 
         def collect() -> tuple[str, dict[str, bool], list[tuple[str, str]]]:
             if self.org.profile().localSavesEnabled():
@@ -516,10 +517,63 @@ class Mo2Tools:
                 row["error"] = str(e)
             recent.append(row)
         out["recent"] = recent
+        out["papyrus"] = self._save_papyrus(save.papyrus, max_scripts)
         out["note"] = ("missing: plugins the save uses that are not active now (the game drops their data from the save, "
                        "which can break quests and items); new: active plugins the save didn't have (usually fine). Load "
                        "order changes are not compared: the game matches records by plugin name. sections: what the "
-                       "uncompressed save is made of; Papyrus is usually the biggest. Reads only.")
+                       "uncompressed save is made of; Papyrus is usually the biggest. papyrus: the scripts the save "
+                       "defines, its script instances, the scripts with the most instances and the mod giving each "
+                       "one's .pex; orphaned: scripts in the save with no .pex in the Data folder any more (usually "
+                       "from a removed mod; undefined: true when only instances are left, not the definition). ReSaver (FallrimTools) can clean those, on a copy of the save first. "
+                       "Reads only.")
+        return out
+
+    MAX_ORPHANS = 50
+    # base-game script types: their .pex comes with Skyrim - Misc.bsa, so they can only look orphaned when the
+    # Data folder couldn't be read
+    BASE_SCRIPTS = frozenset(["Form", "ObjectReference", "Actor", "Quest", "ReferenceAlias", "LocationAlias", "Alias",
+                              "ActiveMagicEffect", "GlobalVariable", "Debug", "Game", "Utility"])
+
+    def _save_papyrus(self, block: bytes, max_scripts: int) -> dict[str, Any]:
+        """inspect_save's papyrus section: counts, top scripts with the mod giving each .pex, orphaned scripts."""
+        if not block:
+            return {"found": False}
+        try:
+            pap = saves.papyrus(block)
+        except saves.SaveError as e:
+            return {"found": True, "error": str(e)}
+        index = vfs.build(self.invoke(self._vfs_input, 60))
+
+        def pex(script: str) -> list[vfs.Source] | None:
+            return index.files.get(vfs.norm(f"scripts\\{script}.pex"))
+
+        def mod(script: str) -> str:
+            src = pex(script)
+            return src[0].owner if src else ""
+
+        top = sorted(pap.instances.items(), key=lambda kv: (-kv[1], kv[0].lower()))[:max_scripts]
+        undefined = set(pap.undefined)
+        orphaned: list[dict[str, Any]] = []
+        for n in dict.fromkeys(pap.scripts + pap.undefined):
+            if not pex(n):
+                row: dict[str, Any] = {"script": n, "instances": pap.instances.get(n, 0)}
+                if n in undefined:
+                    row["undefined"] = True
+                orphaned.append(row)
+        orphaned.sort(key=lambda o: (-o["instances"], o["script"].lower()))
+        out: dict[str, Any] = {"found": True, "version": pap.version, "strings": pap.strings,
+                               "scripts_defined": len(set(pap.scripts)), "instances": sum(pap.instances.values()),
+                               "top_scripts": [{"script": n, "instances": c, "mod": mod(n)} for n, c in top],
+                               "orphaned": orphaned[:self.MAX_ORPHANS]}
+        if len(orphaned) > self.MAX_ORPHANS:
+            out["orphaned_more"] = len(orphaned) - self.MAX_ORPHANS
+        if index.unreadable:
+            out["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
+                                          for u in index.unreadable]
+        base = sorted({o["script"] for o in orphaned} & self.BASE_SCRIPTS)
+        if base:
+            out["warning"] = (f"Built-in scripts look orphaned ({', '.join(base)}): the Data folder could not be read in "
+                              "full (see archives_unreadable, or Skyrim - Misc.bsa is missing). Do not clean this save.")
         return out
 
     def file_winner(self, args: dict[str, Any]) -> Any:
@@ -2778,8 +2832,10 @@ class Mo2Tools:
             Tool("inspect_save", "Open a Skyrim SE save (.ess; the newest, or one whose file name contains 'save'): player, "
                  "level, location, save number, game date; the plugins the save needs that are missing or switched off now, "
                  "and active plugins it didn't have; how its size is made up (Papyrus, change forms by type, ...); the SKSE "
-                 "co-save size; and the 10 newest saves. Reads only.",
-                 {"save": s, "max_types": {"type": "integer"}}, self.inspect_save, main_thread=False, timeout=300),
+                 "co-save size; the 10 newest saves; and its Papyrus scripts: instance counts, the scripts with the most "
+                 "instances and their mod, and orphaned scripts (no .pex in the Data folder any more). Reads only.",
+                 {"save": s, "max_types": {"type": "integer"}, "max_scripts": {"type": "integer"}}, self.inspect_save,
+                 main_thread=False, timeout=300),
             Tool("snapshot", "Save the build as it is now, as a known-good state to compare with later: every mod (on/off, "
                  "version, Nexus id, order), every plugin (on/off, flags, load order, file size and time) and the winner "
                  "of every file in the virtual Data folder. Writes only its own file, <profile>\\mo2mcp_snapshots\\<date> "
