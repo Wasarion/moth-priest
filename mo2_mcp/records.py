@@ -55,6 +55,7 @@ class Version:
     sig: str
     fields: dict[str, list[bytes]]        # subrecord type -> its values in order
     edid: str = ""
+    deleted: bool = False                 # the record has the deleted flag (it has no fields)
 
 
 def _header(data: mmap.mmap, src: Source) -> int:
@@ -115,6 +116,10 @@ class Scanner:
             self.owner_names.append(name)
         return n
 
+    def key(self, master: str, object_id: int) -> int:
+        """The key of a record named by its master plugin and object ID."""
+        return self._owner(master.lower()) << 24 | (object_id & 0xFFFFFF)
+
     def keys(self, i: int, wanted: set[int] | None = None, skip: set[bytes] | None = None) -> dict[int, int]:
         """key -> record offset for the records in source i (only those in wanted, if given; record types
         in skip left out)."""
@@ -158,7 +163,7 @@ class Scanner:
                     self.errors[src.name] = self.errors.get(src.name, 0) + 1
                     fields = {}  # damaged record: counted, read as empty
                 edid = fields.get("EDID", [b""])[0].split(b"\0", 1)[0].decode("cp1252", "replace")
-                out[key] = Version(i, sig, fields, edid)
+                out[key] = Version(i, sig, fields, edid, bool(flags & FLAG_DELETED))
         return out
 
 

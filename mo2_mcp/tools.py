@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, assets, crashlog, dds, interface, loot, nif, outputs, pex, records, scripts, swf, toollogs, vfs
+from . import animations, assets, crashlog, dds, interface, loot, nif, outputs, patches, pex, records, scripts, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -1552,6 +1552,123 @@ class Mo2Tools:
         wanted = list(names or [])
         return self.invoke(lambda: {self._plugin_name(n).lower() for n in wanted}, 60) if wanted else set()
 
+    SCRIPT_NAME = "Step - Apply Patch Plan.pas"
+    SCRIPT_MARK = "{ mo2-mcp: Step - Apply Patch Plan"
+
+    def _xedit_scripts(self) -> str:
+        """xEdit's Edit Scripts folder, from the xEdit executable configured in MO2."""
+        s = QSettings(self._ini_path(), QSettings.Format.IniFormat)
+        exes = []
+        for i in range(s.beginReadArray("customExecutables")):
+            s.setArrayIndex(i)
+            exes.append((str(s.value("title", "")), str(s.value("binary", ""))))
+        s.endArray()
+        folders = toollogs.tool_folders(exes, "xedit")
+        for folder in folders:
+            scripts_dir = os.path.join(folder, "Edit Scripts")
+            if os.path.isdir(scripts_dir):
+                return scripts_dir
+        if not folders:
+            raise ToolError("No xEdit executable is configured in MO2, so its Edit Scripts folder is unknown.")
+        raise ToolError(f"xEdit's Edit Scripts folder was not found in {', '.join(folders)}.")
+
+    def build_patch(self, args: dict[str, Any]) -> Any:
+        name = str(args.get("name") or "").strip()
+        if name.lower().endswith(".esp"):
+            name = name[:-4]
+        reserved = re.fullmatch(r"(?i)last|con|prn|aux|nul|com\d|lpt\d", name) or re.search(r"(?i)\.es[ml]$", name)
+        if reserved or not re.fullmatch(r"[A-Za-z0-9 _.&()'-]{1,80}", name) or ".." in name or not name.strip(". "):
+            raise ToolError("Give 'name': the patch file name (letters, digits, spaces and _ . & ( ) ' -; an .esp, not "
+                            "'last' or a Windows device name), e.g. 'Step - NPC Patch'.")
+        scripts_dir = self.invoke(self._xedit_scripts, 30)
+        plans_dir = os.path.join(scripts_dir, "mo2-mcp")
+        plan_path = os.path.join(plans_dir, name + ".txt")
+        if args.get("verify"):
+            if not os.path.isfile(plan_path):
+                raise ToolError(f"No plan named '{name}' in {plans_dir}.")
+            with open(plan_path, encoding="utf-8-sig") as f:
+                try:
+                    patch, recs = patches.read_plan(f.read())
+                except ValueError as e:
+                    raise ToolError(str(e)) from e
+            sources, _, unreadable = self._plugin_sources()
+            checked, problems = patches.verify(patch, recs, sources)
+            out: dict[str, Any] = {"patch": patch, "plan_file": plan_path, "records_in_plan": len(recs),
+                                   "records_checked": checked, "ok": not problems,
+                                   "problems": [{k: v for k, v in vars(c).items() if v} for c in problems[:100]]}
+            if len(problems) > 100:
+                out["problems_more"] = len(problems) - 100
+            if unreadable:
+                out["unreadable"] = unreadable
+            return out
+        winners = self._plugin_names_lower(args.get("winners"))
+        if not winners:
+            raise ToolError("Give 'winners': the winning plugins whose records should be patched (never generated ones).")
+        focus = self._plugin_names_lower(args.get("plugins"))
+        ignore = self._plugin_names_lower(args.get("ignore"))
+        sigs = {str(x).strip() for x in args.get("signatures") or []} or None
+        sources, origin, unreadable = self._plugin_sources(ignore)
+        losses, stats, scan = records.find_losses(sources, focus or None, sigs, bool(args.get("include_official")))
+        mod_of = {p.lower(): m.lower() for p, m in origin.items()}
+        facegen = self._facegen_owners(losses, sources, scan, winners, mod_of)
+        recs, skipped = patches.plan(losses, sources, scan, winners, facegen, mod_of)
+        if not recs:
+            raise ToolError(f"Nothing to patch: no reverted changes in records won by {', '.join(sorted(winners))}"
+                            + (f" that can be patched ({len(skipped)} fields skipped)." if skipped else "."))
+        if os.path.exists(plan_path) and not args.get("overwrite"):
+            raise ToolError(f"A plan named '{name}' already exists. Use another name, or overwrite: true.")
+        script_path = os.path.join(scripts_dir, self.SCRIPT_NAME)
+        if os.path.exists(script_path):
+            with open(script_path, encoding="utf-8", errors="replace") as f:
+                if not f.readline().startswith(self.SCRIPT_MARK):
+                    raise ToolError(f"{script_path} exists and wasn't written by mo2-mcp; rename or remove it first.")
+        patch = name + ".esp"
+        text = patches.plan_text(patch, recs)
+        os.makedirs(plans_dir, exist_ok=True)
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "apply_patch_plan.pas"), encoding="utf-8") as f:
+            script = f.read()
+        with open(script_path, "w", encoding="utf-8", newline="\r\n") as f:
+            f.write(script)
+        with open(plan_path, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        with open(os.path.join(plans_dir, "last.txt"), "w", encoding="utf-8") as f:
+            f.write(name + "\r\n")
+        log.info(f"build_patch wrote {plan_path} ({len(recs)} records)")
+        by_winner = collections.Counter(r.winner for r in recs)
+        out = {"patch": patch, "plan_file": plan_path, "script_file": script_path, "records": len(recs),
+               "fields": sum(len(r.parts) for r in recs), "by_winner": dict(by_winner.most_common()),
+               "records_compared": stats["records_compared"],
+               "skipped": [vars(x) for x in skipped[:50]], "examples": text.splitlines()[1:11],
+               "next_steps": (f"Run xEdit through MO2 with all plugins, right-click a plugin > Apply Script > "
+                              f"'Step - Apply Patch Plan', enter '{name}', check the records, close xEdit and save. "
+                              f"Then run build_patch with name '{name}' and verify: true.")}
+        if len(skipped) > 50:
+            out["skipped_more"] = len(skipped) - 50
+        kept = [k for r in recs for k in r.kept]
+        if kept:
+            out["kept"] = [vars(k) for k in kept[:50]]
+            if len(kept) > 50:
+                out["kept_more"] = len(kept) - 50
+        if unreadable:
+            out["unreadable"] = unreadable
+        return out
+
+    def _facegen_owners(self, losses: list[records.Loss], sources: list[records.Source], scan: records.Scanner,
+                        winners: set[str], mod_of: dict[str, str]) -> dict[tuple[str, int], set[str]]:
+        """For NPCs whose face data the winner reverted: the owner and mod (lower case) of the FaceGen mesh in use."""
+        wanted = {(scan.owner_names[x.key >> 24], x.key & 0xFFFFFF) for x in losses
+                  if x.sig == "NPC_" and sources[x.winner].name.lower() in winners and patches.FACE.intersection(x.reverted)}
+        if not wanted:
+            return {}
+        inp = self.invoke(self._vfs_input, 60)
+        index = vfs.build(inp)
+        generated = {name.lower() for name, folder in inp.mods if outputs.detect_kind(folder)}
+        out: dict[tuple[str, int], set[str]] = {}
+        for master, object_id in wanted:
+            path = f"meshes\\actors\\character\\facegendata\\facegeom\\{master}\\{object_id:08x}.nif"
+            out[(master, object_id)] = patches.facegen_in_use([s.owner for s in index.files.get(path, [])], generated, mod_of)
+        return out
+
     def missing_assets(self, args: dict[str, Any]) -> Any:
         focus = self._plugin_names_lower(args.get("plugins"))
         include_official = bool(args.get("include_official"))
@@ -2469,6 +2586,15 @@ class Mo2Tools:
                  {"plugins": names, "signatures": names, "ignore": names, "include_official": b, "reverted_only": b,
                   "max_groups": {"type": "integer"}, "examples": {"type": "integer"}},
                  self.record_conflicts, main_thread=False, timeout=900),
+            Tool("build_patch", "Turn lost record changes into a patch you make in xEdit. For records won by the plugins in "
+                 "'winners', every change an earlier plugin made that the winner reverted (put back the master's value) is "
+                 "taken back from the last such plugin. Writes a plan to xEdit's Edit Scripts\\mo2-mcp\\<name>.txt and the "
+                 "generic script 'Step - Apply Patch Plan.pas'; never writes a plugin. Lists, nested and complex fields "
+                 "without a known xEdit path are skipped (the whole record). With verify: true, checks the saved patch "
+                 "against the plan field by field. Filters as record_conflicts: plugins, signatures, ignore, include_official.",
+                 {"name": s, "winners": names, "plugins": names, "signatures": names, "ignore": names,
+                  "include_official": b, "overwrite": b, "verify": b},
+                 self.build_patch, required=["name"], writes=True, main_thread=False, timeout=600),
             Tool("check_outputs", "Is generated output out of date? For each output mod (name contains 'Output', or the "
                  "names given) made by Pandora, PGPatcher, xLODGen, TexGen or DynDOLOD: when it was made, enabled mods "
                  "with relevant files newer than it, whether the profile's lists were saved since, missing masters of "

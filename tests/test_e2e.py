@@ -486,6 +486,61 @@ def pure_tests():
           ui.missing_fonts(maps + [("$C", "Nope")], ["dragon_script", "Controller Buttons"]) ==
           [{"name": "$B", "font": "Controller  Buttons"}, {"name": "$C", "font": "Nope"}])
     check("utf16 bom", [ui.utf16(b) for b in (b"\xff\xfe$\x00", b"$TEXT", b"")] == [True, False, False])
+    # -- patch plans --
+    from mo2_mcp import patches as pt
+    check("patch paths: table, single, repeating, nested, skipped type",
+          [pt.paths_for("NPC_", "PKID", True), pt.paths_for("CONT", "CNTO", True), pt.paths_for("NPC_", "AIDT", False),
+           pt.paths_for("SNDR", "ANAM", True), pt.paths_for("ARMO", "MOD4", False), pt.paths_for("LAND", "VHGT", False)]
+          == [("Packages",), ("Items", "COCT"), ("AIDT",), None, None, None])
+    recs_ = [pt.PlanRecord("skyrim.esm", 0x013292, "FacegenForKids.esp", "Kayd", "NPC_",
+                           [(("AIDT",), "AI Overhaul.esp"), (("Items", "COCT"), "AI Overhaul.esp")])]
+    txt_ = pt.plan_text("Test Patch.esp", recs_)
+    check("plan text format", txt_.splitlines() == ["# mo2-mcp patch plan 1|Test Patch.esp",
+          "skyrim.esm|013292|FacegenForKids.esp|Kayd|AIDT=AI Overhaul.esp|Items;COCT=AI Overhaul.esp"] and "\r\n" in txt_)
+    name_, back_ = pt.read_plan(txt_)
+    check("plan round trip", name_ == "Test Patch.esp" and [(r.master, r.object_id, r.winner, r.edid, r.parts) for r in back_]
+          == [(r.master, r.object_id, r.winner, r.edid, r.parts) for r in recs_])
+    check("plan refuses a file without the header", raises(ValueError, pt.read_plan, "skyrim.esm|000001|x|y|A=b"))
+    # face data follows the FaceGen meshes: taken back only from the plugin whose mod provides them
+    from mo2_mcp import records as rc
+    from fixtures import make_plugin as _mkp
+    fd_ = tempfile.mkdtemp()
+    def _z(t): return t.encode() + b"\0"
+    _mkp(os.path.join(fd_, "FBase.esm"), [], [("NPC_", 0x000100, [("EDID", _z("Kayd")), ("AIDT", b"\x01" * 20), ("TINI", b"\x01\x00")], 0)])
+    _mkp(os.path.join(fd_, "FFix.esp"), ["FBase.esm"], [("NPC_", 0x000100, [("EDID", _z("Kayd")), ("AIDT", b"\x02" * 20), ("TINI", b"\x02\x00")], 0)])
+    _mkp(os.path.join(fd_, "FWin.esp"), ["FBase.esm"], [("NPC_", 0x000100, [("EDID", _z("Kayd")), ("AIDT", b"\x01" * 20), ("TINI", b"\x01\x00")], 0)])
+    srcs_ = [rc.Source(n, os.path.join(fd_, n)) for n in ("FBase.esm", "FFix.esp", "FWin.esp")]
+    for s_ in srcs_: rc.probe(s_)
+    loss_, _, scan_ = rc.find_losses(srcs_)
+    mods_ = {"ffix.esp": "fix mod", "fwin.esp": "kids mod"}
+    def parts_of(providers):
+        recs, _ = pt.plan(loss_, srcs_, scan_, {"fwin.esp"}, {("fbase.esm", 0x100): providers}, mods_)
+        return [(p_, s2) for r in recs for p_, s2 in r.parts], [(k.field, k.reason[:9]) for r in recs for k in r.kept]
+    check("face data stays with the winner when the winner's mod provides the FaceGen",
+          parts_of({"kids mod"}) == ([(("AIDT",), "FFix.esp")], [("TINI", "face kept")]))
+    check("face data comes back when the source's mod provides the FaceGen",
+          parts_of({"fix mod"}) == ([(("AIDT",), "FFix.esp"), (("Tint Layers",), "FFix.esp")], []))
+    check("face data stays with the winner when another mod's FaceGen is used", parts_of({"other mod"})[1] == [("TINI", "face kept")])
+    check("face data comes back when the NPC has no FaceGen (the game builds the face from the record)",
+          parts_of(set()) == ([(("AIDT",), "FFix.esp"), (("Tint Layers",), "FFix.esp")], []))
+    shutil.rmtree(fd_)
+    check("placed references, cells and worlds are not patched (xEdit would copy the parent cell/world too)",
+          [pt.paths_for(sg, sb, False) for sg, sb in (("REFR", "XSCL"), ("ACHR", "XLCM"), ("CELL", "XCLW"), ("WRLD", "NAM2"))] == [None] * 4)
+    check("the FaceGen in use: the first copy that isn't generated output, with its mod",
+          pt.facegen_in_use(["PGPatcher_Output", "Main.esp", "Skyrim - Meshes0.bsa"], {"pgpatcher_output"}, {"main.esp": "kids mod"})
+          == {"main.esp", "kids mod"} and pt.facegen_in_use(["PGPatcher_Output"], {"pgpatcher_output"}, {}) == set()
+          and pt.facegen_in_use([], set(), {}) == set())
+    fd_ = tempfile.mkdtemp()
+    _mkp(os.path.join(fd_, "DBase.esm"), [], [("MISC", 0x000300, [("EDID", _z("Coin")), ("DATA", b"\x01" * 8)], 0)])
+    _mkp(os.path.join(fd_, "DDel.esp"), ["DBase.esm"], [("MISC", 0x000300, [], 0x20)])
+    _mkp(os.path.join(fd_, "DWin.esp"), ["DBase.esm"], [("MISC", 0x000300, [("EDID", _z("Coin")), ("DATA", b"\x01" * 8)], 0)])
+    srcs_ = [rc.Source(n, os.path.join(fd_, n)) for n in ("DBase.esm", "DDel.esp", "DWin.esp")]
+    for s_ in srcs_: rc.probe(s_)
+    loss_, _, scan_ = rc.find_losses(srcs_)
+    recs_d, sk_d = pt.plan(loss_, srcs_, scan_, {"dwin.esp"})
+    check("a record a loser deleted is skipped, never planned as 'remove every field'",
+          recs_d == [] and len(sk_d) == 1 and "deleted" in sk_d[0].reason and "DDel.esp" in sk_d[0].reason)
+    shutil.rmtree(fd_)
     # -- NIF --
     from mo2_mcp import nif
     from fixtures import make_nif, nif_texture_set, nif_effect_shader
@@ -537,7 +592,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 39 tools", len(names)==39)
+        check("tools/list has 40 tools", len(names)==40)
         e,t = call("get_status"); s=json.loads(t)
         check("get_status counts", not e and s["mods"]=={"total":4,"enabled":3,"separators":2} and s["plugins"]["enabled"]==3)
         e,t = call("list_mods", {"separator":"Fixes"}); print(t)
@@ -830,6 +885,87 @@ def client():
         check("record_conflicts plugins filter", r["groups"]==[] and r["records_compared"]==1)
         e,t = call("record_conflicts", {"ignore":["Old.esp"]}); r=json.loads(t)
         check("record_conflicts ignore leaves a plugin out", r["groups"]==[])
+        # -- build_patch --
+        pbase = ["PBase.esm"]
+        add_plugin("PBase.esm", rec_plugin([], [
+            (b"NPC_", 0x00000100, [(b"EDID", z("Kayd")), (b"AIDT", b"\x01" * 20), (b"PKID", fid(0x00000900)), (b"PKID", fid(0x00000901)), (b"TINI", b"\x01\x00")]),
+            (b"SNDR", 0x00000200, [(b"EDID", z("Sfx")), (b"ANAM", z("a.wav")), (b"ANAM", z("b.wav"))])]))
+        add_plugin("PFix.esp", rec_plugin(pbase, [
+            (b"NPC_", 0x00000100, [(b"EDID", z("Kayd")), (b"AIDT", b"\x02" * 20), (b"PKID", fid(0x00000902)), (b"PKID", fid(0x00000903)), (b"TINI", b"\x02\x00")]),
+            (b"SNDR", 0x00000200, [(b"EDID", z("Sfx")), (b"ANAM", z("c.wav")), (b"ANAM", z("d.wav"))])]), pbase)
+        add_plugin("PWin.esp", rec_plugin(pbase, [
+            (b"NPC_", 0x00000100, [(b"EDID", z("Kayd")), (b"DESC", z("win")), (b"AIDT", b"\x01" * 20), (b"PKID", fid(0x00000900)), (b"PKID", fid(0x00000901)), (b"TINI", b"\x01\x00")]),
+            (b"SNDR", 0x00000200, [(b"EDID", z("Sfx")), (b"ANAM", z("a.wav")), (b"ANAM", z("b.wav"))])]), pbase)
+        ini = os.path.join(tmp, "ModOrganizer.ini"); ini_saved = open(ini).read()
+        xe = os.path.join(tmp, "xedit"); es = os.path.join(xe, "Edit Scripts")
+        with open(ini, "w") as f: f.write("[customExecutables]\nsize=0\n")
+        e,t = call("build_patch", {"name": "Test Patch", "winners": ["PWin.esp"]})
+        check("build_patch: no xEdit executable configured is an error", e and "No xEdit executable" in t)
+        with open(ini, "w") as f: f.write(ini_saved)
+        e,t = call("build_patch", {"name": "Test Patch", "winners": ["PWin.esp"]})
+        check("build_patch: no xEdit folder is an error, nothing written", e and "xEdit" in t and not os.path.exists(es))
+        os.makedirs(es)
+        with open(ini, "w") as f:
+            f.write(ini_saved.replace("H:/Tools/SSEEdit/SSEEdit.exe", xe.replace("\\", "/") + "/SSEEdit.exe"))
+        e,t = call("build_patch", {"name": "Test Patch"})
+        check("build_patch needs winners", e and "winners" in t)
+        e,t = call("build_patch", {"name": "..\\evil", "winners": ["PWin.esp"]})
+        check("build_patch refuses a name with path characters", e and not os.listdir(es))
+        bad_names = []
+        for nm in ("a/b", "c:d", "", "last", "NUL", "X.esm"):
+            e,t = call("build_patch", {"name": nm, "winners": ["PWin.esp"]})
+            if not e: bad_names.append(nm)
+        check("build_patch refuses slashes, colons, empty, reserved and non-.esp names", bad_names == [] and not os.listdir(es))
+        e,t = call("build_patch", {"name": "Test Patch.esp", "winners": ["PWin.esp"]}); r = json.loads(t) if not e else {}
+        plan_f = os.path.join(es, "mo2-mcp", "Test Patch.txt")
+        check("build_patch: one record planned, the list with no path skipped",
+              not e and r["patch"] == "Test Patch.esp" and r["records"] == 1 and r["by_winner"] == {"PWin.esp": 1}
+              and [(x["field"], x["winner"]) for x in r["skipped"]] == [("ANAM", "PWin.esp")]
+              and r["examples"] == ["pbase.esm|000100|PWin.esp|Kayd|AIDT=PFix.esp|Packages=PFix.esp|Tint Layers=PFix.esp"])
+        check("build_patch: face data of an NPC without FaceGen comes back", "kept" not in r)
+        script_f = os.path.join(es, "Step - Apply Patch Plan.pas")
+        check("build_patch writes the plan, last.txt and the script",
+              os.path.isfile(plan_f) and open(plan_f).read().startswith("# mo2-mcp patch plan 1|Test Patch.esp")
+              and open(os.path.join(es, "mo2-mcp", "last.txt")).read().strip() == "Test Patch"
+              and open(script_f).readline().startswith("{ mo2-mcp: Step - Apply Patch Plan"))
+        e,t = call("build_patch", {"name": "Test Patch", "winners": ["PWin.esp"]})
+        check("build_patch won't replace a plan without overwrite", e and "overwrite" in t)
+        open(script_f, "w").write("{ someone else's script }\n")
+        e,t = call("build_patch", {"name": "Other", "winners": ["PWin.esp"]})
+        check("build_patch won't replace a script it didn't write", e and not os.path.exists(os.path.join(es, "mo2-mcp", "Other.txt")))
+        os.remove(script_f)
+        e,t = call("build_patch", {"name": "Test Patch", "winners": ["PWin.esp"], "overwrite": True})
+        check("build_patch overwrite replaces the plan and writes the script again", not e and os.path.isfile(script_f))
+        e,t = call("build_patch", {"name": "Test Patch", "verify": True}); r = json.loads(t) if not e else {}
+        check("build_patch verify: patch not active", not e and r["ok"] is False and r["problems"][0]["problem"] == "patch not active")
+        def patch_rec(aidt):
+            return rec_plugin(pbase, [(b"NPC_", 0x00000100, [(b"EDID", z("Kayd")), (b"DESC", z("win")), (b"AIDT", aidt),
+                                                             (b"PKID", fid(0x00000902)), (b"PKID", fid(0x00000903)), (b"TINI", b"\x02\x00")])])
+        add_plugin("Test Patch.esp", patch_rec(b"\x02" * 20), pbase)
+        e,t = call("build_patch", {"name": "Test Patch", "verify": True}); r = json.loads(t) if not e else {}
+        check("build_patch verify: a correct patch", not e and r["ok"] is True and r["records_checked"] == 1 and r["problems"] == [])
+        add_plugin("PNew.esp", rec_plugin(pbase, [(b"NPC_", 0x00000100, [(b"EDID", z("Kayd")), (b"DESC", z("new"))]),
+                                                  (b"MISC", 0x00000300, [(b"EDID", z("Extra"))])]), pbase)
+        org.pl.order.remove("Test Patch.esp"); org.pl.order.append("Test Patch.esp")
+        e,t = call("build_patch", {"name": "Test Patch", "verify": True}); r = json.loads(t) if not e else {}
+        check("build_patch verify: a plugin between the winner and the patch is reported",
+              not e and r["ok"] is False and {"record": "NPC_ Kayd [pbase.esm:000100]", "problem": "also changed after the winner by PNew.esp"} in r["problems"])
+        org.pl.order.remove("PNew.esp"); del org.pl.st["PNew.esp"]; os.remove(org.plugin_files.pop("PNew.esp"))
+        with open(org.plugin_files["Test Patch.esp"], "wb") as f:
+            f.write(rec_plugin(pbase, [(b"MISC", 0x00000300, [(b"EDID", z("Extra"))])]))
+        e,t = call("build_patch", {"name": "Test Patch", "verify": True}); r = json.loads(t) if not e else {}
+        check("build_patch verify: a record missing in the patch and an extra one",
+              not e and {"record": "NPC_ Kayd [pbase.esm:000100]", "problem": "missing in patch"} in r["problems"]
+              and {"record": "[pbase.esm:000300]", "problem": "extra record"} in r["problems"])
+        with open(org.plugin_files["Test Patch.esp"], "wb") as f: f.write(patch_rec(b"\x03" * 20))
+        e,t = call("build_patch", {"name": "Test Patch", "verify": True}); r = json.loads(t) if not e else {}
+        check("build_patch verify: a field that differs from the plan",
+              not e and r["ok"] is False and r["problems"] == [{"record": "NPC_ Kayd [pbase.esm:000100]", "problem": "differs",
+                                                                "field": "AIDT", "expected_from": "PFix.esp"}])
+        with open(ini, "w") as f: f.write(ini_saved)
+        shutil.rmtree(xe)
+        for pn in ("PBase.esm", "PFix.esp", "PWin.esp", "Test Patch.esp"):
+            org.pl.order.remove(pn); del org.pl.st[pn]; os.remove(org.plugin_files.pop(pn))
         # -- generated output out of date? --
         T0 = time.time() + 100000  # in the future, so files from earlier tests are older
         def add_mod(name, files, active=True):
@@ -1378,7 +1514,7 @@ def client():
         org.pl.order.remove("ccTest.esl"); del org.pl.st["ccTest.esl"]
         org.pl.order.remove("Assets.esp"); del org.pl.st["Assets.esp"]; del org.plugin_files["Skyrim.esm"]
         org.pl.order.remove("Bwin.esp"); del org.pl.st["Bwin.esp"]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==39)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==40)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.22.0
+
+- New tool `build_patch` (writes, only into xEdit's `Edit Scripts` folder):
+  - **plan**: for records won by the plugins given in `winners`, every field an earlier plugin changed and the winner reverted (put back the master's value) is taken back from the last such plugin in load order. Overwritten fields (the winner's own changes) are left alone. One line per record in `Edit Scripts\mo2-mcp\<name>.txt`.
+  - **faces**: NPC face data (head parts, tint layers, face morphs, skin and hair colour) must match the FaceGen meshes the game loads. It comes back only from a plugin whose mod provides the FaceGen mesh the game uses (generated output such as PGPatcher's, which only re-patches another mod's mesh, is looked past), and stays with the winner when another mod's FaceGen is used (listed under `kept`). An NPC without FaceGen gets its face built from the record, so the change comes back as usual.
+  - **script**: the generic `Step - Apply Patch Plan.pas` (shipped with the plugin) builds the ESL-flagged patch from a plan in xEdit. It asks for the plan name, never saves, and reports records it can't find or that another plugin now wins.
+  - **skipped**: fields without a verified xEdit path (repeating lists outside the table, models, effects, conditions, destruction, icons) LAND, NAVM, QUST, PERK, SCEN and PACK records, CELL and WRLD records and placed references (xEdit would copy their parent cell and world into the patch too), and records an earlier plugin deleted are skipped with a reason; a record with any skipped field is left out entirely.
+  - **verify**: compares the saved patch with its plan, field by field (FormIDs through other master indexes, reordered lists and rounding count as equal), and reports missing or extra records, records the patch doesn't win, and plugins that change a record between the winner and the patch.
+  - Filters as `record_conflicts`: `plugins`, `signatures`, `ignore`, `include_official`. Refuses to replace an existing plan without `overwrite`, or a script it didn't write.
+- New module `patches.py` (no MO2 import): the field-group table (verified on the 21 Nov NPC patch), the plan format and the verify comparison. `records.Scanner.key()` names a record by master and object ID.
+
 ## 0.21.0
 
 - New tool `check_interface`:
