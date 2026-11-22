@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.0
+
+- New tool `check_textures`: the header of every texture the game sees (loose and in BSAs) and, per mod or archive that wins them, the count, file size and estimated video memory (all mip levels; six faces for cubemaps), largest first. Flags: `uncompressed_large` (uncompressed and over 2048), `no_mipmaps` (over 256, not under `textures\interface\`), `not_power_of_two` (not interface), `normal_map_format` (a `_n`/`_msn` map in BC4/BC5 has only one or two channels). Tuned on the live build: only `textures\` is judged; generated LOD, terrain, facegen and flowmap textures and the base game's and Creation Club archives are counted but not flagged; BC1 normal maps are not flagged (vanilla stores normal maps without specular that way). Files that are not valid textures are listed. Filters `mod` and `path` (glob).
+- New module `dds.py` (no MO2 import): DDS header reader with format names for legacy fourCCs and DX10/DXGI formats. A damaged header (size over 16384, array over 2048) is listed as unreadable; an impossible mip count is cut to what the size allows.
+- `lz4.frame_decompress`, `bsa.read_file` and `vfs.read` take `limit`: only the first bytes are read or unpacked (a texture header from a compressed BSA no longer unpacks the whole file).
+
 ## 0.17.0
 
 - New tool `inspect_nif`: what is inside a mesh, loose or in a BSA (compressed ones too). Format (Skyrim SE, or Skyrim LE that needs converting), block types, shape names, each shader with its type and main flags, and every texture with the mod that provides it or "missing". Markers for PBR textures, parallax and environment map + mask (a complex material if the mask has alpha). `source` reads another mod's or archive's copy.

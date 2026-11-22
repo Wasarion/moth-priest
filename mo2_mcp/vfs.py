@@ -161,9 +161,10 @@ def build(inp: VfsInput) -> Vfs:
     return out
 
 
-def read(inp: VfsInput, rel: str, src: Source, cache: dict[str, dict[str, bsa.BsaEntry]] | None = None) -> bytes:
-    """The bytes of one source of a file: a loose file, or the file inside its archive.
-    cache (archive path -> its index by path) saves re-reading an archive's index for many files."""
+def read(inp: VfsInput, rel: str, src: Source, cache: dict[str, dict[str, bsa.BsaEntry]] | None = None,
+         limit: int | None = None) -> bytes:
+    """The bytes of one source of a file: a loose file, or the file inside its archive (only the first
+    limit bytes, if given). cache (archive path -> its index by path) saves re-reading an archive's index."""
     if src.kind == "bsa":
         assert src.archive is not None
         entries = cache.get(src.archive) if cache is not None else None
@@ -171,7 +172,7 @@ def read(inp: VfsInput, rel: str, src: Source, cache: dict[str, dict[str, bsa.Bs
             entries = {e.path: e for e in bsa.read_index(src.archive)}
             if cache is not None:
                 cache[src.archive] = entries
-        return bsa.read_file(src.archive, entries[rel])
+        return bsa.read_file(src.archive, entries[rel], limit)
     folder = {"overwrite": inp.overwrite, "data": inp.data_dir}.get(src.kind) or dict(inp.mods)[src.owner]
     with open(os.path.join(folder, *rel.split("\\")), "rb") as f:
-        return f.read()
+        return f.read() if limit is None else f.read(limit)

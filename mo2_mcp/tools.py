@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import assets, crashlog, loot, nif, outputs, records, toollogs, vfs
+from . import assets, crashlog, dds, loot, nif, outputs, records, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -368,6 +368,67 @@ class Mo2Tools:
         if index.unreadable:
             result["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
                                              for u in index.unreadable]
+        return result
+
+    def check_textures(self, args: dict[str, Any]) -> Any:
+        pattern = vfs.norm(str(args.get("path") or ""))
+        wanted = str(args.get("mod") or "").lower()
+        max_groups = max(1, int(args.get("max_groups") or 30))
+        n_examples = max(1, int(args.get("examples") or 5))
+        inp = self.invoke(self._vfs_input, 60)
+        index = vfs.build(inp)
+        # the base game's archives and those of Bethesda's plugins: counted, not flagged (nothing to fix there)
+        game = {n.lower() for n in vfs.game_archives(inp.game_ini)} | {p.lower() for p in inp.plugins if OFFICIAL.match(p)}
+        cache: dict[str, dict[str, Any]] = {}
+        groups: dict[str, dict[str, Any]] = {}
+        formats: collections.Counter[str] = collections.Counter()
+        unreadable: list[dict[str, str]] = []
+        total = size = vram = 0
+        for path, sources in index.files.items():
+            if not path.endswith(".dds"):
+                continue
+            if pattern and not (fnmatch.fnmatchcase(path, pattern) if any(c in pattern for c in "*?[") else path == pattern):
+                continue
+            src = sources[0]
+            if wanted and src.owner.lower() != wanted and not (src.archive and os.path.basename(src.archive).lower() == wanted):
+                continue
+            try:
+                info = dds.read_header(vfs.read(inp, path, src, cache, limit=dds.HEADER_BYTES))
+            except (OSError, KeyError, ValueError) as e:
+                unreadable.append({"path": path, "owner": src.owner, "error": str(e)})
+                continue
+            total += 1
+            size += src.size
+            vram += info.vram or 0
+            formats[info.format] += 1
+            g = groups.setdefault(src.owner, {"mod": src.owner, "textures": 0, "size_bytes": 0, "vram_bytes": 0,
+                                              "flags": collections.Counter(), "examples": []})
+            g["textures"] += 1
+            g["size_bytes"] += src.size
+            g["vram_bytes"] += info.vram or 0
+            for flag in ([] if src.kind == "bsa" and src.owner.lower() in game else dds.flags(path, info)):
+                g["flags"][flag] += 1
+                if len(g["examples"]) < n_examples:
+                    g["examples"].append({"path": path, "flag": flag, "format": info.format,
+                                          "size": f"{info.width}x{info.height}", "mips": info.mips})
+        rows = sorted(groups.values(), key=lambda g: (-g["vram_bytes"], g["mod"]))
+        for g in rows:
+            g["flags"] = dict(g["flags"].most_common())
+        result: dict[str, Any] = {"textures": total, "size_bytes": size, "vram_bytes": vram,
+                                  "formats": dict(formats.most_common()), "groups": rows[:max_groups]}
+        if len(rows) > max_groups:
+            result["more_groups"] = len(rows) - max_groups
+        if unreadable:
+            result["unreadable"] = unreadable
+        if index.unreadable:
+            result["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
+                                             for u in index.unreadable]
+        result["note"] = ("Every texture the game sees (loose and in BSAs), by the mod or archive that wins it, largest "
+                          "estimated video memory first. vram_bytes is an estimate from the header (all mip levels, six "
+                          "faces for cubemaps). Flags (textures\\ only; not for generated LOD, terrain, facegen or flowmap "
+                          "textures, nor for the base game's and Creation Club archives): uncompressed_large (uncompressed, "
+                          "over 2048), no_mipmaps (over 256, not interface), not_power_of_two, normal_map_format (a _n map "
+                          "in BC4/BC5 has only one or two channels). Only the 148-byte header is read. Reads only.")
         return result
 
     def inspect_nif(self, args: dict[str, Any]) -> Any:
@@ -1835,6 +1896,13 @@ class Mo2Tools:
                  "case or slashes; * and ? work as a glob, e.g. 'meshes/clutter/*.nif'.",
                  {"path": {"type": "string"}, "max": {"type": "integer"}}, self.file_winner, required=["path"],
                  main_thread=False, timeout=300),
+            Tool("check_textures", "Read the header of every texture the game sees (loose and in BSAs) and report per mod: "
+                 "count, file size, estimated video memory (largest first) and likely problems - large uncompressed "
+                 "textures, missing mipmaps, sizes that are not a power of two, normal maps in a format that loses a "
+                 "channel - with examples, plus files that are not valid textures. Filters: mod (one mod or archive "
+                 "owner), path (a path or * glob, e.g. textures/armor/*). Reads only; up to a minute on a big build.",
+                 {"mod": s, "path": s, "max_groups": {"type": "integer"}, "examples": {"type": "integer"}},
+                 self.check_textures, main_thread=False, timeout=900),
             Tool("inspect_nif", "Look inside a mesh (.nif), loose or in a BSA: format (SE or LE), block types, shape names, "
                  "each shader with its type and main flags, and every texture it uses with the mod that provides it or "
                  "'missing'; markers for PBR, parallax and environment-map meshes. 'source' reads another mod's or "

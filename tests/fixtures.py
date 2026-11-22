@@ -121,3 +121,15 @@ def nif_lighting_shader(shader_type, flags1, flags2, texture_set, name=-1):
 
 def nif_shape(name):
     return struct.pack("<i", name) + bytes(40)
+
+
+def make_dds(width, height, fmt, mips=1, cubemap=False, dx10=None, bits=32, array_size=1):
+    """A DDS header (and no pixel data): fmt is a fourCC like b"DXT1", b"DX10" (with dx10 = DXGI format),
+    or None for uncompressed RGB with 'bits' bits per pixel."""
+    pf = struct.pack("<II4sI4I", 32, 0x4 if fmt else 0x41, fmt or b"\0\0\0\0", 0 if fmt else bits, 0, 0, 0, 0)
+    caps2 = 0x200 | 0xFC00 if cubemap else 0
+    head = struct.pack("<7I", 124, 0x1007, height, width, 0, 0, mips) + bytes(44) + pf + struct.pack("<5I", 0x1000, caps2, 0, 0, 0)
+    out = b"DDS " + head
+    if fmt == b"DX10":
+        out += struct.pack("<5I", dx10, 3, 0x4 if cubemap else 0, array_size, 0)
+    return out

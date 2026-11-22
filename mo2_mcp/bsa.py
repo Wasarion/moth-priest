@@ -94,23 +94,34 @@ def names(path: str) -> list[str]:
     return [e.path for e in read_index(path)]
 
 
-def read_file(path: str, entry: BsaEntry) -> bytes:
+def read_file(path: str, entry: BsaEntry, limit: int | None = None) -> bytes:
+    """The file's bytes; with limit, only the first limit bytes (a compressed file is unpacked only that far)."""
     with open(path, "rb") as f:
         head = _header(f.read(36))[0]
         f.seek(entry.offset)
-        raw = f.read(entry.size)
-    if len(raw) < entry.size:
+        want = entry.size
+        if limit is not None and not entry.compressed:
+            want = min(entry.size, limit + (256 if head.flags & FLAG_EMBEDDED_NAMES else 0))
+        raw = f.read(want)
+    if len(raw) < want:
         raise ValueError("BSA truncated in file data")
     if head.flags & FLAG_EMBEDDED_NAMES:
         raw = raw[1 + raw[0]:]
     if not entry.compressed:
-        return raw
+        return raw[:limit] if limit is not None else raw
     try:
         (original,) = struct.unpack_from("<I", raw, 0)
         body = raw[4:]
-        data = lz4.frame_decompress(body) if head.version == 105 else zlib.decompress(body)
+        if head.version == 105:
+            data = lz4.frame_decompress(body, limit)
+        elif limit is not None:
+            data = zlib.decompressobj().decompress(body, limit)
+        else:
+            data = zlib.decompress(body)
     except (struct.error, zlib.error, IndexError) as e:
         raise ValueError(f"BSA: {entry.path} is damaged ({e})") from e
+    if limit is not None:
+        return data[:limit]
     if len(data) != original:
         raise ValueError(f"BSA: {entry.path} unpacked to {len(data)} bytes, expected {original}")
     return data

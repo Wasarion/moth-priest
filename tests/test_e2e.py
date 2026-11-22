@@ -230,6 +230,10 @@ def pure_tests():
     stored = (0x184D2204).to_bytes(4, "little") + bytes([0x60, 0x40, 0x82]) + (5 | 0x80000000).to_bytes(4, "little") + b"plain" + bytes(4)
     check("lz4 frame stored block", lz4.frame_decompress(stored) == b"plain")
     check("lz4 bad magic", raises(ValueError, lz4.frame_decompress, b"xxxx"))
+    bad_tail = bytes([0xA0]) + b"0123456789" + b"\x00\x00"  # 10 literals, then a broken match (offset 0)
+    lframe = (0x184D2204).to_bytes(4, "little") + bytes([0x60, 0x40, 0x82]) + len(bad_tail).to_bytes(4, "little") + bad_tail + bytes(4)
+    check("lz4 frame limit stops early", lz4.frame_decompress(lframe, limit=8) == b"01234567"
+          and raises(ValueError, lz4.frame_decompress, lframe))
     check("lz4 truncated", raises(ValueError, lz4.block_decompress, bytes([0x50]) + b"he"))
     # -- BSA --
     from mo2_mcp import bsa
@@ -246,6 +250,11 @@ def pure_tests():
     ti = {e.path: e for e in bsa.read_index(pt)}
     check("bsa toggled file", bsa.read_file(pt, ti["a\\b.txt"]) == b"plain" and bsa.read_file(pt, ti["a\\c.txt"]) == b"packed")
     check("bsa names helper", bsa.names(pt) == ["a\\b.txt", "a\\c.txt"])
+    big = bytes(range(256)) * 4
+    for ver, comp in ((105, True), (104, True), (105, False)):
+        pl = os.path.join(d, f"lim{ver}{comp}.bsa"); make_bsa(pl, {"t\\x.dds": big}, compress=comp, version=ver)
+        el = bsa.read_index(pl)[0]
+        check(f"bsa read_file limit v{ver} compressed={comp}", bsa.read_file(pl, el, limit=148) == big[:148] and bsa.read_file(pl, el) == big)
     open(junk, "wb").write(b"not a bsa at all, just text")
     check("bsa not a bsa", raises(ValueError, bsa.read_index, junk))
     open(junk, "wb").write(open(p105, "rb").read()[:60])
@@ -336,6 +345,36 @@ def pure_tests():
     check("assets compressed record", any(a.path == "meshes\\packed.nif" for a in asks))
     check("assets official paths", {"meshes\\a.nif", "meshes\\packed.nif"} <= official and "meshes\\b.nif" not in official)
     check("assets skipped types", not any("ref.nif" in a.path for a in asks) and "meshes\\ref.nif" not in official)
+    # -- DDS --
+    from mo2_mcp import dds
+    from fixtures import make_dds
+    i = dds.read_header(make_dds(1024, 1024, b"DX10", mips=11, dx10=98))
+    check("dds bc7 dx10", (i.format, i.width, i.height, i.mips, i.compressed, i.vram) == ("BC7", 1024, 1024, 11, True, 1398128))
+    i = dds.read_header(make_dds(512, 256, b"DXT1", mips=1))
+    check("dds legacy dxt1", (i.format, i.vram, i.cubemap) == ("BC1", 128 * 64 * 8, False))
+    i = dds.read_header(make_dds(64, 64, None, mips=1, bits=32))
+    check("dds uncompressed 32bit", (i.format, i.compressed, i.vram) == ("RGBA8", False, 64 * 64 * 4))
+    check("dds cubemap vram", dds.read_header(make_dds(256, 256, b"DXT1", cubemap=True)).vram == 32768 * 6
+          and dds.read_header(make_dds(256, 256, b"DX10", dx10=71, cubemap=True)).vram == 32768 * 6)
+    check("dds mip count 0", dds.read_header(make_dds(256, 256, b"DXT5", mips=0)).mips == 1)
+    import time as time_
+    t0 = time_.monotonic()
+    i = dds.read_header(make_dds(256, 256, b"DXT5", mips=0xFFFFFFFF))
+    check("dds corrupt mip count is capped (no stall)", i.mips == 9 and time_.monotonic() - t0 < 1)
+    check("dds corrupt size or array count refused", raises(dds.DdsError, dds.read_header, make_dds(0xFFFFFFFF, 16, b"DXT1"))
+          and raises(dds.DdsError, dds.read_header, make_dds(64, 64, b"DX10", dx10=98, array_size=0xFFFFFFFF)))
+    check("dds unknown format", dds.read_header(make_dds(64, 64, b"DX10", dx10=200)).vram is None)
+    check("dds not a dds", raises(dds.DdsError, dds.read_header, b"PNG not a texture" + bytes(200)))
+    nomip = dds.read_header(make_dds(1000, 1000, b"DX10", mips=1, dx10=98))
+    check("dds flags skip generated and runtime textures", all(dds.flags(p_, nomip) == [] for p_ in (
+        "textures\\terrain\\tamriel\\x.dds", "textures\\dyndolod\\lod\\trees\\t.dds", "textures\\lod\\rat\\a.dds",
+        "textures\\actors\\character\\facegendata\\facetint\\a.esm\\00000001.dds", "textures\\water\\flowmaps\\f.dds",
+        "shaders\\screenspacegi\\lut.dds", "interface\\atlas\\title.dds", "textures\\dlc01\\interface\\constellation.dds"))
+          and dds.flags("textures\\armor\\a.dds", nomip) == ["no_mipmaps", "not_power_of_two"])
+    bc1n = dds.read_header(make_dds(1024, 1024, b"DXT1", mips=11))
+    check("dds BC1 normal maps are fine (vanilla uses them), BC5 is flagged",
+          dds.flags("textures\\a_n.dds", bc1n) == [] and dds.flags("textures\\a_n.dds", dds.read_header(make_dds(1024, 1024, b"ATI2", mips=11))) == ["normal_map_format"])
+    check("dds short header", raises(ValueError, dds.read_header, make_dds(64, 64, b"DX10", dx10=98)[:140]))
     # -- NIF --
     from mo2_mcp import nif
     from fixtures import make_nif, nif_texture_set, nif_effect_shader
@@ -387,7 +426,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 35 tools", len(names)==35)
+        check("tools/list has 36 tools", len(names)==36)
         e,t = call("get_status"); s=json.loads(t)
         check("get_status counts", not e and s["mods"]=={"total":4,"enabled":3,"separators":2} and s["plugins"]["enabled"]==3)
         e,t = call("list_mods", {"separator":"Fixes"}); print(t)
@@ -948,6 +987,38 @@ def client():
         e,t = call("inspect_nif", {"path": "meshes/test/none.nif"})
         check("inspect_nif missing mesh is an error", e)
         org.pl.order.remove("Nwin.esp"); del org.pl.st["Nwin.esp"]
+        # -- check_textures --
+        from fixtures import make_dds as _dds
+        al = os.path.join(mods_root, "Address Library")
+        def tex(rel, data):
+            fp = os.path.join(al, *rel.split("/")); os.makedirs(os.path.dirname(fp), exist_ok=True); open(fp, "wb").write(data)
+        tex("textures/ct/clean.dds", _dds(2048, 2048, b"DX10", mips=12, dx10=98))
+        tex("textures/ct/big.dds", _dds(4096, 4096, None, mips=13, bits=32))
+        tex("textures/ct/rock_n.dds", _dds(2048, 2048, b"ATI2", mips=12))
+        tex("textures/ct/odd.dds", _dds(1000, 1000, b"DX10", mips=10, dx10=98))
+        tex("textures/ct/nomip.dds", _dds(1024, 1024, b"DX10", mips=1, dx10=98))
+        tex("textures/ct/junk.dds", b"not a texture at all")
+        tex("textures/interface/ct/menu.dds", _dds(1000, 600, b"DX10", mips=1, dx10=87))
+        _mk(os.path.join(al, "CtTex.bsa"), {"textures\\ct\\inbsa.dds": _dds(512, 512, b"DXT5", mips=10) + bytes(4000)}, compress=True)
+        _mk(os.path.join(tmp, "gamedata", "Skyrim - Textures0.bsa"), {"textures\\ct\\vanilla.dds": _dds(1024, 1024, b"DXT5", mips=1)})
+        org.pl.order.append("CtTex.esp"); org.pl.st["CtTex.esp"] = mobase.PluginState.ACTIVE
+        e,t = call("check_textures", {"path": "textures/ct/*", "examples": 10}); r = json.loads(t) if not e else {}
+        gs = {g["mod"]: g for g in r.get("groups", [])}
+        al_g = gs.get("Address Library", {})
+        flagged = {x["path"].split("\\")[-1]: x["flag"] for x in al_g.get("examples", [])}
+        check("check_textures flags each problem once on the right texture", not e and r["textures"]==7
+              and al_g.get("flags")=={"uncompressed_large":1, "normal_map_format":1, "not_power_of_two":1, "no_mipmaps":1}
+              and flagged=={"big.dds":"uncompressed_large", "rock_n.dds":"normal_map_format", "odd.dds":"not_power_of_two", "nomip.dds":"no_mipmaps"})
+        check("check_textures: base-game textures counted, not flagged", gs.get("Skyrim - Textures0.bsa", {}).get("textures")==1
+              and gs["Skyrim - Textures0.bsa"]["flags"]=={})
+        check("check_textures reads a texture inside a compressed BSA", gs.get("CtTex.esp", {}).get("textures")==1
+              and r["formats"].get("BC3")==2 and r["vram_bytes"] > 0)  # inbsa + vanilla
+        check("check_textures lists unreadable files", [x["path"] for x in r.get("unreadable", [])]==["textures\\ct\\junk.dds"])
+        e,t = call("check_textures", {"path": "textures/interface/ct/*"}); r = json.loads(t) if not e else {}
+        check("check_textures: interface textures need no mipmaps", not e and r["textures"]==1 and r["groups"][0]["flags"]=={})
+        e,t = call("check_textures", {"path": "textures/ct/*", "mod": "cttex.esp"}); r = json.loads(t) if not e else {}
+        check("check_textures mod filter", not e and [g["mod"] for g in r["groups"]]==["CtTex.esp"])
+        org.pl.order.remove("CtTex.esp"); del org.pl.st["CtTex.esp"]
         # -- missing_assets (records asking for files nothing provides) --
         from fixtures import make_plugin as _mp
         def zs(s): return s.encode() + b"\0"
@@ -1013,7 +1084,7 @@ def client():
         org.pl.order.remove("ccTest.esl"); del org.pl.st["ccTest.esl"]
         org.pl.order.remove("Assets.esp"); del org.pl.st["Assets.esp"]; del org.plugin_files["Skyrim.esm"]
         org.pl.order.remove("Bwin.esp"); del org.pl.st["Bwin.esp"]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==35)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==36)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:
