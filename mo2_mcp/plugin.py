@@ -19,12 +19,12 @@ from PyQt6.QtWidgets import QMainWindow, QMessageBox
 from .invoker import MainThreadInvoker
 from .mcp import McpServer, Tool, ToolError
 from .procs import RunTracker
-from .tools import Mo2Tools
+from .tools import Mo2Tools, PLUGIN_NAME
 
 # MO2's log handler prints the raw message without %-formatting, so log with f-strings.
 log = logging.getLogger("mo2_mcp")
 
-VERSION = "0.26.0"
+VERSION = "0.27.0"
 HERE = Path(__file__).resolve().parent
 CONNECTION_FILE = HERE / "connection.json"   # port + token, read by bridge.ps1
 TOOLS_CACHE = HERE / "tools.json"            # tool list for the bridge while MO2 is closed
@@ -35,6 +35,7 @@ INSTRUCTIONS = """Controls the user's running Mod Organizer 2 instance.
 - Mod priority 0 is the top of the left pane; higher priority wins file conflicts.
 - Never install a mod unless the user approved that exact archive in chat. MO2 also asks them to confirm.
 - Never download a Nexus file (download_mod) unless the user approved that exact file in chat.
+- Never call share_load_order unless the user approved the list name, private or public, and the files in chat: it publishes their load order on Load Order Library.
 - Changes are refused while a program started with run_executable is still running.
 - After xEdit, DynDOLOD, Nemesis/Pandora etc. write output, refresh (wait_for_run does it for you)."""
 
@@ -51,7 +52,7 @@ class McpPlugin(mobase.IPlugin):
 
     # -- IPlugin -----------------------------------------------------------------
     def name(self) -> str:
-        return "Claude MCP Server"
+        return PLUGIN_NAME
 
     def author(self) -> str:
         return "Wasarion"
@@ -66,6 +67,7 @@ class McpPlugin(mobase.IPlugin):
         return [
             mobase.PluginSetting("port", "Local TCP port (127.0.0.1) for the MCP bridge", 52525),
             mobase.PluginSetting("extra_instructions", "Extra text appended to the instructions the AI client receives (e.g. your build's rules)", ""),
+            mobase.PluginSetting("lol_token", "Load Order Library API token for share_load_order (leave empty for anonymous uploads). Never shown to the AI.", ""),
         ]
 
     def init(self, organizer: mobase.IOrganizer) -> bool:

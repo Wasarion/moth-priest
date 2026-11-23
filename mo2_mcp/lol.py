@@ -1,0 +1,131 @@
+"""Upload a profile backup to Load Order Library (https://loadorderlibrary.com), with the standard library only.
+
+The API (docs.loadorderlibrary.com): POST /v1/lists creates a list (multipart: name, game, description, private,
+expires, files[]); POST /v1/lists/<slug> with _method=PUT replaces one of the token owner's lists. A token is sent as
+"Authorization: Bearer <token>"; without one the upload is anonymous. The token never appears in an error, a log
+line or a return value from here. No MO2 import.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import urllib.error
+import urllib.request
+from typing import Any
+
+API = "https://api.loadorderlibrary.com/v1"
+SITE = "https://loadorderlibrary.com/lists/"
+SKYRIM_SE = 4
+EXPIRES = ("3h", "24h", "3d", "1w", "perm")
+SHARED = ("modlist.txt", "plugins.txt", "loadorder.txt")
+INIS = ("skyrim.ini", "skyrimprefs.ini", "skyrimcustom.ini")
+SLUG = re.compile(r"^[a-z0-9-]+$")
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect: a 3xx becomes an HTTPError, so the token can't follow it to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        return None
+
+
+class LolError(Exception):
+    """A failed upload. The message never holds the token."""
+
+
+def pick(folder: str, include_ini: bool) -> list[str]:
+    """The files of a backup folder to share: the three lists, then the INIs (if wanted), matched without case."""
+    present = {n.lower(): n for n in os.listdir(folder)}
+    wanted = SHARED + (INIS if include_ini else ())
+    return [os.path.join(folder, present[n]) for n in wanted if n in present]
+
+
+def _text(path: str) -> str:
+    """A file's text: UTF-8 (how MO2 writes its lists), else cp1252 (how the game and BethINI write INIs)."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace")
+
+
+def personal_hits(paths: list[str], username: str) -> list[str]:
+    """Lines that would publish something personal: a \\Users\\ path, OneDrive, an email address, or the Windows
+    username as a whole word. Each hit as "<file> line <n>: <kind>", without the text itself."""
+    user = re.compile(rf"(?<![\w]){re.escape(username)}(?![\w])", re.IGNORECASE) if username else None
+    hits = []
+    for p in paths:
+        for n, line in enumerate(_text(p).splitlines(), 1):
+            low = line.lower()
+            kinds = []
+            if "\\users\\" in low or "/users/" in low:
+                kinds.append("\\Users\\ path")
+            if "onedrive" in low:
+                kinds.append("OneDrive")
+            if EMAIL.search(line):
+                kinds.append("email address")
+            if user and user.search(line):
+                kinds.append("Windows username")
+            hits += [f"{os.path.basename(p)} line {n}: {k}" for k in kinds]
+    return hits
+
+
+def multipart(fields: list[tuple[str, str]], files: list[str]) -> tuple[bytes, str]:
+    """A multipart/form-data body: the text fields, then each file as a "files[]" part."""
+    blobs = []
+    for p in files:
+        with open(p, "rb") as f:
+            blobs.append((os.path.basename(p), f.read()))
+    while True:
+        boundary = "mo2mcp" + secrets.token_hex(16)
+        b = boundary.encode()
+        if not any(b in v.encode("utf-8") for _, v in fields) and not any(b in d for _, d in blobs):
+            break
+    out = []
+    for name, value in fields:
+        out.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n'.encode() + value.encode("utf-8") + b"\r\n")
+    for fname, data in blobs:
+        out.append(f'--{boundary}\r\nContent-Disposition: form-data; name="files[]"; filename="{fname}"\r\n'
+                   f"Content-Type: text/plain\r\n\r\n".encode() + data + b"\r\n")
+    out.append(f"--{boundary}--\r\n".encode())
+    return b"".join(out), f"multipart/form-data; boundary={boundary}"
+
+
+def send(fields: list[tuple[str, str]], files: list[str], token: str = "", slug: str = "",
+         timeout: float = 60) -> dict[str, Any]:
+    """Create a list, or with `slug` replace one of the token owner's lists. Returns the API's "data"."""
+    if slug and not SLUG.match(slug):
+        raise LolError(f"Not a list slug: {slug!r} (only a-z, 0-9 and -)")
+    if slug:
+        fields = [("_method", "PUT")] + fields
+    body, ctype = multipart(fields, files)
+    headers = {"Accept": "application/json", "Content-Type": ctype, "User-Agent": "mo2-mcp"}
+    url = f"{API}/lists/{slug}" if slug else f"{API}/lists"
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    if token:  # never copied onto a redirected request, and redirects are refused anyway
+        req.add_unredirected_header("Authorization", f"Bearer {token}")
+    problem = ""
+    answer: dict[str, Any] = {}
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout) as r:
+            answer = json.loads(r.read().decode("utf-8", errors="replace") or "{}")
+    except urllib.error.HTTPError as e:
+        try:
+            msg = str(json.loads(e.read().decode("utf-8", errors="replace")).get("message", ""))
+        except (ValueError, AttributeError, OSError):
+            msg = ""
+        problem = f"Load Order Library refused the upload: HTTP {e.code}" + (f": {msg}" if msg else "")
+        if e.code == 401:
+            problem += " Check the lol_token setting in MO2 (Settings > Plugins > Claude MCP Server)."
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        problem = f"Could not reach Load Order Library (network): {type(e).__name__}"
+    if problem:
+        raise LolError(problem.replace(token, "<token>") if token else problem)  # raised outside except: no chained context
+    data = answer.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("slug"), str):
+        raise LolError("Load Order Library answered without a list")
+    return data

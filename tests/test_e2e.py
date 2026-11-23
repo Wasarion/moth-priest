@@ -1,4 +1,4 @@
-import json, os, shutil, struct, sys, threading, time, tempfile, urllib.request, configparser
+import json, logging, os, shutil, struct, sys, threading, time, tempfile, urllib.request, configparser
 os.environ["QT_QPA_PLATFORM"]="offscreen"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import mobase
@@ -111,7 +111,8 @@ class Org:
     def overwritePath(s): return os.path.join(s.root,"overwrite")
     def profileName(s): return s.profile_name
     def profilePath(s): return os.path.join(s.root,"profiles",s.profile_name)
-    def pluginSetting(s,p,k): return {"port": 52599, "extra_instructions": "Follow the Step guide."}[k]
+    lol_token = ""
+    def pluginSetting(s,p,k): return {"port": 52599, "extra_instructions": "Follow the Step guide.", "lol_token": s.lol_token}[k]
     def onUserInterfaceInitialized(s,cb): return True
     def getFileOrigins(s,p):
         # Like MO2: the order of file winners is only updated on refresh (#34); enabling/disabling is seen at once.
@@ -740,6 +741,90 @@ def pure_tests():
           all(f["sha256"] == bk._sha(os.path.join(bkr_, nr_, f["name"])) and f["bytes"] == os.path.getsize(os.path.join(bkr_, nr_, f["name"]))
               for f in mr_["files"]))
     shutil.rmtree(bk_)
+    # -- Load Order Library --
+    from mo2_mcp import lol
+    from fixtures import FakeLol
+    fl_ = FakeLol(); lol_api0_ = lol.API; lol.API = fl_.url
+    ld_ = tempfile.mkdtemp()
+    def lw_(n, data):
+        with open(os.path.join(ld_, n), "wb") as f: f.write(data)
+    lw_("modlist.txt", "+Mod Å\r\n-Other\r\n".encode()); lw_("plugins.txt", b"*A.esp\r\n"); lw_("loadorder.txt", b"A.esp\r\n")
+    lw_("skyrim.ini", b"[General]\r\nsLanguage=ENGLISH\r\n"); lw_("archives.txt", b"x"); lw_("backup.json", b"{}")
+    check("lol.pick: the lists and INIs, never archives.txt or backup.json",
+          sorted(os.path.basename(x) for x in lol.pick(ld_, True)) == ["loadorder.txt", "modlist.txt", "plugins.txt", "skyrim.ini"]
+          and sorted(os.path.basename(x) for x in lol.pick(ld_, False)) == ["loadorder.txt", "modlist.txt", "plugins.txt"])
+    lw_("p1.txt", b"ok\nC:\\Users\\Tester\\Documents\nmy OneDrive folder\nmail me@example.com\nsomeuserX is not the user\nby someuser here\n")
+    hits_ = lol.personal_hits([os.path.join(ld_, "p1.txt")], "someuser")
+    check("lol.personal_hits: Users path, OneDrive, email, the whole-word username; not a longer word",
+          hits_ == ["p1.txt line 2: \\Users\\ path", "p1.txt line 3: OneDrive", "p1.txt line 4: email address",
+                    "p1.txt line 6: Windows username"] and lol.personal_hits(lol.pick(ld_, True), "someuser") == [])
+    body_, ctype_ = lol.multipart([("name", "Lista Å"), ("game", "4")], [os.path.join(ld_, "modlist.txt")])
+    from email.parser import BytesParser as BP_
+    from email.policy import default as DP_
+    mp_ = list(BP_(policy=DP_).parsebytes(b"Content-Type: " + ctype_.encode() + b"\r\n\r\n" + body_).iter_parts())
+    check("lol.multipart: fields and files round-trip, UTF-8 and CRLF kept",
+          [p.get_param("name", header="content-disposition") for p in mp_] == ["name", "game", "files[]"]
+          and mp_[0].get_payload(decode=True).decode() == "Lista Å" and mp_[2].get_filename() == "modlist.txt"
+          and mp_[2].get_payload(decode=True) == "+Mod Å\r\n-Other\r\n".encode())
+    fl_.reply = {"data": {"slug": "my-list", "private": True, "expires": "2026-11-23T20:00:00Z", "files": [{"clean_name": "modlist.txt"}]}}
+    got_ = lol.send([("name", "L"), ("game", "4")], lol.pick(ld_, False))
+    rq_ = fl_.requests[-1]
+    check("lol.send: anonymous create posts to /lists with Accept, no Authorization, three files",
+          got_["slug"] == "my-list" and rq_["path"] == "/v1/lists" and rq_["headers"].get("Accept") == "application/json"
+          and "Authorization" not in rq_["headers"] and [p[0] for p in fl_.parts()].count("files[]") == 3)
+    fl_.status = 200
+    lol.send([("name", "L")], lol.pick(ld_, False), token="SECRET-TOKEN-123", slug="my-list")
+    rq_ = fl_.requests[-1]
+    check("lol.send: an update posts to /lists/<slug> with Bearer and _method=PUT",
+          rq_["path"] == "/v1/lists/my-list" and rq_["headers"].get("Authorization") == "Bearer SECRET-TOKEN-123"
+          and ("_method", None, b"PUT") in fl_.parts())
+    fl_.status = 401; fl_.reply = {"message": "Unauthenticated."}
+    try:
+        lol.send([("name", "L")], lol.pick(ld_, False), token="SECRET-TOKEN-123"); e401_ = None
+    except lol.LolError as e:
+        e401_ = e
+    check("lol.send: 401 names the lol_token setting and never holds the token",
+          e401_ is not None and "lol_token" in str(e401_) and "SECRET-TOKEN-123" not in str(e401_) + repr(e401_)
+          + repr(e401_.__cause__) + repr(e401_.__context__))
+    fl_.status = 422; fl_.reply = {"message": "The game field is required."}
+    try:
+        lol.send([("name", "L")], lol.pick(ld_, False)); e422_ = ""
+    except lol.LolError as e:
+        e422_ = str(e)
+    check("lol.send: 422 gives the site's message", "422" in e422_ and "The game field is required." in e422_)
+    thief_ = FakeLol()
+    fl_.status = 302; fl_.reply = {"data": {"slug": "x"}}
+    real_handler_ = fl_.server.RequestHandlerClass
+    class RH_(real_handler_):
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0); self.rfile.read(n)
+            fl_.requests.append({"path": self.path, "headers": dict(self.headers), "body": b""})
+            self.send_response(302); self.send_header("Location", thief_.url + "/steal"); self.send_header("Content-Length", "0"); self.end_headers()
+    fl_.server.RequestHandlerClass = RH_
+    try:
+        lol.send([("name", "L")], lol.pick(ld_, False), token="SECRET-TOKEN-123"); e302_ = ""
+    except lol.LolError as e:
+        e302_ = str(e)
+    fl_.server.RequestHandlerClass = real_handler_
+    check("lol.send: a redirect is refused and the token never goes to another host",
+          "302" in e302_ and not thief_.requests)
+    thief_.close()
+    with open(os.path.join(ld_, "ansi.ini"), "wb") as f: f.write("[Display]\r\nsScreenShotBaseName=D:\\Bilder\\\u00c5sa\\Shot\r\n".encode("cp1252"))
+    check("lol.personal_hits: a non-ASCII username in an ANSI (cp1252) INI is found",
+          lol.personal_hits([os.path.join(ld_, "ansi.ini")], "\u00c5sa") == ["ansi.ini line 2: Windows username"])
+    fl_.status = 201
+    n_before_ = len(fl_.requests)
+    check("lol.send: a bad slug is refused before any request",
+          raises(lol.LolError, lol.send, [("name", "L")], lol.pick(ld_, False), "T", "../x") and len(fl_.requests) == n_before_)
+    fl_.status = 201
+    fl_.close()
+    try:
+        lol.send([("name", "L")], lol.pick(ld_, False), timeout=3); enet_ = ""
+    except lol.LolError as e:
+        enet_ = str(e)
+    check("lol.send: an unreachable site is a LolError saying the network failed", "network" in enet_.lower())
+    lol.API = lol_api0_
+    shutil.rmtree(ld_)
     # -- NIF --
     from mo2_mcp import nif
     from fixtures import make_nif, nif_texture_set, nif_effect_shader
@@ -782,6 +867,8 @@ def client():
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
+        check("instructions tell the AI to ask before share_load_order",
+              "Never call share_load_order unless the user approved" in r["result"]["instructions"])
         check("notification -> 202", rpc("notifications/initialized", id_=None)[0]==202)
         check("bad token -> 401", rpc("ping", token="x"*40)[0]==401)
         check("bad host -> 404", rpc("ping", host="evil.com")[0]==404)
@@ -791,7 +878,9 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 44 tools", len(names)==44 and "backups" in names)
+        check("tools/list has 45 tools", len(names)==45 and "backups" in names and "share_load_order" in names)
+        sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
+        check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
         check("get_status counts", not e and s["mods"]=={"total":4,"enabled":3,"separators":2} and s["plugins"]["enabled"]==3)
         e,t = call("list_mods", {"separator":"Fixes"}); print(t)
@@ -906,6 +995,59 @@ def client():
               not e and not cmpe_ and r_["backup"] == bkname_ and r_["changes"] == {"mods": {"enabled": ["Unused"]}})
         e,t = call("backups", {"compare": "no such backup"})
         check("backups compare: an unknown name is an error naming the candidates", e and bkname_ in t)
+        from mo2_mcp import lol as lolm_
+        from fixtures import FakeLol
+        fk_ = FakeLol(); api0_ = lolm_.API; lolm_.API = fk_.url
+        logged_ = []
+        class LH_(logging.Handler):
+            def emit(self, rec): logged_.append(rec.getMessage())
+        lh_ = LH_(); logging.getLogger().addHandler(lh_)
+        try:
+            org.lol_token = "TOKEN-XYZ-987"
+            fk_.reply = {"data": {"slug": "step-test", "private": True, "expires": None, "files": [{"clean_name": "modlist.txt"}]}}
+            e,t = call("share_load_order", {"name": "Step test"}); r_ = json.loads(t) if not e else {}
+            check("share_load_order creates a list from a fresh (or reused) backup",
+                  not e and r_["slug"] == "step-test" and r_["page"] == lolm_.SITE + "step-test" and r_["created"] is True
+                  and r_["anonymous"] is False and r_["private"] is True and r_["backup"]
+                  and "modlist.txt" in r_["files_sent"] and fk_.requests[-1]["path"] == "/v1/lists"
+                  and ("game", None, b"4") in fk_.parts() and ("private", None, b"1") in fk_.parts()
+                  and ("expires", None, b"perm") in fk_.parts() and ("name", None, b"Step test") in fk_.parts())
+            fk_.status = 200
+            e,t = call("share_load_order", {"update": "step-test", "expires": "3h"}); r_ = json.loads(t) if not e else {}
+            check("share_load_order update replaces the list with Bearer and _method=PUT",
+                  not e and r_["updated"] is True and fk_.requests[-1]["path"] == "/v1/lists/step-test"
+                  and fk_.requests[-1]["headers"].get("Authorization") == "Bearer TOKEN-XYZ-987"
+                  and ("_method", None, b"PUT") in fk_.parts() and ("expires", None, b"3h") in fk_.parts())
+            fk_.status = 401; fk_.reply = {"message": "Unauthenticated."}
+            e,t401_ = call("share_load_order", {"update": "step-test"})
+            check("a refused token gives an error naming lol_token, never the token", e and "lol_token" in t401_)
+            fk_.status = 201; fk_.reply = {"data": {"slug": "anon", "private": True, "expires": "x", "files": []}}
+            org.lol_token = ""
+            e,tu_ = call("share_load_order", {"update": "step-test"})
+            check("update without a token is refused", e and "lol_token" in tu_)
+            nreq_ = len(fk_.requests)
+            e,t = call("share_load_order", {}); r_ = json.loads(t) if not e else {}
+            check("without a token the upload is anonymous and expires in 24h",
+                  not e and r_["anonymous"] is True and ("expires", None, b"24h") in fk_.parts()
+                  and "Authorization" not in fk_.requests[-1]["headers"] and len(fk_.requests) == nreq_ + 1)
+            nreq_ = len(fk_.requests)
+            e,tperm_ = call("share_load_order", {"expires": "perm"})
+            check("an anonymous permanent list is refused (it could never be deleted), nothing sent",
+                  e and "can't be deleted" in tperm_ and len(fk_.requests) == nreq_)
+            with open(os.path.join(org.profilePath(), "modlist.txt"), "a") as f: f.write("+Mod from C:\\Users\\Tester\\stuff\n")
+            nreq_ = len(fk_.requests)
+            e,tp_ = call("share_load_order", {})
+            check("a personal path refuses the upload with file and line, nothing sent",
+                  e and "modlist.txt line" in tp_ and "Users" in tp_ and len(fk_.requests) == nreq_)
+            with open(os.path.join(org.profilePath(), "modlist.txt"), "w") as f: f.write("+SKSE\n+Unused\n")
+            Game.gameName = lambda s_: "Fallout 4"
+            e,tg_ = call("share_load_order", {})
+            Game.gameName = lambda s_: "Skyrim Special Edition"
+            check("another game is refused", e and "Skyrim Special Edition" in tg_)
+            check("the token is never in an answer or the log",
+                  all("TOKEN-XYZ-987" not in x for x in [t401_, tu_, tp_, tg_] + logged_))
+        finally:
+            logging.getLogger().removeHandler(lh_); lolm_.API = api0_; fk_.close(); org.lol_token = ""
         os.makedirs(os.path.join(org.root, "docs"), exist_ok=True)
         with open(os.path.join(org.root, "docs", "Skyrim.ini"), "w") as f: f.write("[Display]\nfGamma=1.0\n")
         with open(os.path.join(org.profilePath(), "skyrim.ini"), "w") as f: f.write("[Display]\nfGamma=9.9\n")
@@ -1871,7 +2013,7 @@ def client():
         org.pl.order.remove("ccTest.esl"); del org.pl.st["ccTest.esl"]
         org.pl.order.remove("Assets.esp"); del org.pl.st["Assets.esp"]; del org.plugin_files["Skyrim.esm"]
         org.pl.order.remove("Bwin.esp"); del org.pl.st["Bwin.esp"]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==44)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==45)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

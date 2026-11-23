@@ -26,13 +26,14 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, assets, backups, crashlog, dds, interface, loot, nif, outputs, patches, pex, records, saves, scripts, snapshots, swf, toollogs, vfs
+from . import animations, assets, backups, crashlog, dds, interface, lol, loot, nif, outputs, patches, pex, records, saves, scripts, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
 
 log = logging.getLogger("mo2_mcp")
 
+PLUGIN_NAME = "Claude MCP Server"  # plugin.py returns this as name(); settings are stored under it
 BACKUP_FOLDER = "mo2mcp_backups"
 MAX_BACKUPS_LISTED = 50
 MAX_WAIT = 600  # seconds one wait_for_run or wait_for_download call may block
@@ -423,6 +424,62 @@ class Mo2Tools:
         if len(items) > MAX_BACKUPS_LISTED:
             out["backups_more"] = len(items) - MAX_BACKUPS_LISTED
         out["note"] = note
+        return out
+
+    def share_load_order(self, args: dict[str, Any]) -> Any:
+        """Upload a profile backup to Load Order Library (lol.py). The token is read from the plugin setting and never
+        leaves this function except as the request's Authorization header."""
+        def facts() -> tuple[str, str, str]:
+            token = str(self.org.pluginSetting(PLUGIN_NAME, "lol_token") or "").strip()
+            return token, self.org.managedGame().gameName(), self.org.profileName()
+        token, game, pname = self.invoke(facts, 30)
+        if game != "Skyrim Special Edition":
+            raise ToolError(f"share_load_order only knows Load Order Library's game number for Skyrim Special Edition, "
+                            f"not {game}.")
+        slug = str(args.get("update") or "").strip()
+        if slug and not token:
+            raise ToolError("Updating a list needs your Load Order Library token: put it in MO2 under Settings > Plugins > "
+                            "Claude MCP > lol_token. Without a token only new anonymous lists can be made.")
+        expires = str(args.get("expires") or ("perm" if token else "24h"))
+        if expires not in lol.EXPIRES:
+            raise ToolError(f"expires must be one of {', '.join(lol.EXPIRES)}")
+        if expires == "perm" and not token:
+            raise ToolError("An anonymous list can't be deleted or changed later, so it can't be permanent. Use 3h, 24h, 3d "
+                            "or 1w, or put your Load Order Library token in MO2 (Settings > Plugins > Claude MCP Server > "
+                            "lol_token) to own the list.")
+        pdir, _, _ = self._backup_places()
+        root = os.path.join(pdir, BACKUP_FOLDER)
+        if args.get("backup"):
+            try:
+                name = backups.find(root, str(args["backup"]))
+            except ValueError as e:
+                raise ToolError(str(e)) from e
+        else:
+            name = self.backup_now("share_load_order")
+        files = lol.pick(os.path.join(root, name), args.get("include_ini", True) is not False)
+        if not files:
+            raise ToolError(f"Backup {name} holds none of {', '.join(lol.SHARED)}")
+        hits = lol.personal_hits(files, os.environ.get("USERNAME", ""))
+        if hits:
+            raise ToolError("Not shared: these lines would publish something personal. Nothing was sent. "
+                            + "; ".join(hits[:20]) + (f" (and {len(hits) - 20} more)" if len(hits) > 20 else ""))
+        private = args.get("private", True) is not False
+        fields = [("name", str(args.get("name") or f"{pname} (mo2-mcp)")), ("game", str(lol.SKYRIM_SE)),
+                  ("description", str(args.get("description") or f"Shared from MO2 with mo2-mcp, backup {name}.")),
+                  ("private", "1" if private else "0"), ("expires", expires)]
+        try:
+            data = lol.send(fields, files, token=token, slug=slug)
+        except lol.LolError as e:
+            raise ToolError(str(e)) from None
+        log.info(f"Claude MCP: shared backup {name} on Load Order Library as {data['slug']}"
+                 f" ({'updated' if slug else 'created'}, {'anonymous' if not token else 'with token'})")
+        out: dict[str, Any] = {"page": lol.SITE + data["slug"], "slug": data["slug"], "api": f"{lol.API}/lists/{data['slug']}",
+                               "private": data.get("private", private), "expires": data.get("expires"),
+                               "files_sent": [os.path.basename(f) for f in files], "backup": name,
+                               "anonymous": not token, "created": not slug, "updated": bool(slug)}
+        if not token:
+            out["note"] = ("Anonymous list: it can't be changed or deleted, only expires. Put your Load Order Library token in "
+                           "MO2 (Settings > Plugins > Claude MCP Server > lol_token) to own your lists.")
         return out
 
     def snapshot(self, args: dict[str, Any]) -> Any:
@@ -2894,6 +2951,15 @@ class Mo2Tools:
                  "snapshots. Reads only.",
                  {"name": s, "max_groups": {"type": "integer"}, "examples": {"type": "integer"}},
                  self.diff_since, main_thread=False, timeout=600),
+            Tool("share_load_order", "Upload a profile backup to Load Order Library (loadorderlibrary.com): modlist.txt, "
+                 "plugins.txt, loadorder.txt and the game INIs. This publishes the user's load order on a website, so ALWAYS ask "
+                 "the user first, naming the list, private or public, and the files. backup=<name or start> (default: a fresh "
+                 "backup now); update=<slug of one of the user's lists> replaces it (needs the lol_token setting); private "
+                 "(default true); expires 3h/24h/3d/1w/perm (default perm with a token, 24h anonymous; an anonymous list can't be deleted, so it can't be perm); "
+                 "include_ini (default true). Refused when a file holds a personal path, email or the Windows username.",
+                 {"backup": s, "name": s, "description": s, "update": s, "private": b,
+                  "expires": {"type": "string", "enum": list(lol.EXPIRES)}, "include_ini": b},
+                 self.share_load_order, open_world=True, main_thread=False, timeout=180),
             Tool("backups", "The profile backups made before changes: each holds modlist.txt, plugins.txt, loadorder.txt, "
                  "archives.txt and the game INIs as they were (ready to upload to Load Order Library). compare=<name or "
                  "start of a name> shows what changed since: mods and plugins switched on or off, added, removed or moved, "

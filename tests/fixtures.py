@@ -1,5 +1,6 @@
 """Small asset files built in code for the tests (no binary test data in the repo)."""
 
+import json
 import struct
 import zlib
 
@@ -357,3 +358,50 @@ def make_ess(plugins, light=(), compression=2, papyrus=1000, change_forms=(("REF
     if damage == "bomb":
         ulen = len(body) // 50
     return pre + struct.pack("<II", ulen, len(packed)) + packed
+
+
+class FakeLol:
+    """A local stand-in for the Load Order Library API: records every request and answers with `status`/`reply`."""
+
+    def __init__(self):
+        import http.server
+        import threading
+        fake = self
+        self.requests: list[dict] = []
+        self.status = 201
+        self.reply: dict = {"data": {"slug": "test-list", "private": True, "expires": None, "files": []}}
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                fake.requests.append({"path": self.path, "headers": dict(self.headers), "body": self.rfile.read(n)})
+                out = json.dumps(fake.reply).encode()
+                self.send_response(fake.status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def do_GET(self):
+                fake.requests.append({"path": self.path, "headers": dict(self.headers), "body": b""})
+                self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"{}")
+
+            def log_message(self, *a):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v1"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def parts(self, i: int = -1) -> list[tuple[str, str | None, bytes]]:
+        """(field name, file name or None, content) of a recorded multipart request."""
+        from email.parser import BytesParser
+        from email.policy import default
+        r = self.requests[i]
+        msg = BytesParser(policy=default).parsebytes(
+            b"Content-Type: " + r["headers"]["Content-Type"].encode() + b"\r\n\r\n" + r["body"])
+        return [(p.get_param("name", header="content-disposition"), p.get_filename(), p.get_payload(decode=True))
+                for p in msg.iter_parts()]
+
+    def close(self):
+        self.server.shutdown()

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.27.0
+
+- New tool **`share_load_order`** (45 tools): uploads a profile backup to Load Order Library: `modlist.txt`, `plugins.txt`, `loadorder.txt` and the game INIs (`include_ini: false` leaves them out; `archives.txt` and `backup.json` are never sent). Without `backup` it first makes (or reuses) a fresh backup. Creates a new list, or with `update: <slug>` replaces one of your lists. Defaults: private, `expires` perm with a token or 24h anonymous, name "<profile> (mo2-mcp)". Skyrim SE only (game 4). Refused, with file and line, when a file holds a `\Users\` path, OneDrive, an email address or the Windows username; nothing is sent then.
+- New setting **`lol_token`** (Settings > Plugins > Claude MCP Server). The token is only put in the request's `Authorization: Bearer` header: never logged, returned, written or put in an error.
+- MCP annotations: `share_load_order` gets `openWorldHint: true` and is never marked read-only. A redirect from the site is refused, so the token can't follow it to another host. Anonymous lists can't be `perm` (they could never be deleted). Usernames are also found in INIs saved as ANSI (cp1252). The server instructions tell the AI to ask before sharing.
+- New module `lol.py` (standard library `urllib`).
+
 ## 0.26.0
 
 - **Profile backups before changes.** Before `set_mods_enabled`, `set_mod_priority`, `set_plugins_enabled`, `set_plugin_priority`, `create_separator`, `rename_mod`, `create_mod_from_overwrite`, `install_mod`, `loot_sort` or `run_executable` change anything, the plugin copies the profile's `modlist.txt`, `plugins.txt`, `loadorder.txt`, `archives.txt` and the game INIs (from the profile with local settings, otherwise from Documents) into `<profile>\mo2mcp_backups\<date time> <tool>\`, with `backup.json` (time, tool, profile, each file's size and SHA-256). The tool's answer names it in `_backup`. Nothing new is made when nothing changed since the newest backup; `dry_run` makes none; a backup that fails refuses the change. Backups are written via a `.partial` folder and never deleted or overwritten by the plugin. Idea from MO2 Agent Control 1.1.0 (no code taken).

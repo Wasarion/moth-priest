@@ -43,6 +43,7 @@ class Tool:
     timeout: float = 60.0         # seconds to wait for the GUI thread
     destructive: bool = False
     backs_up: bool = False        # back up the profile's lists and INIs first (see backups.py)
+    open_world: bool = False      # reaches outside this PC (a website): never read-only, ask the user first
 
     def schema(self) -> dict[str, Any]:
         return {
@@ -55,9 +56,9 @@ class Tool:
                 "additionalProperties": False,
             },
             "annotations": {
-                "readOnlyHint": not self.writes,
+                "readOnlyHint": not self.writes and not self.open_world,
                 "destructiveHint": self.destructive,
-                "openWorldHint": False,
+                "openWorldHint": self.open_world,
             },
         }
 

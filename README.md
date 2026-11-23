@@ -24,7 +24,7 @@ The assistant reads and changes MO2 through MO2's own plugin interface, so every
 
 No extra software is needed: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows.
 
-> Status: v0.26.0, a personal learning project. Every tool, and the automatic backup before changes, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. Feedback and pull requests welcome.
+> Status: v0.27.0, a personal learning project. Every tool except `share_load_order` (new in 0.27.0), and the automatic backup before changes, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. Feedback and pull requests welcome.
 
 ## How it works
 
@@ -61,6 +61,7 @@ AI client ⇄ (stdio) ⇄ bridge.ps1 ⇄ (HTTP, 127.0.0.1 + token) ⇄ mo2_mcp p
 | `snapshot` | Saves the build as it is now, as a known-good state: every mod (on/off, version, Nexus id, order), every plugin (on/off, flags, load order, file size and time) and the winning mod of every file in the virtual Data folder. Writes only its own file, `<profile>\mo2mcp_snapshots\<date> <name>.json.gz` (about 3 MB); old snapshots are kept until you delete them |
 | `diff_since` | What changed since a snapshot: mods and plugins added, removed, switched on or off, updated, moved (relative order) or re-flagged; plugins changed on disk; files whose winning mod or content changed, grouped by mod; and generated outputs now out of date. Without a name it lists the snapshots. Reads only |
 | `backups` | The profile backups made automatically before a tool changes the mod list, plugins or INIs: each dated folder holds `modlist.txt`, `plugins.txt`, `loadorder.txt`, `archives.txt` and the game INIs as they were (ready to upload to Load Order Library). `compare` shows what changed since one: mods and plugins switched on or off, added, removed or moved, and INI lines. Reads only |
+| `share_load_order` | Uploads a profile backup (mod list, plugins, load order, game INIs) to [Load Order Library](https://loadorderlibrary.com): a new list, or `update` one of your own lists. Private by default. Refused when a file holds a personal path, an email address or your Windows username. Publishes on a website, so the AI asks you first |
 | `check_outputs` | Whether generated output is out of date: for each Pandora, PGPatcher, xLODGen, TexGen and DynDOLOD output mod, when it was made, which enabled mods have relevant files newer than it, whether the profile's lists were saved since, masters its plugins need that are no longer enabled, and for Pandora which patches were ticked in the last run. Reads only |
 | `check_community_shaders` | Community Shaders: which mod provides `CommunityShaders.dll` (and other copies), every feature `.ini` with its version and winning mod, separate feature mods that override the version the core ships, each feature's status at the last game start and the warnings in `CommunityShaders.log`, and the shader cache. Reads only |
 | `read_crash_log` | The newest Crash Logger crash log (or one you name): the exception, the probable call stack with each DLL mapped to its mod, the plugins and meshes/textures in the relevant objects mapped to their mods, a short ranked list of suspect mods, and older crash logs to see whether a crash repeats. Reads only |
@@ -105,12 +106,18 @@ Requirements: Windows, Mod Organizer 2 **2.5.x** (with its Python plugin support
 |---|---|---|
 | `port` | `52525` | Local port. Change it if something else uses it. |
 | `extra_instructions` | *(empty)* | Text appended to the instructions the AI receives, e.g. "Follow the Step SkyrimSE 3.0 guide; personal mods go under My Additions." |
+| `lol_token` | *(empty)* | Your [Load Order Library](https://loadorderlibrary.com) API token (create one under your profile → API on the site) for `share_load_order`. Empty: uploads are anonymous and expire. The plugin never shows, logs or returns it. |
+
+### Sharing on Load Order Library
+
+`share_load_order` uploads one of the profile backups (see `backups`) to [Load Order Library](https://loadorderlibrary.com), so you can link your load order in a forum post. To own your lists (update them later, keep them permanently, delete them on the site), log in there, create an API token under your profile → API, and paste it into the `lol_token` setting above. Without a token, lists are anonymous: they can't be changed or deleted and expire after at most a week. The AI asks you before every upload.
 
 ## Safety
 
 - Listens on `127.0.0.1` only; requests need the token from `connection.json`, a local `Host` header and no browser `Origin` header.
 - `install_mod` always shows a Yes/No dialog in MO2. Changes are refused while a program started with `run_executable` is still running.
 - `download_mod` uses MO2's own Nexus login (`IDownloadManager.startDownloadNexusFile`). The plugin never reads, stores or returns your Nexus API key. It shows no dialog in MO2, so the AI is told to download only files you approved in chat; the download only lands in MO2's downloads folder, and installing it still goes through `install_mod`'s dialog.
+- `share_load_order` is the only tool that uploads your files (`download_mod` only fetches from Nexus). It is marked as reaching the internet (not read-only), its description tells the AI to ask you first, it sends only the backup's lists and INIs, it refuses files with personal paths, and your `lol_token` is used only in the request's `Authorization` header.
 - `connection.json` and `tools.json` are machine-specific and must never be committed (see `.gitignore`).
 - Anything that can read your user profile can read the token — the same trust boundary as MO2 itself. See [SECURITY.md](SECURITY.md).
 
