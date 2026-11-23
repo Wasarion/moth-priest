@@ -24,7 +24,7 @@ The assistant reads and changes MO2 through MO2's own plugin interface, so every
 
 No extra software is needed: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows.
 
-> Status: v0.27.0, a personal learning project. Every tool except `share_load_order` (new in 0.27.0), and the automatic backup before changes, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. Feedback and pull requests welcome.
+> Status: v0.27.1, a personal learning project. Every tool except `share_load_order` (new in 0.27.0), and the automatic backup before changes, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. Feedback and pull requests welcome.
 
 ## How it works
 

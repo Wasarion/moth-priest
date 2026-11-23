@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.27.1
+
+- `share_load_order` with `update`: send `_method=PATCH`, not `PUT`. The API docs say PUT, but the live site answers HTTP 405 ("Supported methods: GET, HEAD, PATCH, DELETE"). Found in the first live test, where creating a list with a token worked.
+
 ## 0.27.0
 
 - New tool **`share_load_order`** (45 tools): uploads a profile backup to Load Order Library: `modlist.txt`, `plugins.txt`, `loadorder.txt` and the game INIs (`include_ini: false` leaves them out; `archives.txt` and `backup.json` are never sent). Without `backup` it first makes (or reuses) a fresh backup. Creates a new list, or with `update: <slug>` replaces one of your lists. Defaults: private, `expires` perm with a token or 24h anonymous, name "<profile> (mo2-mcp)". Skyrim SE only (game 4). Refused, with file and line, when a file holds a `\Users\` path, OneDrive, an email address or the Windows username; nothing is sent then.

@@ -1,7 +1,8 @@
 """Upload a profile backup to Load Order Library (https://loadorderlibrary.com), with the standard library only.
 
 The API (docs.loadorderlibrary.com): POST /v1/lists creates a list (multipart: name, game, description, private,
-expires, files[]); POST /v1/lists/<slug> with _method=PUT replaces one of the token owner's lists. A token is sent as
+expires, files[]); POST /v1/lists/<slug> with _method=PATCH replaces one of the token owner's lists (the docs say PUT, but the
+live site answers 405 to PUT and lists GET, HEAD, PATCH, DELETE). A token is sent as
 "Authorization: Bearer <token>"; without one the upload is anonymous. The token never appears in an error, a log
 line or a return value from here. No MO2 import.
 """
@@ -101,7 +102,7 @@ def send(fields: list[tuple[str, str]], files: list[str], token: str = "", slug:
     if slug and not SLUG.match(slug):
         raise LolError(f"Not a list slug: {slug!r} (only a-z, 0-9 and -)")
     if slug:
-        fields = [("_method", "PUT")] + fields
+        fields = [("_method", "PATCH")] + fields  # the docs say PUT; the live site only accepts PATCH (405 on PUT)
     body, ctype = multipart(fields, files)
     headers = {"Accept": "application/json", "Content-Type": ctype, "User-Agent": "mo2-mcp"}
     url = f"{API}/lists/{slug}" if slug else f"{API}/lists"

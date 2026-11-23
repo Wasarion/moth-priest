@@ -775,9 +775,9 @@ def pure_tests():
     fl_.status = 200
     lol.send([("name", "L")], lol.pick(ld_, False), token="SECRET-TOKEN-123", slug="my-list")
     rq_ = fl_.requests[-1]
-    check("lol.send: an update posts to /lists/<slug> with Bearer and _method=PUT",
+    check("lol.send: an update posts to /lists/<slug> with Bearer and _method=PATCH (the site refuses PUT)",
           rq_["path"] == "/v1/lists/my-list" and rq_["headers"].get("Authorization") == "Bearer SECRET-TOKEN-123"
-          and ("_method", None, b"PUT") in fl_.parts())
+          and ("_method", None, b"PATCH") in fl_.parts())
     fl_.status = 401; fl_.reply = {"message": "Unauthenticated."}
     try:
         lol.send([("name", "L")], lol.pick(ld_, False), token="SECRET-TOKEN-123"); e401_ = None
@@ -1014,10 +1014,10 @@ def client():
                   and ("expires", None, b"perm") in fk_.parts() and ("name", None, b"Step test") in fk_.parts())
             fk_.status = 200
             e,t = call("share_load_order", {"update": "step-test", "expires": "3h"}); r_ = json.loads(t) if not e else {}
-            check("share_load_order update replaces the list with Bearer and _method=PUT",
+            check("share_load_order update replaces the list with Bearer and _method=PATCH",
                   not e and r_["updated"] is True and fk_.requests[-1]["path"] == "/v1/lists/step-test"
                   and fk_.requests[-1]["headers"].get("Authorization") == "Bearer TOKEN-XYZ-987"
-                  and ("_method", None, b"PUT") in fk_.parts() and ("expires", None, b"3h") in fk_.parts())
+                  and ("_method", None, b"PATCH") in fk_.parts() and ("expires", None, b"3h") in fk_.parts())
             fk_.status = 401; fk_.reply = {"message": "Unauthenticated."}
             e,t401_ = call("share_load_order", {"update": "step-test"})
             check("a refused token gives an error naming lol_token, never the token", e and "lol_token" in t401_)
