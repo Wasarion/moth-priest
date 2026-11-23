@@ -660,6 +660,86 @@ def pure_tests():
           raises(sv.SaveError, sv.papyrus, sv.read(make_ess(["Skyrim.esm"], scripts={"A": 20}, damage="pap_misread")).papyrus))
     check("papyrus: a cut-short block is a SaveError",
           raises(sv.SaveError, sv.papyrus, sv.read(pap_raw_).papyrus[:30]) and raises(sv.SaveError, sv.papyrus, b""))
+    # -- profile backups --
+    from mo2_mcp import backups as bk
+    bk_ = tempfile.mkdtemp(); bkp_ = os.path.join(bk_, "profile"); bki_ = os.path.join(bk_, "docs"); bkr_ = os.path.join(bkp_, "mo2mcp_backups")
+    os.makedirs(bkp_); os.makedirs(bki_)
+    def bkw_(path, text):
+        with open(path, "w", encoding="utf-8") as f: f.write(text)
+    bkw_(os.path.join(bkp_, "modlist.txt"), "# header\n+Mod C\n+Mod B\n-Mod A\n*DLC: Dawnguard\n")
+    bkw_(os.path.join(bkp_, "plugins.txt"), "# header\n*Skyrim.esm\n*A.esp\nB.esp\n")
+    bkw_(os.path.join(bkp_, "loadorder.txt"), "Skyrim.esm\nA.esp\nB.esp\n")
+    bkw_(os.path.join(bki_, "Skyrim.ini"), "[Display]\nfGamma=1.0\n[General]\nsLanguage=ENGLISH\n")
+    src_ = bk.sources(bkp_, bki_)
+    check("backups.sources: existing files, profile files first, missing ones skipped",
+          [os.path.basename(x) for x in src_] == ["modlist.txt", "plugins.txt", "loadorder.txt", "Skyrim.ini"])
+    n1_, c1_ = bk.make(bkr_, src_, "set_mods_enabled", "Test", 1795000000.0)
+    meta_ = json.load(open(os.path.join(bkr_, n1_, "backup.json"), encoding="utf-8"))
+    check("backups.make: copies the files plus backup.json with sizes and hashes",
+          c1_ and n1_.endswith(" set_mods_enabled") and sorted(os.listdir(os.path.join(bkr_, n1_))) == sorted(
+              ["modlist.txt", "plugins.txt", "loadorder.txt", "Skyrim.ini", "backup.json"])
+          and meta_["tool"] == "set_mods_enabled" and meta_["profile"] == "Test"
+          and all(len(f["sha256"]) == 64 and f["bytes"] > 0 for f in meta_["files"]))
+    n2_, c2_ = bk.make(bkr_, src_, "set_mod_priority", "Test", 1795000100.0)
+    check("backups.make: identical files make no new folder, the newest is named", n2_ == n1_ and c2_ is False
+          and len(os.listdir(bkr_)) == 1)
+    bkw_(os.path.join(bkp_, "plugins.txt"), "# header\n*Skyrim.esm\nA.esp\nB.esp\n")
+    n3_, c3_ = bk.make(bkr_, src_, "set_plugins_enabled", "Test", 1795000000.0)
+    check("backups.make: a change makes a new folder", c3_ and n3_ != n1_)
+    bkw_(os.path.join(bkp_, "plugins.txt"), "# header\n*Skyrim.esm\n*A.esp\n*B.esp\n")
+    n4_, _ = bk.make(bkr_, src_, "set_mods_enabled", "Test", 1795000000.0)
+    check("backups.make: the same name in the same second gets (2), never overwritten", n4_ == n1_ + " (2)"
+          and os.path.isdir(os.path.join(bkr_, n1_)))
+    os.makedirs(os.path.join(bkr_, "2030-01-01 000000 half.partial"))
+    ls_ = bk.listing(bkr_)
+    check("backups.listing: newest first, .partial folders left out",
+          [x["name"] for x in ls_][0] in (n4_, n3_) and len(ls_) == 3 and all(not x["name"].endswith(".partial") for x in ls_)
+          and all({"name", "time", "tool", "profile", "files", "bytes"} <= set(x) for x in ls_))
+    check("backups.find: an exact name wins over a longer one; a unique start of a name", bk.find(bkr_, n1_) == n1_
+          and bk.find(bkr_, n3_[:-5]) == n3_)
+    try:
+        bk.find(bkr_, "2026"); fa_ = ""
+    except ValueError as e:
+        fa_ = str(e)
+    try:
+        bk.find(bkr_, "nothing like this"); fb_ = ""
+    except ValueError as e:
+        fb_ = str(e)
+    check("backups.find: several or no matches is a ValueError naming the candidates",
+          n1_ in fa_ and "nothing like this" in fb_ and n1_ in fb_)
+    bkw_(os.path.join(bkp_, "modlist.txt"), "# header\n+Mod B\n+Mod C\n-Mod A\n+Sep_separator\n*DLC: Dawnguard\n")
+    bkw_(os.path.join(bkp_, "plugins.txt"), "# header\n*Skyrim.esm\nA.esp\nB.esp\n")
+    bkw_(os.path.join(bki_, "Skyrim.ini"), "[Display]\nfGamma=1.1\n[General]\nsLanguage=ENGLISH\nbNew=1\n")
+    bkw_(os.path.join(bkp_, "modlist.txt"), "# header\n+Mod B\n-Mod C\n-Mod A\n+Sep_separator\n*DLC: Dawnguard\n")
+    cmp_ = bk.compare(os.path.join(bkr_, n1_), src_)
+    check("backups.compare: mods disabled/added/moved, a * line unchanged",
+          cmp_["mods"] == {"disabled": ["Mod C"], "added": ["Sep_separator"], "moved": ["Mod B"]})
+    check("backups.compare: plugins deactivated", cmp_["plugins"] == {"deactivated": ["A.esp"]})
+    check("backups.compare: INI value changed and line added",
+          cmp_["ini"] == {"Skyrim.ini": {"changed": ["[Display] fGamma: 1.0 -> 1.1"], "added": ["[General] bNew = 1"]}})
+    same_ = bk.compare(os.path.join(bkr_, bk.make(bkr_, src_, "x", "Test", 1795000500.0)[0]), src_)
+    check("backups.compare: no changes says same", same_ == {"same": True})
+    os.makedirs(os.path.join(bkr_, "2031-01-01 000000 tampered"))
+    with open(os.path.join(bkr_, "2031-01-01 000000 tampered", "backup.json"), "w") as f:
+        json.dump({"time": "not a number", "files": [1, {"name": 5}]}, f)
+    check("backups: a tampered backup.json is skipped, never blocks listing or new backups",
+          not raises(Exception, bk.listing, bkr_) and all(x["name"] != "2031-01-01 000000 tampered" for x in bk.listing(bkr_))
+          and not raises(Exception, bk.make, bkr_, src_, "after_tamper", "Test", 1795000600.0))
+    real_copy_ = bk.shutil.copy2
+    def racing_copy_(a_, b_):
+        if os.path.basename(a_) == "plugins.txt":
+            bkw_(a_, "# saved by MO2 just now\n*Skyrim.esm\n")
+        return real_copy_(a_, b_)
+    bk.shutil.copy2 = racing_copy_
+    try:
+        nr_, _ = bk.make(bkr_, src_, "racing", "Test", 1795000700.0)
+    finally:
+        bk.shutil.copy2 = real_copy_
+    mr_ = json.load(open(os.path.join(bkr_, nr_, "backup.json"), encoding="utf-8"))
+    check("backups.make: backup.json describes the copied files, even when one changed while copying",
+          all(f["sha256"] == bk._sha(os.path.join(bkr_, nr_, f["name"])) and f["bytes"] == os.path.getsize(os.path.join(bkr_, nr_, f["name"]))
+              for f in mr_["files"]))
+    shutil.rmtree(bk_)
     # -- NIF --
     from mo2_mcp import nif
     from fixtures import make_nif, nif_texture_set, nif_effect_shader
@@ -711,7 +791,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 43 tools", len(names)==43)
+        check("tools/list has 44 tools", len(names)==44 and "backups" in names)
         e,t = call("get_status"); s=json.loads(t)
         check("get_status counts", not e and s["mods"]=={"total":4,"enabled":3,"separators":2} and s["plugins"]["enabled"]==3)
         e,t = call("list_mods", {"separator":"Fixes"}); print(t)
@@ -795,7 +875,52 @@ def client():
               and ("SKSE" in org.ml.active)==was_active and "enabled" not in r)
         e,t = call("file_origins", {"path":"Data/engine.ini"}); check("file_origins", json.loads(t)["winner"]=="SSE Engine Fixes")
         e,t = call("list_executables"); check("list_executables", [x["title"] for x in json.loads(t)]==["SSEEdit","LOOT"])
-        e,t = call("set_mods_enabled", {"names":["Unused"],"enabled":True}); check("enable mod", json.loads(t)=={"Unused":True})
+        bkroot_ = os.path.join(org.profilePath(), "mo2mcp_backups")
+        os.makedirs(org.profilePath(), exist_ok=True)
+        with open(os.path.join(org.profilePath(), "modlist.txt"), "w") as f: f.write("+SKSE\n-Unused\n")
+        with open(os.path.join(org.profilePath(), "plugins.txt"), "w") as f: f.write("*Big.esp\n")
+        if os.path.isdir(bkroot_): os.rename(bkroot_, bkroot_ + ".aside")
+        with open(bkroot_, "w") as f: f.write("in the way")
+        e,t = call("set_mods_enabled", {"names":["Unused"],"enabled":True})
+        check("a backup that can't be written refuses the change and leaves the mod alone",
+              e and "nothing was changed" in t and "Unused" not in org.ml.active)
+        os.remove(bkroot_)
+        if os.path.isdir(bkroot_ + ".aside"): os.rename(bkroot_ + ".aside", bkroot_)
+        nb0_ = len(os.listdir(bkroot_)) if os.path.isdir(bkroot_) else 0
+        e,t = call("set_mods_enabled", {"names":["Unused"],"enabled":True}); r_ = json.loads(t)
+        bkname_ = r_.get("_backup", "")
+        check("enable mod", r_.get("Unused") is True and set(r_) == {"Unused", "_backup"})
+        check("set_mods_enabled backs up the profile first and names the backup",
+              bkname_.endswith(" set_mods_enabled") and {"modlist.txt", "plugins.txt", "backup.json"}
+              <= set(os.listdir(os.path.join(bkroot_, bkname_))))
+        e,t = call("set_mods_enabled", {"names":["Unused"],"enabled":True})
+        check("an unchanged profile makes no second backup", json.loads(t).get("_backup") == bkname_
+              and len(os.listdir(bkroot_)) == nb0_ + 1)
+        e,t = call("backups"); r_ = json.loads(t) if not e else {}
+        check("backups lists the backup", not e and r_["count"] == nb0_ + 1 and r_["backups"][0]["name"] == bkname_
+              and r_["backups"][0]["tool"] == "set_mods_enabled" and r_["folder"] == bkroot_)
+        with open(os.path.join(org.profilePath(), "modlist.txt"), "w") as f: f.write("+SKSE\n+Unused\n")
+        e,t = call("backups", {"compare": bkname_[:-3]}); cmpe_ = e
+        e,t = call("backups", {"compare": bkname_}); r_ = json.loads(t) if not e else {}
+        check("backups compare: a change since the backup; a unique start of the name works too",
+              not e and not cmpe_ and r_["backup"] == bkname_ and r_["changes"] == {"mods": {"enabled": ["Unused"]}})
+        e,t = call("backups", {"compare": "no such backup"})
+        check("backups compare: an unknown name is an error naming the candidates", e and bkname_ in t)
+        os.makedirs(os.path.join(org.root, "docs"), exist_ok=True)
+        with open(os.path.join(org.root, "docs", "Skyrim.ini"), "w") as f: f.write("[Display]\nfGamma=1.0\n")
+        with open(os.path.join(org.profilePath(), "skyrim.ini"), "w") as f: f.write("[Display]\nfGamma=9.9\n")
+        Profile.localSettingsEnabled = lambda s_: False
+        try:
+            e,t = call("set_mods_enabled", {"names":["Unused"],"enabled":False}); docbk_ = json.loads(t).get("_backup", "")
+            with open(os.path.join(org.root, "docs", "Skyrim.ini"), "w") as f: f.write("[Display]\nfGamma=1.2\n")
+            e,t = call("backups", {"compare": docbk_}); r_ = json.loads(t) if not e else {}
+            docini_ = open(os.path.join(bkroot_, docbk_, "Skyrim.ini")).read() if docbk_ else ""
+        finally:
+            Profile.localSettingsEnabled = lambda s_: True
+            os.remove(os.path.join(org.profilePath(), "skyrim.ini"))
+        check("without local settings the INIs come from Documents, for the backup and for compare",
+              "fGamma=1.0" in docini_ and r_.get("changes", {}).get("ini") == {"Skyrim.ini": {"changed": ["[Display] fGamma: 1.0 -> 1.2"]}})
+        call("set_mods_enabled", {"names":["Unused"],"enabled":True})
         e,t = call("set_mod_priority", {"name":"Unused","after":"Extenders"}); check("move after separator", org.ml.order[1]=="Unused")
         e,t = call("set_mod_priority", {"name":"Unused","after":"SSE Engine Fixes"}); check("move after mod (downwards)", org.ml.order.index("Unused")==org.ml.order.index("SSE Engine Fixes")+1)
         e,t = call("file_origins", {"path":"engine.ini"}); before_winner = json.loads(t)["winner"]
@@ -806,7 +931,8 @@ def client():
               not e and r["refreshed"] is True and org.refreshed == refreshes + 1
               and before_winner == "SSE Engine Fixes" and json.loads(t2)["winner"] == "SKSE")
         e,t = call("set_mod_priority", {"name":"SKSE","priority":skse_at})
-        e,t = call("set_plugins_enabled", {"names":["enginefixes.esp"],"enabled":False}); check("disable plugin", json.loads(t)=={"EngineFixes.esp":False})
+        e,t = call("set_plugins_enabled", {"names":["enginefixes.esp"],"enabled":False}); check("disable plugin (with its backup)", {k: v for k, v in json.loads(t).items() if k != "_backup"}=={"EngineFixes.esp":False}
+              and "_backup" in json.loads(t))
         st,r = rpc("tools/call", {"name":"set_mods_enabled","arguments":{"names":"x","enabled":True}})
         check("bad argument type -> isError tool result", r["result"]["isError"] and "must be array" in r["result"]["content"][0]["text"])
         st,r = rpc("tools/call", {"name":"get_mod","arguments":{}})
@@ -1236,7 +1362,11 @@ def client():
                                     {"pluginName": "NotInstalled.esp", "text": "ignored"}]}, f)
         with open(os.path.join(ldir, "backups", "loadorder.1.json"), "w") as f:
             json.dump({"loadOrder": ["Skyrim.esm", "Update.esm", "Big.esp", "EngineFixes.esp"]}, f)
+        nbk_ = len(os.listdir(os.path.join(org.profilePath(), "mo2mcp_backups")))
+        with open(os.path.join(org.profilePath(), "plugins.txt"), "a") as f: f.write("*Other.esp\n")
         e,t = call("loot_sort", {"dry_run": True}); r=json.loads(t)
+        check("loot_sort dry run makes no backup", "_backup" not in r
+              and len(os.listdir(os.path.join(org.profilePath(), "mo2mcp_backups"))) == nbk_)
         check("loot_sort dry run: messages, last sort, nothing started",
               not e and r["executable"]=="LOOT" and r["would_run"]=="--auto-sort" and org.started[-1]!="LOOT2"
               and r["general_messages"]==["Your SKSE is up-to-date."]
@@ -1741,7 +1871,7 @@ def client():
         org.pl.order.remove("ccTest.esl"); del org.pl.st["ccTest.esl"]
         org.pl.order.remove("Assets.esp"); del org.pl.st["Assets.esp"]; del org.plugin_files["Skyrim.esm"]
         org.pl.order.remove("Bwin.esp"); del org.pl.st["Bwin.esp"]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==43)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==44)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

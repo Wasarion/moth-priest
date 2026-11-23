@@ -24,7 +24,7 @@ from .tools import Mo2Tools
 # MO2's log handler prints the raw message without %-formatting, so log with f-strings.
 log = logging.getLogger("mo2_mcp")
 
-VERSION = "0.25.0"
+VERSION = "0.26.0"
 HERE = Path(__file__).resolve().parent
 CONNECTION_FILE = HERE / "connection.json"   # port + token, read by bridge.ps1
 TOOLS_CACHE = HERE / "tools.json"            # tool list for the bridge while MO2 is closed
@@ -47,6 +47,7 @@ class McpPlugin(mobase.IPlugin):
         self._httpd: ThreadingHTTPServer | None = None
         self._invoker: MainThreadInvoker | None = None
         self._runs = RunTracker()
+        self._tools: Mo2Tools | None = None
 
     # -- IPlugin -----------------------------------------------------------------
     def name(self) -> str:
@@ -100,14 +101,22 @@ class McpPlugin(mobase.IPlugin):
             busy = self._runs.active()
             if busy:
                 raise ToolError(f"{busy[0].title} (run {busy[0].id}) is still running. Wait for it with wait_for_run first.")
+        backup = ""
+        if tool.backs_up and not args.get("dry_run") and self._tools is not None:
+            backup = self._tools.backup_now(tool.name)
         if not tool.main_thread:
-            return tool.handler(args)
-        assert self._invoker is not None
-        return self._invoker.invoke(lambda: tool.handler(args), tool.timeout)
+            result = tool.handler(args)
+        else:
+            assert self._invoker is not None
+            result = self._invoker.invoke(lambda: tool.handler(args), tool.timeout)
+        if backup and isinstance(result, dict):
+            result = {**result, "_backup": backup}
+        return result
 
     def build_server(self) -> McpServer:
         assert self._organizer is not None and self._invoker is not None
         tools = Mo2Tools(self._organizer, self._runs, self._confirm_install, self._invoker.invoke, lambda: self._main_window)
+        self._tools = tools
         extra = self._organizer.pluginSetting(self.name(), "extra_instructions")
         instructions = INSTRUCTIONS + (f"\n{extra.strip()}" if isinstance(extra, str) and extra.strip() else "")
         return McpServer("mo2", VERSION, tools.tools(), instructions, self._execute)

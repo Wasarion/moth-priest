@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.26.0
+
+- **Profile backups before changes.** Before `set_mods_enabled`, `set_mod_priority`, `set_plugins_enabled`, `set_plugin_priority`, `create_separator`, `rename_mod`, `create_mod_from_overwrite`, `install_mod`, `loot_sort` or `run_executable` change anything, the plugin copies the profile's `modlist.txt`, `plugins.txt`, `loadorder.txt`, `archives.txt` and the game INIs (from the profile with local settings, otherwise from Documents) into `<profile>\mo2mcp_backups\<date time> <tool>\`, with `backup.json` (time, tool, profile, each file's size and SHA-256). The tool's answer names it in `_backup`. Nothing new is made when nothing changed since the newest backup; `dry_run` makes none; a backup that fails refuses the change. Backups are written via a `.partial` folder and never deleted or overwritten by the plugin. Idea from MO2 Agent Control 1.1.0 (no code taken).
+- New tool **`backups`** (44 tools): lists the backups, or with `compare` shows what changed since one. A name that matches none or several backups is refused with the candidates.
+- New module `backups.py`.
+
 ## 0.25.0
 
 - `inspect_save` now reads the save's Papyrus block and adds **papyrus**: the Papyrus version, string count, how many scripts the save defines and how many script instances it holds; **top_scripts** (up to `max_scripts`, default 15) with each script's instance count and the mod giving its `.pex`; and **orphaned** (up to 50, then `orphaned_more`): scripts in the save with no `scripts\<name>.pex` in the Data folder any more, with their instance counts; `undefined: true` when only instances are left (no definition). Unreadable archives are listed, and a **warning** says not to clean when built-in scripts such as `ObjectReference` look orphaned (the Data folder was not read in full). The note points to ReSaver (FallrimTools) for cleaning, on a copy of the save first. A damaged Papyrus block gives `papyrus.error`; the rest of the answer is unchanged.

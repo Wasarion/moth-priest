@@ -42,6 +42,7 @@ class Tool:
     main_thread: bool = True      # must run on MO2's GUI thread
     timeout: float = 60.0         # seconds to wait for the GUI thread
     destructive: bool = False
+    backs_up: bool = False        # back up the profile's lists and INIs first (see backups.py)
 
     def schema(self) -> dict[str, Any]:
         return {

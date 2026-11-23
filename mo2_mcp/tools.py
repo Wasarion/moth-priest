@@ -26,13 +26,15 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, assets, crashlog, dds, interface, loot, nif, outputs, patches, pex, records, saves, scripts, snapshots, swf, toollogs, vfs
+from . import animations, assets, backups, crashlog, dds, interface, loot, nif, outputs, patches, pex, records, saves, scripts, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
 
 log = logging.getLogger("mo2_mcp")
 
+BACKUP_FOLDER = "mo2mcp_backups"
+MAX_BACKUPS_LISTED = 50
 MAX_WAIT = 600  # seconds one wait_for_run or wait_for_download call may block
 REFRESH_WAIT = 120  # seconds to wait for MO2 to finish a refresh
 BAD_NAME = re.compile(r'[\\/:*?"<>|]')
@@ -377,6 +379,51 @@ class Mo2Tools:
         index = vfs.build(self.invoke(self._vfs_input, 60))
         created = time.strftime("%Y-%m-%d %H:%M:%S")
         return snapshots.make(name, profile, mods, plugins, index, created), os.path.join(profile_dir, "mo2mcp_snapshots")
+
+    def _backup_places(self) -> tuple[str, str, str]:
+        """(profile folder, folder of the game INIs, profile name), read on MO2's thread."""
+        def where() -> tuple[str, str, str]:
+            pdir = self.org.profilePath()
+            local = self.org.profile().localSettingsEnabled()
+            idir = pdir if local else self.org.managedGame().documentsDirectory().absolutePath()
+            return pdir, idir, self.org.profileName()
+        return self.invoke(where, 30)
+
+    def backup_now(self, tool: str) -> str:
+        """Back up the profile's lists and INIs before `tool` changes anything. Returns the backup's name."""
+        pdir, idir, pname = self._backup_places()
+        root = os.path.join(pdir, BACKUP_FOLDER)
+        try:
+            name, created = backups.make(root, backups.sources(pdir, idir), tool, pname, time.time())
+        except OSError as e:
+            raise ToolError(f"Could not back up the profile before {tool}, so nothing was changed: {e}") from e
+        if created:
+            log.info(f"Claude MCP: backed up profile {pname} before {tool} -> {name}")
+        return name
+
+    def backups(self, args: dict[str, Any]) -> Any:
+        pdir, idir, pname = self._backup_places()
+        root = os.path.join(pdir, BACKUP_FOLDER)
+        note = ("Made automatically before a tool changes the mod list, plugins or INIs (unless nothing changed since the "
+                "newest one). Each folder holds modlist.txt, plugins.txt, loadorder.txt, archives.txt and the game INIs as "
+                "they were saved on disk, plus backup.json; it can be uploaded to Load Order Library as it is. To restore: "
+                "close MO2, then copy the files back into the profile folder (INIs: into the profile when it uses local "
+                "settings, otherwise into the game's Documents folder). Backups are never deleted by the plugin.")
+        compare = args.get("compare")
+        if compare:
+            try:
+                name = backups.find(root, str(compare))
+            except ValueError as e:
+                raise ToolError(str(e)) from e
+            return {"profile": pname, "backup": name,
+                    "changes": backups.compare(os.path.join(root, name), backups.sources(pdir, idir)), "note": note}
+        items = backups.listing(root)
+        out: dict[str, Any] = {"profile": pname, "folder": root, "count": len(items),
+                               "bytes": sum(x["bytes"] for x in items), "backups": items[:MAX_BACKUPS_LISTED]}
+        if len(items) > MAX_BACKUPS_LISTED:
+            out["backups_more"] = len(items) - MAX_BACKUPS_LISTED
+        out["note"] = note
+        return out
 
     def snapshot(self, args: dict[str, Any]) -> Any:
         name = str(args.get("name") or "").strip()
@@ -2847,6 +2894,11 @@ class Mo2Tools:
                  "snapshots. Reads only.",
                  {"name": s, "max_groups": {"type": "integer"}, "examples": {"type": "integer"}},
                  self.diff_since, main_thread=False, timeout=600),
+            Tool("backups", "The profile backups made before changes: each holds modlist.txt, plugins.txt, loadorder.txt, "
+                 "archives.txt and the game INIs as they were (ready to upload to Load Order Library). compare=<name or "
+                 "start of a name> shows what changed since: mods and plugins switched on or off, added, removed or moved, "
+                 "and INI lines. Reads only.",
+                 {"compare": s}, self.backups, main_thread=False),
             Tool("check_outputs", "Is generated output out of date? For each output mod (name contains 'Output', or the "
                  "names given) made by Pandora, PGPatcher, xLODGen, TexGen or DynDOLOD: when it was made, enabled mods "
                  "with relevant files newer than it, whether the profile's lists were saved since, missing masters of "
@@ -2857,20 +2909,20 @@ class Mo2Tools:
             Tool("list_runs", "Programs started with run_executable and their status.",
                  {}, self.list_runs, main_thread=False),
             Tool("set_mods_enabled", "Enable or disable mods (left pane checkboxes).",
-                 {"names": names, "enabled": b}, self.set_mods_enabled, ["names", "enabled"], writes=True),
+                 {"names": names, "enabled": b}, self.set_mods_enabled, ["names", "enabled"], writes=True, backs_up=True),
             Tool("set_mod_priority", "Move a mod: give 'priority' (number) or 'after' (place it directly below another mod or "
                  "separator). Refreshes MO2 afterwards so file conflicts are up to date.",
-                 {"name": s, "priority": {"type": "integer"}, "after": s}, self.set_mod_priority, ["name"], writes=True,
+                 {"name": s, "priority": {"type": "integer"}, "after": s}, self.set_mod_priority, ["name"], writes=True, backs_up=True,
                  main_thread=False, timeout=REFRESH_WAIT + 70),
             Tool("set_plugins_enabled", "Enable or disable plugins (right pane checkboxes).",
-                 {"names": names, "enabled": b}, self.set_plugins_enabled, ["names", "enabled"], writes=True),
+                 {"names": names, "enabled": b}, self.set_plugins_enabled, ["names", "enabled"], writes=True, backs_up=True),
             Tool("set_plugin_priority", "Move a plugin to a priority (position in the right pane).",
-                 {"name": s, "priority": {"type": "integer"}}, self.set_plugin_priority, ["name", "priority"], writes=True),
+                 {"name": s, "priority": {"type": "integer"}}, self.set_plugin_priority, ["name", "priority"], writes=True, backs_up=True),
             Tool("refresh", "Refresh MO2 (like F5) and wait until it has finished, e.g. after a tool wrote files.",
                  {}, self.refresh, writes=True, main_thread=False, timeout=REFRESH_WAIT + 70),
             Tool("create_separator", "Create a separator; optionally place it with 'after' (below a mod/separator) or 'priority'.",
                  {"name": s, "after": s, "priority": {"type": "integer"}}, self.create_separator, ["name"],
-                 writes=True, main_thread=False, timeout=REFRESH_WAIT + 140),
+                 writes=True, backs_up=True, main_thread=False, timeout=REFRESH_WAIT + 140),
             Tool("list_notifications", "MO2's notifications (the warning-triangle list): each problem's text and details, "
                  "and whether MO2 offers a guided fix. Briefly opens MO2's notifications window and closes it.",
                  {}, self.list_notifications),
@@ -2886,12 +2938,12 @@ class Mo2Tools:
                  "existing mod needs replace_files=true.",
                  {"name": s, "into_existing": b, "only": names, "after": s, "priority": {"type": "integer"},
                   "enable": b, "replace_files": b, "dry_run": b},
-                 self.create_mod_from_overwrite, ["name"], writes=True, destructive=True, main_thread=False,
+                 self.create_mod_from_overwrite, ["name"], writes=True, backs_up=True, destructive=True, main_thread=False,
                  timeout=REFRESH_WAIT + 400),
             Tool("rename_mod", "Rename a mod or separator (a separator keeps its separator status).",
-                 {"name": s, "new_name": s}, self.rename_mod, ["name", "new_name"], writes=True),
+                 {"name": s, "new_name": s}, self.rename_mod, ["name", "new_name"], writes=True, backs_up=True),
             Tool("run_executable", "Start an MO2 executable by title (e.g. 'SSEEdit', 'LOOT') with the VFS. Returns at once with a run_id. Optional args replace the configured arguments.",
-                 {"executable": s, "args": names, "cwd": s}, self.run_executable, ["executable"], writes=True),
+                 {"executable": s, "args": names, "cwd": s}, self.run_executable, ["executable"], writes=True, backs_up=True),
             Tool("wait_for_run", f"Wait (max {MAX_WAIT} s per call) for a started program to finish; refreshes MO2 afterwards unless refresh=false.",
                  {"run_id": {"type": "integer"}, "timeout_seconds": {"type": "integer"}, "refresh": b},
                  self.wait_for_run, ["run_id"], main_thread=False, timeout=MAX_WAIT + 70),
@@ -2900,9 +2952,9 @@ class Mo2Tools:
                  "lists the plugins that moved and LOOT's messages for enabled plugins. dry_run=true sorts nothing and "
                  "shows LOOT's last messages and what its last sort moved.",
                  {"executable": s, "dry_run": b, "timeout_seconds": {"type": "integer"}},
-                 self.loot_sort, writes=True, main_thread=False, timeout=MAX_WAIT + 200),
+                 self.loot_sort, writes=True, backs_up=True, main_thread=False, timeout=MAX_WAIT + 200),
             Tool("install_mod", "Install an archive from the downloads folder (or an absolute path). ONLY after the user approved this exact install in chat; MO2 also asks them to confirm. Installer dialogs (FOMOD) appear in MO2 for the user.",
-                 {"archive": s, "name": s}, self.install_mod, ["archive"], writes=True, timeout=1800),
+                 {"archive": s, "name": s}, self.install_mod, ["archive"], writes=True, backs_up=True, timeout=1800),
             Tool("download_mod", "Download a Nexus file into MO2's downloads folder through MO2's own Nexus login (needs Premium). ONLY after the user approved this exact file (mod name, file name, Nexus page) in chat. Get mod_id and file_id from the mod page's Files tab. Waits up to wait_seconds (default 300) and returns the archive name for install_mod.",
                  {"mod_id": {"type": "integer"}, "file_id": {"type": "integer"}, "wait_seconds": {"type": "integer"}},
                  self.download_mod, ["mod_id", "file_id"], writes=True, main_thread=False, timeout=MAX_WAIT + 70),
