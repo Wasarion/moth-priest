@@ -24,7 +24,7 @@ The assistant reads and changes MO2 through MO2's own plugin interface, so every
 
 No extra software is needed: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows.
 
-> Status: v0.30.1, a personal learning project. Every tool, including FOMOD installs, the automatic backup before changes and the status light, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. Feedback and pull requests welcome.
+> Status: v0.30.2, a personal learning project. Every tool, including FOMOD installs, the automatic backup before changes and the status light, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. Feedback and pull requests welcome.
 
 ## How it works
 
@@ -131,7 +131,7 @@ Requirements: Windows, Mod Organizer 2 **2.5.x** (with its Python plugin support
 ## Safety
 
 - Listens on `127.0.0.1` only; requests need the token from `connection.json`, a local `Host` header and no browser `Origin` header.
-- `install_mod` always shows a Yes/No dialog in MO2. In a FOMOD installer, `fomod` only ticks options by name, and the AI is told to choose only what you approved in chat; every name is checked before anything is clicked. While an install is in progress, every other change is refused, and a FOMOD window you opened yourself can't be driven. Changes are refused while a program started with `run_executable` is still running.
+- `install_mod` always shows a Yes/No dialog in MO2. In a FOMOD installer, `fomod` only ticks options by name, and the AI is told to choose only what you approved in chat; every name is checked before anything is clicked. While an install is in progress, every other change is refused, and a FOMOD window you opened yourself can't be driven. Changes are refused while a program started with `run_executable` is still running. A program you start yourself from MO2's own window does not block them: MO2's "locked" screen is not a window the plugin can see.
 - A name that fits more than one thing is refused with the exact names to use: a mod and a separator with the same name (the separator is then `<name>_separator`, and `list_mods` says so), two MO2 programs whose titles differ only in case, more than one LOOT when `loot_sort` isn't told which, or a mesh `source` that has the file in more than one archive. An exact, full name always works.
 - Changes are also refused while a modal window is open in MO2: MO2 blocks your own input to the mod list then, but such a window still runs the plugin's queued calls, so without this check a change could slip in underneath (found 24 Nov). The error names the window. Reading tools keep working.
 - `download_mod` uses MO2's own Nexus login (`IDownloadManager.startDownloadNexusFile`). The plugin never reads, stores or returns your Nexus API key. It shows no dialog in MO2, so the AI is told to download only files you approved in chat; the download only lands in MO2's downloads folder, and installing it still goes through `install_mod`'s dialog.

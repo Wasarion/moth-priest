@@ -87,7 +87,7 @@
 
 - [ ] **Step 1: Failing tests** against a fake server that records each request:
   - `pick` with and without the INIs, never `archives.txt` or `backup.json`;
-  - `personal_hits`: finds the username (whole word only, so "someuserX" isn't a hit), `C:\Users\`, `OneDrive` and an email; gives nothing on a clean file;
+  - `personal_hits`: finds the username (whole word only, so "jdoeX" isn't a hit), `C:\Users\`, `OneDrive` and an email; gives nothing on a clean file;
   - `multipart`: round-trips through `email.parser`, with a non-ASCII file name and CRLF content kept;
   - `send` creates a list:
     - the fake sees `Accept`, no `Authorization` when there's no token, the fields and three `files[]` parts;

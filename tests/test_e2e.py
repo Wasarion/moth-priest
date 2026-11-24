@@ -705,6 +705,24 @@ def pure_tests():
     n4_, _ = bk.make(bkr_, src_, "set_mods_enabled", "Test", 1795000000.0)
     check("backups.make: the same name in the same second gets (2), never overwritten", n4_ == n1_ + " (2)"
           and os.path.isdir(os.path.join(bkr_, n1_)))
+    from unittest import mock as mock_
+    bkr2_ = os.path.join(bk_, "race"); os.makedirs(bkr2_)
+    base2_ = time.strftime('%Y-%m-%d %H%M%S', time.localtime(1795000000.0)) + " set_mods_enabled"
+    os.makedirs(os.path.join(bkr2_, base2_ + ".partial"))  # made by another call after this one looked
+    with mock_.patch.object(bk.os.path, "exists", lambda p_: False):
+        try:
+            n5_, _ = bk.make(bkr2_, src_, "set_mods_enabled", "Test", 1795000000.0); race_err_ = ""
+        except OSError as ex_:
+            n5_, race_err_ = "", str(ex_)
+    check("backups.make: a folder name taken between looking and making gets the next (n)", n5_ == base2_ + " (2)")
+    bkr3_ = os.path.join(bk_, "boom")
+    def boom_(*a_, **k_): raise ValueError("boom")
+    with mock_.patch.object(bk.shutil, "copy2", boom_):
+        try:
+            bk.make(bkr3_, src_, "set_mods_enabled", "Test", 1795000000.0)
+        except ValueError:
+            pass
+    check("backups.make: any error removes the unfinished .partial folder", os.listdir(bkr3_) == [])
     os.makedirs(os.path.join(bkr_, "2030-01-01 000000 half.partial"))
     ls_ = bk.listing(bkr_)
     check("backups.listing: newest first, .partial folders left out",
@@ -767,11 +785,22 @@ def pure_tests():
     check("lol.pick: the lists and INIs, never archives.txt or backup.json",
           sorted(os.path.basename(x) for x in lol.pick(ld_, True)) == ["loadorder.txt", "modlist.txt", "plugins.txt", "skyrim.ini"]
           and sorted(os.path.basename(x) for x in lol.pick(ld_, False)) == ["loadorder.txt", "modlist.txt", "plugins.txt"])
-    lw_("p1.txt", b"ok\nC:\\Users\\Tester\\Documents\nmy OneDrive folder\nmail me@example.com\nsomeuserX is not the user\nby someuser here\n")
-    hits_ = lol.personal_hits([os.path.join(ld_, "p1.txt")], "someuser")
+    lw_("p1.txt", b"ok\nC:\\Users\\Tester\\Documents\nmy OneDrive folder\nmail me@example.com\njdoeX is not the user\nby jdoe here\n")
+    hits_ = lol.personal_hits([os.path.join(ld_, "p1.txt")], "jdoe")
     check("lol.personal_hits: Users path, OneDrive, email, the whole-word username; not a longer word",
           hits_ == ["p1.txt line 2: \\Users\\ path", "p1.txt line 3: OneDrive", "p1.txt line 4: email address",
-                    "p1.txt line 6: Windows username"] and lol.personal_hits(lol.pick(ld_, True), "someuser") == [])
+                    "p1.txt line 6: Windows username"] and lol.personal_hits(lol.pick(ld_, True), "jdoe") == [])
+    check("lol: a version string like Mod@1.0 is no email address; real ones are",
+          lol.personal_kinds("Mod@1.0 and v@2.3.4", "jdoe") == []
+          and lol.personal_kinds("mail a.b+c@sub.example.co.uk", "jdoe") == ["email address"]
+          and lol.personal_kinds("name@example.com", "") == ["email address"])
+    check("lol: plugin and archive names with @ are no email address",
+          lol.personal_kinds("*SomeMod@1.0.esp", "jdoe") == [] and lol.personal_kinds("Patch@v2.esp", "") == []
+          and lol.personal_kinds("+Foo@Bar.esm", "") == [] and lol.personal_kinds("x@y.bsa z@w.7z", "") == [])
+    check("lol: the computer name as a whole word, not inside another word",
+          lol.personal_kinds("built on DESKTOP-AB12 today", "jdoe", "desktop-ab12") == ["computer name"]
+          and lol.personal_kinds("xDESKTOP-AB12x", "jdoe", "DESKTOP-AB12") == []
+          and lol.personal_kinds("DESKTOP-AB12", "jdoe", "") == [])
     body_, ctype_ = lol.multipart([("name", "Lista Å"), ("game", "4")], [os.path.join(ld_, "modlist.txt")])
     from email.parser import BytesParser as BP_
     from email.policy import default as DP_
@@ -910,6 +939,15 @@ def activity_pure():
     check("result: first line of a string", summarize_result("line1\nline2") == "line1")
     check("result: list counted, long dict short", summarize_result([1, 2, 3]) == "3 items"
           and len(summarize_result({"a": "z" * 200, "b": 1, "c": 2, "d": 3})) <= 80)
+    check("result: a dict of only lists and dicts still says something",
+          summarize_result({"mods": [1, 2], "x": {}}) == "mods: 2 items, x: {…}")
+    import errno as _errno
+    check("server error: port in use, port blocked, anything else",
+          P._server_error(OSError(10048, "x"), 52525) == "port 52525 in use"
+          and P._server_error(OSError(_errno.EADDRINUSE, "x"), 52525) == "port 52525 in use"
+          and P._server_error(OSError(10013, "x"), 52525) == "port 52525 blocked"
+          and P._server_error(OSError(_errno.EACCES, "x"), 52525) == "port 52525 blocked"
+          and "weird" in P._server_error(OSError(5, "weird"), 52525))
     b = Activity()
     for _ in range(250): b.finish(b.start("ping", {}), True, "ok")
     r = b.recent()
@@ -963,7 +1001,22 @@ def status_ui_tests():
     check("status ui: a click shows the Claude tab in front", not ui.dock.isHidden() and not ui.dock.visibleRegion().isEmpty())
     ui.light.click(); app.processEvents()
     check("status ui: a second click hides it", ui.dock.isHidden())
+    a.server_error = "x" * 120; ui.update(); long_w_ = ui.light.minimumWidth()
+    check("status ui: a long text is cut in the light, whole in the tooltip",
+          len(ui.light.text()) <= 60 and ui.light.text().endswith("…") and ("x" * 120) in ui.light.toolTip())
+    a.server_error = ""; ui.update()
+    check("status ui: the light gets narrower again when its state changes", 0 < ui.light.minimumWidth() < long_w_)
+    from mo2_mcp.statusui import _state as state_
+    check("status ui: only the seconds changing keeps the same width (no jumping)",
+          state_("blue", "Claude: working – fomod (3 s)") == state_("blue", "Claude: working – fomod (12 s)")
+          and state_("blue", "Claude: working – fomod (3 s)") != state_("blue", "Claude: working – refresh (3 s)"))
     ui.timer.stop(); ui2.timer.stop(); w.close()
+    w3 = QMainWindow(); w3.setStatusBar(QStatusBar())
+    ld3 = QDockWidget("Log", w3); ld3.setObjectName("logDock"); w3.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, ld3)
+    ld3.hide()
+    u3 = StatusUi(w3, Activity(), lambda: ("", ""), "0.30.2", 52525)
+    check("status ui: with MO2's Log tab hidden, the Claude tab starts hidden too", u3.dock.isHidden())
+    u3.timer.stop()
     bare = QMainWindow()
     ub = StatusUi(bare, Activity(), lambda: ("", ""), "0.30.0", 52525)
     check("status ui: a window without status bar or Log tab: no light, the tab at the bottom",
@@ -978,6 +1031,8 @@ def client():
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
+        check("instructions explain the automatic backups", "_backup" in r["result"]["instructions"]
+              and "backups" in r["result"]["instructions"] and "MO2 closed" in r["result"]["instructions"])
         check("instructions tell the AI to ask before share_load_order",
               "Never call share_load_order unless the user approved" in r["result"]["instructions"])
         check("notification -> 202", rpc("notifications/initialized", id_=None)[0]==202)
@@ -1316,6 +1371,20 @@ def client():
             e,tperm_ = call("share_load_order", {"expires": "perm"})
             check("an anonymous permanent list is refused (it could never be deleted), nothing sent",
                   e and "can't be deleted" in tperm_ and len(fk_.requests) == nreq_)
+            nreq_ = len(fk_.requests); nbk_ = len(os.listdir(os.path.join(org.profilePath(), "mo2mcp_backups")))
+            user0_ = os.environ.get("USERNAME"); os.environ["USERNAME"] = org.profile_name
+            try:
+                e,tpn_ = call("share_load_order", {})
+            finally:
+                if user0_ is None: os.environ.pop("USERNAME", None)
+                else: os.environ["USERNAME"] = user0_
+            check("the list name made from the profile name is checked too; refused before any backup, nothing sent",
+                  e and "name" in tpn_ and "Windows username" in tpn_ and len(fk_.requests) == nreq_
+                  and len(os.listdir(os.path.join(org.profilePath(), "mo2mcp_backups"))) == nbk_)
+            nreq_ = len(fk_.requests)
+            e,tpd_ = call("share_load_order", {"name": "My list", "description": "made in C:\\Users\\Tester\\Desktop"})
+            check("a personal path in the list's description refuses the upload, nothing sent",
+                  e and "description" in tpd_ and "Users" in tpd_ and "Nothing was sent" in tpd_ and len(fk_.requests) == nreq_)
             with open(os.path.join(org.profilePath(), "modlist.txt"), "a") as f: f.write("+Mod from C:\\Users\\Tester\\stuff\n")
             nreq_ = len(fk_.requests)
             e,tp_ = call("share_load_order", {})
@@ -1388,6 +1457,44 @@ def client():
         os.makedirs(org.downloadsPath(),exist_ok=True); open(os.path.join(org.downloadsPath(),"a.7z"),"w").close()
         e,t = call("install_mod", {"archive":"a.7z"}); check("install declined in dialog -> isError", e and "declined" in t)
         e,t = call("install_mod", {"archive":"missing.7z"}); check("install missing archive", e and "not found" in t)
+        from PyQt6.QtWidgets import QDialog as QDq_
+        asked_ = []; cf0_ = plug._tools.confirm_install
+        plug._tools.confirm_install = lambda a_, n_: (asked_.append(a_), False)[1]
+        dq_ = plug._invoker.invoke(lambda: (lambda d: (d.setWindowTitle("Late window"), d.setModal(True), d.show(), d)[3])(QDq_()))
+        try:
+            plug._tools.install_mod({"archive": "a.7z"}); im_err_ = ""
+        except P.ToolError as ex_:
+            im_err_ = str(ex_)
+        finally:
+            plug._tools.confirm_install = cf0_
+            plug._invoker.invoke(lambda: (dq_.close(), dq_.deleteLater()))
+        check("install_mod checks for an open window right before its question; no question shown",
+              "Late window" in im_err_ and "Nothing was changed" in im_err_ and asked_ == [])
+        from fixtures import make_fomod_dialog as mkf_
+        from mo2_mcp import fomod as fomod_
+        def kinds_():
+            d = mkf_([{"title": "P", "groups": [
+                {"name": "Need", "kind": "atleast", "options": [("A", "", True), ("B", "", True)]},
+                {"name": "Free", "kind": "any", "options": [("C", "", True)]}]}])
+            before = [(g["name"], g["kind"]) for g in fomod_.describe(d)["groups"]]
+            from PyQt6.QtWidgets import QCheckBox as QCb_
+            next(b for b in d.findChildren(QCb_) if b.text() == "A").click()
+            after = [(g["name"], g["kind"]) for g in fomod_.describe(d)["groups"]]
+            d.deleteLater(); return before, after
+        def overlap_():
+            d = mkf_([{"title": "P", "groups": [
+                {"name": "Textures HD", "kind": "atleast", "options": [("A", "", True)]},
+                {"name": "Textures", "kind": "any", "options": [("C", "", True)]}]}])
+            k_ = [(g["name"], g["kind"]) for g in fomod_.describe(d)["groups"]]; d.deleteLater(); return k_
+        ko_ = plug._invoker.invoke(overlap_)
+        check("FOMOD: a pick-any group whose name is part of an at-least-one group's name stays pick-any",
+              ko_ == [("Textures HD", "pick at least one"), ("Textures", "pick any")])
+        tip_ = "This button is disabled because the following group(s) need a selection: Textures HD, Extra"
+        check("FOMOD: the Next tooltip's groups are read whole", fomod_._needs_selection(tip_) == ["Textures HD", "Extra"]
+              and fomod_._needs_selection("") == [])
+        kb_, ka_ = plug._invoker.invoke(kinds_)
+        check("FOMOD: an at-least-one group is reported as such before and after ticking; a pick-any group stays pick-any",
+              kb_ == [("Need", "pick at least one"), ("Free", "pick any")] and ka_ == kb_)
         for f_ in ("plain.7z", "fomod_a.7z", "fomod_b.7z", "boom.7z"):
             open(os.path.join(org.downloadsPath(), f_), "w").close()
         plug._tools.confirm_install = lambda a_, n_: True
@@ -2000,6 +2107,15 @@ def client():
         finally:
             org.ml.order.remove("Fixes"); del org.ml.mods["Fixes"]
         e,t = call("list_mods"); check("names: no hint without a clash", "(use '" not in t)
+        gm_ = os.path.join(mods_root, "Gear"); gs_ = os.path.join(mods_root, "gear_separator")
+        os.makedirs(gm_, exist_ok=True); os.makedirs(gs_, exist_ok=True)
+        org.ml.order += ["Gear", "gear_separator"]; org.ml.mods["Gear"] = Mod("Gear", gm_); org.ml.mods["gear_separator"] = Mod("gear_separator", gs_, True)
+        try:
+            e,t = call("get_mod", {"name": "Gear"}); e2,t2 = call("get_mod", {"name": "gear"})
+            check("names: a separator differing only in case from a mod: exact name is the mod, the other case is refused",
+                  not e and json.loads(t)["name"] == "Gear" and e2 and "both a mod and a separator" in t2)
+        finally:
+            org.ml.order.remove("Gear"); org.ml.order.remove("gear_separator"); del org.ml.mods["Gear"]; del org.ml.mods["gear_separator"]
         e,t = call("get_mod", {"name": "fixes"})
         check("names: without a clash a separator is still found by its shown name", not e and json.loads(t)["name"] == "Fixes_separator")
         ini_ = os.path.join(tmp, "ModOrganizer.ini"); ini_keep_ = open(ini_).read()
@@ -2016,6 +2132,11 @@ def client():
             check("names: the exact title still runs", not e and org.started[-1] == "XEdit")
             e,t = call("loot_sort", {"dry_run": True})
             check("names: loot_sort with two LOOTs is refused, both named", e and "'LOOT'" in t and "'LOOT beta'" in t)
+            e,t = call("loot_sort", {"dry_run": True, "executable": "xedit"})
+            check("names: loot_sort with an 'executable' that fits two programs is refused", e and "'xEdit'" in t and "'XEdit'" in t)
+            absx_ = os.path.join(tmp, "tools", "tool.exe")
+            e,t = call("run_executable", {"executable": absx_})
+            check("names: run_executable with a full path still runs it", not e and org.started[-1] == absx_)
             e,t = call("loot_sort", {"dry_run": True, "executable": "LOOT beta"})
             check("names: loot_sort with a chosen LOOT works", not e and json.loads(t)["executable"] == "LOOT beta")
         finally:

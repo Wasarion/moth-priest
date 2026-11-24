@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.30.2
+
+Small points left over from earlier reviews (PRs #60, #62, #65, #66, #69, #72):
+
+- **Status light:** texts longer than 60 characters are cut in the status bar (the tooltip has the whole text); the light no longer gets narrower, so the status bar doesn't jump as the seconds count; a port Windows won't give out says "port N blocked"; a result made only of lists and dicts still says something ("mods: 12 items"); when MO2's Log tab is hidden, the Claude tab starts hidden too.
+- **Sharing on Load Order Library:** version strings like `Mod@1.0` no longer count as email addresses (they could block an upload); the computer's name is checked like the Windows username; the list's `name` and `description` are checked too.
+- **FOMOD:** a "select at least one" group is reported as `pick at least one` (it was `pick any`, which could lead to proposing nothing). `install_mod` checks for an open MO2 window again in the same step that shows its Yes/No question.
+- **Backups:** two backups made in the same second can no longer collide on the folder name, and any error removes the unfinished `.partial` folder. The server instructions explain `_backup`, `backups` and restoring.
+- README: a program started from MO2's own window doesn't block the plugin's changes; only ones started with `run_executable` do.
+- Tests for a separator differing only in case from a mod, an ambiguous `loot_sort` title and `run_executable` with a full path. The test data no longer holds a real Windows username.
+
 ## 0.30.1
 
 - **Names that fit more than one thing are refused.** Idea from MO2 Agent Control 1.1.0. An exact, full name always picks one thing, and a name in other upper/lower case still works when it fits only one; when it fits more than one, the tool changes nothing and lists the exact names. Four spots used to pick silently: a mod and a separator with the same name (the separator's full name is `<name>_separator`; `list_mods` now shows `== Fixes == (use 'Fixes_separator')` when a mod has the same name), `run_executable` and `loot_sort` titles that differ only in case, `loot_sort` with more than one LOOT.exe set up and no `executable` given, and `inspect_nif`'s `source` when a plugin's two BSAs both hold the mesh (an archive's file name picks that BSA; a mod name picks its loose file). None of these clashes is in the test build today.

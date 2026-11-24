@@ -410,11 +410,13 @@ class FakeLol:
 def make_fomod_dialog(pages, mod_name="Test Mod"):
     """A stand-in for MO2's FomodInstallerDialog with the real object names (modorganizer-installer_fomod).
     pages: [{"title": str (a title starting "skip:" is skipped by Next), "groups": [{"name": str,
-    "kind": "one" | "one_or_none" | "any" | "all", "options": [(name, description, enabled)]}]}].
+    "kind": "one" | "one_or_none" | "any" | "atleast" | "all", "options": [(name, description, enabled)]}]}].
+    "atleast" is MO2's SelectAtLeastOne: check boxes after a "Select one or more of these options:" label, and
+    Next stays disabled (tooltip lists the group) until one is ticked.
     Next is disabled while a "one" group has nothing checked (tooltip lists it); its text is "Install" on the last
     shown page, which accepts the dialog. Build and use on the GUI thread."""
     from PyQt6.QtCore import QCoreApplication
-    from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QGroupBox, QPushButton, QRadioButton,
+    from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QGroupBox, QLabel, QPushButton, QRadioButton,
                                  QStackedWidget, QVBoxLayout)
     tr = lambda t: QCoreApplication.translate("FomodInstallerDialog", t)
     dlg = QDialog(); dlg.setObjectName("FomodInstallerDialog"); dlg.setWindowTitle("Install Mods")
@@ -442,8 +444,10 @@ def make_fomod_dialog(pages, mod_name="Test Mod"):
                 gl.addWidget(b); buttons.append(b)
             if g["kind"] == "one_or_none":
                 none = QRadioButton("None"); none.setObjectName("none"); gl.addWidget(none)
-            if g["kind"] == "one":
+            if g["kind"] in ("one", "atleast"):
                 page_needs.append((g["name"], buttons))
+            if g["kind"] == "atleast":
+                pl.addWidget(QLabel(tr("Select one or more of these options:")))
             pl.addWidget(box)
         stack.addWidget(page); needs.append(page_needs)
 

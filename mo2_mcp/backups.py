@@ -99,11 +99,16 @@ def make(root: str, files: list[str], tool: str, profile: str, now: float) -> tu
     os.makedirs(root, exist_ok=True)
     base = f"{time.strftime('%Y-%m-%d %H%M%S', time.localtime(now))} {tool}"
     name, k = base, 1
-    while os.path.exists(os.path.join(root, name)) or os.path.exists(os.path.join(root, name + PARTIAL)):
+    while True:
+        if not os.path.exists(os.path.join(root, name)) and not os.path.exists(os.path.join(root, name + PARTIAL)):
+            try:
+                os.makedirs(os.path.join(root, name + PARTIAL))
+                break
+            except FileExistsError:  # another call took this name after we looked
+                pass
         k += 1
         name = f"{base} ({k})"
     tmp = os.path.join(root, name + PARTIAL)
-    os.makedirs(tmp)
     try:
         for p in files:
             shutil.copy2(p, os.path.join(tmp, os.path.basename(p)))
@@ -113,7 +118,7 @@ def make(root: str, files: list[str], tool: str, profile: str, now: float) -> tu
         with open(os.path.join(tmp, META), "w", encoding="utf-8") as f:
             json.dump({"time": now, "tool": tool, "profile": profile, "files": entries}, f, indent=1)
         os.rename(tmp, os.path.join(root, name))
-    except OSError:
+    except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)  # only the unfinished .partial folder this call made
         raise
     return name, True

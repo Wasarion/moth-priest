@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hmac
 import json
 import logging
@@ -26,7 +27,7 @@ from .tools import Mo2Tools, PLUGIN_NAME
 # MO2's log handler prints the raw message without %-formatting, so log with f-strings.
 log = logging.getLogger("mo2_mcp")
 
-VERSION = "0.30.1"
+VERSION = "0.30.2"
 HERE = Path(__file__).resolve().parent
 CONNECTION_FILE = HERE / "connection.json"   # port + token, read by bridge.ps1
 TOOLS_CACHE = HERE / "tools.json"            # tool list for the bridge while MO2 is closed
@@ -41,11 +42,21 @@ INSTRUCTIONS = """Controls the user's running Mod Organizer 2 instance.
 - Changes are refused while a window is open in MO2 (Settings, an install question, a FOMOD installer); the error names it. Ask the user to answer or close it.
 - Never call share_load_order unless the user approved the list name, private or public, and the files in chat: it publishes their load order on Load Order Library.
 - Changes are refused while a program started with run_executable is still running.
+- Before most changes the plugin backs up the profile's lists and INIs; the answer names it in _backup. backups lists them and compare shows what changed since one. Restoring is the user's job, with MO2 closed.
 - After xEdit, DynDOLOD, Nemesis/Pandora etc. write output, refresh (wait_for_run does it for you)."""
 
 
 CONFIRM_TITLE = "Claude – install mod?"  # the Yes/No box install_mod shows
 DIALOG_CHECK_TIMEOUT = 60.0  # seconds to wait for MO2's thread before a change (it can be busy: profile switch, refresh)
+
+
+def _server_error(e: OSError, port: int) -> str:
+    """Why the server could not start, short enough for the status light."""
+    if e.errno in (errno.EADDRINUSE, 10048):  # 10048: WSAEADDRINUSE
+        return f"port {port} in use"
+    if e.errno in (errno.EACCES, 10013):  # 10013: WSAEACCES, e.g. a port Windows keeps for itself
+        return f"port {port} blocked"
+    return str(e)
 
 
 def _refuse_if_dialog(title: str) -> None:
@@ -96,7 +107,7 @@ class McpPlugin(mobase.IPlugin):
             self.start()
         except OSError as e:
             log.error(f"Claude MCP: could not start server: {e}")
-            self._activity.server_error = f"port {self._port()} in use" if getattr(e, "errno", None) in (98, 10048) else str(e)
+            self._activity.server_error = _server_error(e, self._port())
         return True
 
     # -- server ------------------------------------------------------------------

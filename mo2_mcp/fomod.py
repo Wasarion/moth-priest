@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from PyQt6.QtCore import QCoreApplication
-from PyQt6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QComboBox, QGroupBox, QProgressDialog,
+from PyQt6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QComboBox, QGroupBox, QLabel, QProgressDialog,
                              QPushButton, QRadioButton, QStackedWidget, QWidget)
 
 DIALOG = "FomodInstallerDialog"
@@ -78,11 +78,41 @@ def _groups(dlg: QWidget) -> list[tuple[str, list[QAbstractButton]]]:
     return out
 
 
+AT_LEAST_ONE_LABEL = "Select one or more of these options:"  # MO2 puts it right before a SelectAtLeastOne group
+
+
+def _at_least_one(box: QWidget | None) -> bool:
+    """A SelectAtLeastOne group: MO2's label right before its box, or Next disabled naming it (readGroup and
+    updateNextbtnText in modorganizer-installer_fomod)."""
+    if box is None:
+        return False
+    parent = box.parentWidget()
+    lay = parent.layout() if parent is not None else None
+    if lay is not None:
+        i = lay.indexOf(box)
+        item = lay.itemAt(i - 1) if i > 0 else None
+        label = item.widget() if item is not None else None
+        texts = {AT_LEAST_ONE_LABEL, QCoreApplication.translate("FomodInstallerDialog", AT_LEAST_ONE_LABEL)}
+        if isinstance(label, QLabel) and label.text().strip() in texts:
+            return True
+    nxt = box.window().findChild(QPushButton, "nextBtn")
+    title = box.title().strip() if isinstance(box, QGroupBox) else ""
+    return bool(nxt is not None and not nxt.isEnabled() and title and title in _needs_selection(nxt.toolTip()))
+
+
+def _needs_selection(tooltip: str) -> list[str]:
+    """The groups a disabled Next button names: MO2 lists them after ": ", joined by ", "."""
+    _, sep, names = tooltip.rpartition(": ")
+    return [n.strip() for n in names.split(", ") if n.strip()] if sep else []
+
+
 def _kind(buttons: list[QAbstractButton]) -> str:
     if any(isinstance(b, QRadioButton) for b in buttons):
         return "pick one"
     if all(b.isChecked() and not b.isEnabled() for b in buttons):
         return "all required"
+    if _at_least_one(buttons[0].parentWidget() if buttons else None):
+        return "pick at least one"
     return "pick any"
 
 

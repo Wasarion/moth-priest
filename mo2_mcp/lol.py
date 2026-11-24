@@ -23,7 +23,9 @@ EXPIRES = ("3h", "24h", "3d", "1w", "perm")
 SHARED = ("modlist.txt", "plugins.txt", "loadorder.txt")
 INIS = ("skyrim.ini", "skyrimprefs.ini", "skyrimcustom.ini")
 SLUG = re.compile(r"^[a-z0-9-]+$")
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+# An email address needs a letters-only ending that isn't a mod file's extension: not "Mod@1.0" or "Foo@Bar.esm".
+FILE_ENDINGS = "esp|esm|esl|bsa|ba2|ini|txt|json|7z|zip|rar|dll|pex|psc|nif|dds|hkx|swf|exe|log"
+EMAIL = re.compile(rf"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.(?!(?:{FILE_ENDINGS})(?![\w-]))[A-Za-z]{{2,}}(?![\w-])", re.IGNORECASE)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -54,24 +56,30 @@ def _text(path: str) -> str:
         return raw.decode("cp1252", errors="replace")
 
 
-def personal_hits(paths: list[str], username: str) -> list[str]:
-    """Lines that would publish something personal: a \\Users\\ path, OneDrive, an email address, or the Windows
-    username as a whole word. Each hit as "<file> line <n>: <kind>", without the text itself."""
-    user = re.compile(rf"(?<![\w]){re.escape(username)}(?![\w])", re.IGNORECASE) if username else None
+def personal_kinds(line: str, username: str, computer: str = "") -> list[str]:
+    """What in this line would publish something personal: a \\Users\\ path, OneDrive, an email address, the
+    Windows username or the computer's name (both as whole words)."""
+    low = line.lower()
+    kinds = []
+    if "\\users\\" in low or "/users/" in low:
+        kinds.append("\\Users\\ path")
+    if "onedrive" in low:
+        kinds.append("OneDrive")
+    if EMAIL.search(line):
+        kinds.append("email address")
+    for word, kind in ((username, "Windows username"), (computer, "computer name")):
+        if word and re.search(rf"(?<!\w){re.escape(word)}(?!\w)", line, re.IGNORECASE):
+            kinds.append(kind)
+    return kinds
+
+
+def personal_hits(paths: list[str], username: str, computer: str = "") -> list[str]:
+    """Lines of these files that would publish something personal (see personal_kinds).
+    Each hit as "<file> line <n>: <kind>", without the text itself."""
     hits = []
     for p in paths:
         for n, line in enumerate(_text(p).splitlines(), 1):
-            low = line.lower()
-            kinds = []
-            if "\\users\\" in low or "/users/" in low:
-                kinds.append("\\Users\\ path")
-            if "onedrive" in low:
-                kinds.append("OneDrive")
-            if EMAIL.search(line):
-                kinds.append("email address")
-            if user and user.search(line):
-                kinds.append("Windows username")
-            hits += [f"{os.path.basename(p)} line {n}: {k}" for k in kinds]
+            hits += [f"{os.path.basename(p)} line {n}: {k}" for k in personal_kinds(line, username, computer)]
     return hits
 
 

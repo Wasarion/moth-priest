@@ -7,6 +7,7 @@ Built on MO2's GUI thread when its window is ready, and redrawn from the Activit
 from __future__ import annotations
 
 import logging
+import re
 from typing import Callable
 
 from PyQt6.QtCore import QPointF, Qt, QTimer
@@ -14,7 +15,7 @@ from PyQt6.QtGui import QBrush, QColor, QIcon, QPainter, QPixmap, QRadialGradien
 from PyQt6.QtWidgets import (QDockWidget, QHeaderView, QMainWindow, QStatusBar, QToolButton, QTreeWidget,
                              QTreeWidgetItem)
 
-from .activity import Activity, Call
+from .activity import Activity, Call, cut
 
 log = logging.getLogger("mo2_mcp")
 
@@ -23,6 +24,12 @@ COLOURS = {"grey": "#8a8f98", "green": "#3fb950", "blue": "#4493f8", "amber": "#
 FAILED = "#f85149"
 COLUMNS = ["Time", "Tool", "Asked", "Result", "Took", "Backup"]
 DOT = 16
+LIGHT_TEXT = 60  # characters in the status bar; the tooltip has the whole text
+
+
+def _state(colour: str, text: str) -> tuple[str, str]:
+    """What the light shows, without the seconds counter: the light keeps its width while only that changes."""
+    return colour, re.sub(r"\(\d+ s\)", "", text)
 
 
 def _dot(colour: str) -> QIcon:
@@ -63,6 +70,7 @@ class StatusUi:
         self._rows: dict[int, QTreeWidgetItem] = {}
         self._pending: set[int] = set()
         self._shown: tuple[str, str] | None = None
+        self._state_shown: tuple[str, str] | None = None
         self._icons: dict[str, QIcon] = {}
         self._failed_once = False
 
@@ -108,6 +116,8 @@ class StatusUi:
         if logdock is not None:
             self.win.tabifyDockWidget(logdock, self.dock)
             logdock.raise_()  # MO2's own log stays in front; the light shows our tab
+            if logdock.isHidden():  # the user hid MO2's log panel: don't pop up a panel of our own
+                self.dock.hide()
 
     def toggle(self) -> None:
         if self.dock.isHidden() or self.dock.visibleRegion().isEmpty():
@@ -137,9 +147,14 @@ class StatusUi:
                 if colour not in self._icons:
                     self._icons[colour] = _dot(colour)
                 self.light.setIcon(self._icons[colour])
-                self.light.setText(text)
+                self.light.setText(cut(text, LIGHT_TEXT))
+                # Grow while only the seconds change (no jumping); start over when the state itself changes.
+                state = _state(colour, text)
+                floor = self.light.minimumWidth() if state == self._state_shown else 0
+                self._state_shown = state
+                self.light.setMinimumWidth(max(floor, self.light.sizeHint().width()))
             total = calls[-1].id if calls else 0
-            self.light.setToolTip(f"Claude MCP {self.version} on 127.0.0.1:{self.port}\n"
+            self.light.setToolTip(f"{text}\nClaude MCP {self.version} on 127.0.0.1:{self.port}\n"
                                   f"{total} tool calls since MO2 started\nClick to show or hide the Claude tab")
         self._sync_rows(calls)
 

@@ -37,6 +37,11 @@ def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
+def cut(text: str, limit: int) -> str:
+    """One line of at most `limit` characters, with "…" when shortened."""
+    return _cut(text, limit)
+
+
 def _value(value: Any) -> str:
     if isinstance(value, str):
         return _cut(value, ARG_TEXT)
@@ -66,8 +71,10 @@ def summarize_result(value: Any) -> str:
     if isinstance(value, list):
         return f"{len(value)} items"
     if isinstance(value, dict):
-        pairs = [f"{k}: {_cut(str(v), 30)}" for k, v in value.items()
-                 if k != "_backup" and isinstance(v, (str, int, float, bool))][:3]
+        shown = {k: v for k, v in value.items() if k != "_backup"}
+        pairs = [f"{k}: {_cut(str(v), 30)}" for k, v in shown.items() if isinstance(v, (str, int, float, bool))][:3]
+        if not pairs:  # only lists and dicts: say what they are
+            pairs = [f"{k}: {len(v)} items" if isinstance(v, list) else f"{k}: {{…}}" for k, v in shown.items()][:3]
         return _cut(", ".join(pairs), LINE)
     return _cut(str(value), LINE)
 

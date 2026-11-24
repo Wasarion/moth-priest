@@ -476,6 +476,14 @@ class Mo2Tools:
             raise ToolError("An anonymous list can't be deleted or changed later, so it can't be permanent. Use 3h, 24h, 3d "
                             "or 1w, or put your Load Order Library token in MO2 (Settings > Plugins > Claude MCP Server > "
                             "lol_token) to own the list.")
+        # The list's name and description are checked as they will be sent, before any backup is made.
+        user, computer = os.environ.get("USERNAME", ""), os.environ.get("COMPUTERNAME", "")
+        list_name = str(args.get("name") or f"{pname} (mo2-mcp)")
+        hits = [f"{field}: {k}" for field, value in (("name", list_name), ("description", str(args.get("description") or "")))
+                for k in lol.personal_kinds(value, user, computer)]
+        if hits:
+            raise ToolError("Not shared: the list's name or description would publish something personal. Nothing was "
+                            "sent. " + "; ".join(hits))
         pdir, _, _ = self._backup_places()
         root = os.path.join(pdir, BACKUP_FOLDER)
         if args.get("backup"):
@@ -488,12 +496,12 @@ class Mo2Tools:
         files = lol.pick(os.path.join(root, name), args.get("include_ini", True) is not False)
         if not files:
             raise ToolError(f"Backup {name} holds none of {', '.join(lol.SHARED)}")
-        hits = lol.personal_hits(files, os.environ.get("USERNAME", ""))
+        hits = lol.personal_hits(files, user, computer)
         if hits:
             raise ToolError("Not shared: these lines would publish something personal. Nothing was sent. "
                             + "; ".join(hits[:20]) + (f" (and {len(hits) - 20} more)" if len(hits) > 20 else ""))
         private = args.get("private", True) is not False
-        fields = [("name", str(args.get("name") or f"{pname} (mo2-mcp)")), ("game", str(lol.SKYRIM_SE)),
+        fields = [("name", list_name), ("game", str(lol.SKYRIM_SE)),
                   ("description", str(args.get("description") or f"Shared from MO2 with mo2-mcp, backup {name}.")),
                   ("private", "1" if private else "0"), ("expires", expires)]
         try:
@@ -2735,7 +2743,14 @@ class Mo2Tools:
         if busy:
             raise ToolError(f"An install is in progress (install {busy.id}): finish it with fomod or wait_for_install first.")
         suggestion = str(args.get("name", ""))
-        if not self.invoke(lambda: self.confirm_install(path, suggestion), INSTALL_QUESTION_WAIT):
+        def ask() -> bool:  # the window check again, in the same job as the question: nothing can open in between
+            window = dialogs.open_dialog()
+            if window:
+                raise ToolError(f"A window is open in MO2 (\"{window}\"): answer or close it first, then try again. "
+                                "Nothing was changed.")
+            return self.confirm_install(path, suggestion)
+
+        if not self.invoke(ask, INSTALL_QUESTION_WAIT):
             raise ToolError("The user declined the installation in MO2.")
         rec = self.installs.start(path)
 
