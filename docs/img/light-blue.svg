@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- Same colour and look as the status light in MO2 (mo2_mcp/statusui.py) -->
+  <defs>
+    <radialGradient id="glow"><stop offset="0.55" stop-color="#4493f8" stop-opacity="0.35"/><stop offset="1" stop-color="#4493f8" stop-opacity="0"/></radialGradient>
+    <radialGradient id="core" cx="0.42" cy="0.38" r="0.6"><stop offset="0" stop-color="#73f9ff"/><stop offset="1" stop-color="#4493f8"/></radialGradient>
+  </defs>
+  <circle cx="8" cy="8" r="8" fill="url(#glow)"/>
+  <circle cx="8" cy="8" r="4.8" fill="url(#core)"/>
+</svg>

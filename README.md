@@ -42,11 +42,11 @@ A light in MO2's status bar (bottom right; View → Status bar if you've hidden 
 
 | Light | Means |
 |---|---|
-| grey | "not connected yet": the server is up, no tool call so far |
-| green | "idle" |
-| blue | "working – <tool> (n s)", or "running …" while a program the AI started runs or MO2 unpacks an install |
-| amber | "waiting for you": the install question, a FOMOD installer or another MO2 question during an install is open (shown even while a call runs) |
-| red | "last call failed – <tool>" (until a call works again), or "server off" when the plugin couldn't start |
+| <img src="docs/img/light-grey.svg" width="16" height="16" alt=""> grey | "not connected yet": the server is up, no tool call so far |
+| <img src="docs/img/light-green.svg" width="16" height="16" alt=""> green | "idle" |
+| <img src="docs/img/light-blue.svg" width="16" height="16" alt=""> blue | "working – <tool> (n s)", or "running …" while a program the AI started runs or MO2 unpacks an install |
+| <img src="docs/img/light-amber.svg" width="16" height="16" alt=""> amber | "waiting for you": the install question, a FOMOD installer or another MO2 question during an install is open (shown even while a call runs) |
+| <img src="docs/img/light-red.svg" width="16" height="16" alt=""> red | "last call failed – <tool>" (until a call works again), or "server off" when the plugin couldn't start |
 
 Click it to show or hide the **Claude** tab next to MO2's Log tab: one line per tool call with the time, the tool, a short summary of what it was asked, ✓ or ✗ with the result or error, how long it took, and the backup it made. Refusals and bad arguments are listed too. The last 200 calls are kept, only while MO2 runs; token and key values are never shown. The light only shows status: to steer or stop the AI, tell it in chat.
 
