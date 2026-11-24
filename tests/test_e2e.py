@@ -1970,6 +1970,56 @@ def client():
               and r["matches"][1]["winner"]["owner"]=="Bwin.esp")
         e,t = call("file_winner", {"path": "meshes/none.nif"}); r=json.loads(t)
         check("file_winner missing", not e and r["matches"]==[])
+        # -- names that fit more than one thing --
+        fx_ = os.path.join(mods_root, "Fixes"); os.makedirs(fx_, exist_ok=True)
+        org.ml.order.insert(5, "Fixes"); org.ml.mods["Fixes"] = Mod("Fixes", fx_)
+        try:
+            e,t = call("get_mod", {"name": "Fixes"})
+            e2,t2 = call("get_mod", {"name": "Fixes_separator"})
+            check("names: the exact name picks the mod, the full name the separator",
+                  not e and not e2 and json.loads(t)["name"] == "Fixes" and json.loads(t2)["name"] == "Fixes_separator")
+            act_ = set(org.ml.active)
+            e,t = call("set_mods_enabled", {"names": ["fixes"], "enabled": True})
+            check("names: a name that fits a mod and a separator is refused, nothing changed",
+                  e and "both a mod and a separator" in t and "'Fixes_separator'" in t and "Nothing was changed" in t
+                  and set(org.ml.active) == act_)
+            e,t = call("create_separator", {"name": "Zed", "after": "fixes"})
+            check("names: create_separator with an 'after' that fits two things is refused before anything is made",
+                  e and "both a mod and a separator" in t and not os.path.exists(os.path.join(org.modsPath(), "Zed_separator")))
+            owf_ = os.path.join(org.overwritePath(), "amb_test.txt"); os.makedirs(org.overwritePath(), exist_ok=True)
+            open(owf_, "w").close()
+            try:
+                e,t = call("create_mod_from_overwrite", {"name": "Amb Test", "after": "fixes"})
+                check("names: create_mod_from_overwrite with an 'after' that fits two things moves nothing",
+                      e and "both a mod and a separator" in t and os.path.exists(owf_)
+                      and not os.path.exists(os.path.join(org.modsPath(), "Amb Test")))
+            finally:
+                if os.path.exists(owf_): os.remove(owf_)
+            e,t = call("list_mods")
+            check("names: list_mods shows which name the separator needs", not e and "== Fixes == (use 'Fixes_separator')" in t)
+        finally:
+            org.ml.order.remove("Fixes"); del org.ml.mods["Fixes"]
+        e,t = call("list_mods"); check("names: no hint without a clash", "(use '" not in t)
+        e,t = call("get_mod", {"name": "fixes"})
+        check("names: without a clash a separator is still found by its shown name", not e and json.loads(t)["name"] == "Fixes_separator")
+        ini_ = os.path.join(tmp, "ModOrganizer.ini"); ini_keep_ = open(ini_).read()
+        exe_ = lambda i, title, binary: f"{i}\\title={title}\n{i}\\binary={binary}\n{i}\\arguments=\n{i}\\workingDirectory=\n"
+        with open(ini_, "w") as f:
+            f.write("[customExecutables]\nsize=4\n" + exe_(1, "xEdit", "H:/T/SSEEdit.exe") + exe_(2, "XEdit", "H:/T2/SSEEdit.exe")
+                    + exe_(3, "LOOT", "H:/L/LOOT.exe") + exe_(4, "LOOT beta", "H:/L2/LOOT.exe"))
+        try:
+            n0_ = len(org.started)
+            e,t = call("run_executable", {"executable": "xedit"})
+            check("names: a title that fits two programs is refused, both named", e and "'xEdit'" in t and "'XEdit'" in t
+                  and len(org.started) == n0_)
+            e,t = call("run_executable", {"executable": "XEdit"})
+            check("names: the exact title still runs", not e and org.started[-1] == "XEdit")
+            e,t = call("loot_sort", {"dry_run": True})
+            check("names: loot_sort with two LOOTs is refused, both named", e and "'LOOT'" in t and "'LOOT beta'" in t)
+            e,t = call("loot_sort", {"dry_run": True, "executable": "LOOT beta"})
+            check("names: loot_sort with a chosen LOOT works", not e and json.loads(t)["executable"] == "LOOT beta")
+        finally:
+            with open(ini_, "w") as f: f.write(ini_keep_)
         # -- inspect_nif --
         from fixtures import make_nif as _nif, nif_texture_set as _ts, nif_lighting_shader as _ls, nif_shape as _sh
         def mesh(diffuse, bs=100):
@@ -1993,6 +2043,15 @@ def client():
         e,t = call("inspect_nif", {"path": "test\\n.nif", "source": "Nwin.esp"}); r = json.loads(t) if not e else {}
         check("inspect_nif reads a chosen source inside a compressed BSA", not e and r["from"]["archive"]=="Nwin.bsa"
               and r["shaders"][0]["textures"][0]["path"]=="textures\\test\\bsa_d.dds")
+        _mk(os.path.join(mods_root, "SKSE", "Nwin - Textures.bsa"), {"meshes\\test\\n.nif": mesh("textures\\test\\tex_d.dds")})
+        e,t = call("inspect_nif", {"path": "meshes/test/n.nif", "source": "Nwin.esp"})
+        check("inspect_nif: a plugin whose two BSAs hold the mesh is refused, archives named",
+              e and "Nwin.bsa" in t and "Nwin - Textures.bsa" in t)
+        e,t = call("inspect_nif", {"path": "meshes/test/n.nif", "source": "Nwin - Textures.bsa"}); r = json.loads(t) if not e else {}
+        check("inspect_nif: an archive's file name picks that BSA", not e and r["from"]["archive"] == "Nwin - Textures.bsa")
+        e,t = call("inspect_nif", {"path": "meshes/test/n.nif", "source": "SSE Engine Fixes"}); r = json.loads(t) if not e else {}
+        check("inspect_nif: a mod name picks its loose file", not e and r["from"]["owner"] == "SSE Engine Fixes" and r["from"]["kind"] == "mod")
+        os.remove(os.path.join(mods_root, "SKSE", "Nwin - Textures.bsa"))
         e,t = call("inspect_nif", {"path": "meshes/test/onlybsa.nif"}); r = json.loads(t) if not e else {}
         check("inspect_nif mesh only in a BSA", not e and r["from"]["kind"]=="bsa")
         e,t = call("inspect_nif", {"path": "meshes/test/le.nif"})

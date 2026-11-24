@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.30.1
+
+- **Names that fit more than one thing are refused.** Idea from MO2 Agent Control 1.1.0. An exact, full name always picks one thing, and a name in other upper/lower case still works when it fits only one; when it fits more than one, the tool changes nothing and lists the exact names. Four spots used to pick silently: a mod and a separator with the same name (the separator's full name is `<name>_separator`; `list_mods` now shows `== Fixes == (use 'Fixes_separator')` when a mod has the same name), `run_executable` and `loot_sort` titles that differ only in case, `loot_sort` with more than one LOOT.exe set up and no `executable` given, and `inspect_nif`'s `source` when a plugin's two BSAs both hold the mesh (an archive's file name picks that BSA; a mod name picks its loose file). None of these clashes is in the test build today.
+
 ## 0.30.0
 
 - **Status light and Claude tab.** A coloured light in MO2's status bar says what the AI is doing: grey (not connected yet), green (idle), blue (working on a tool, a program it started is running, or MO2 is unpacking an install), amber (the install question, a FOMOD installer or another MO2 question during an install waits for you; shown even while a call runs), red (the last call failed, or the server couldn't start). Clicking it shows or hides a "Claude" tab next to MO2's Log tab with one line per tool call: time, tool, a short summary of the arguments, ✓/✗ with the result or error, duration and backup name. Refusals and bad arguments are listed too. The last 200 calls are kept in memory only; argument values whose name contains "token" or "key" are shown as `***`. The light and the tab are redrawn by a 500 ms timer on MO2's thread, so tool calls never wait for them, and if MO2's window has no status bar or Log tab that part is left out. Status only: there are no buttons that control the AI. New modules `activity.py` and `statusui.py`; tool count unchanged (47).

@@ -101,6 +101,26 @@ def _plugin_flags(pl: Any, name: str) -> list[str]:
     return flags
 
 
+def _pick(name: str, candidates: list[str], what: str, suffix_ok: str = "") -> str | None:
+    """The one candidate `name` means: its exact full name, else the only case-insensitive fit
+    (also `name` + `suffix_ok`). None when nothing fits; ToolError when more than one does."""
+    if name in candidates:
+        return name
+    want = {name.lower()} | ({name.lower() + suffix_ok.lower()} if suffix_ok else set())
+    fits = [c for c in candidates if c.lower() in want]
+    if len(fits) == 1:
+        return fits[0]
+    if not fits:
+        return None
+    if suffix_ok and len(fits) == 2 and sum(f.lower().endswith(suffix_ok.lower()) for f in fits) == 1:
+        sep = next(f for f in fits if f.lower().endswith(suffix_ok.lower()))
+        other = next(f for f in fits if f is not sep)
+        raise ToolError(f"'{name}' is both a {what} and a separator: use '{other}' for the {what} or '{sep}' for "
+                        "the separator. Nothing was changed.")
+    shown = ", ".join(f"'{f}'" for f in fits)
+    raise ToolError(f"'{name}' fits more than one {what}: {shown}. Use the exact name. Nothing was changed.")
+
+
 class Mo2Tools:
     def __init__(
         self,
@@ -127,13 +147,10 @@ class Mo2Tools:
     # -- helpers ---------------------------------------------------------------
     def _mod_name(self, name: str) -> str:
         mods = list(self.org.modList().allMods())
-        if name in mods:
-            return name
-        lower = {m.lower(): m for m in mods}
-        for candidate in (name.lower(), name.lower() + "_separator"):
-            if candidate in lower:
-                return lower[candidate]
-        raise ToolError(f"No mod named '{name}'. Use list_mods to see exact names.")
+        picked = _pick(name, mods, "mod", "_separator")
+        if picked is None:
+            raise ToolError(f"No mod named '{name}'. Use list_mods to see exact names.")
+        return picked
 
     def _plugin_name(self, name: str) -> str:
         names = list(self.org.pluginList().pluginNames())
@@ -254,12 +271,15 @@ class Mo2Tools:
         want_sep = str(args.get("separator", "")).lower().removesuffix("_separator")
         lines = ["# priority | +enabled/-disabled | name   (separators shown as == name ==; higher priority wins conflicts)"]
         current_sep = ""
-        for name in self._mods_in_order():
+        order = self._mods_in_order()
+        mod_names = {n.lower() for n in order if not ml.getMod(n).isSeparator()}  # to flag separators named like a mod
+        for name in order:
             mod = ml.getMod(name)
             if mod.isSeparator():
                 current_sep = name.removesuffix("_separator")
                 if (not want_sep or current_sep.lower() == want_sep) and not text:
-                    lines.append(f"{ml.priority(name):>4}   == {current_sep} ==")
+                    hint = f" (use '{name}')" if current_sep.lower() in mod_names else ""
+                    lines.append(f"{ml.priority(name):>4}   == {current_sep} =={hint}")
                 continue
             if want_sep and current_sep.lower() != want_sep:
                 continue
@@ -1275,10 +1295,17 @@ class Mo2Tools:
         src = sources[0]
         wanted = str(args.get("source") or "").lower()
         if wanted:
-            picks = [x for x in sources if x.owner.lower() == wanted
-                     or (x.archive and os.path.basename(x.archive).lower() == wanted)]
+            picks = [x for x in sources if x.archive and os.path.basename(x.archive).lower() == wanted]  # an archive's name
+            if not picks:
+                picks = [x for x in sources if x.owner.lower() == wanted]
+                loose = [x for x in picks if not x.archive]
+                picks = loose[:1] if len(loose) == 1 else picks  # a mod's own loose file is what wins in MO2
             if not picks:
                 raise ToolError(f"No source '{args['source']}' for '{rel}'. Sources: {', '.join(x.owner for x in sources)}.")
+            if len(picks) > 1:
+                shown = ", ".join(f"'{os.path.basename(x.archive)}'" if x.archive else f"'{x.owner}' (loose)" for x in picks)
+                raise ToolError(f"'{args['source']}' has '{rel}' in more than one place: {shown}. Give the archive's "
+                                "file name as source.")
             src = picks[0]
         try:
             mesh = nif.read(vfs.read(inp, rel, src))
@@ -2395,6 +2422,12 @@ class Mo2Tools:
             result["note"] = "Moved, but MO2 is still refreshing; file winners may be out of date until it finishes."
         return result
 
+    def _placement(self, args: dict[str, Any]) -> dict[str, Any]:
+        """'after' (as the exact mod name) or 'priority' from args, checked before a tool changes anything."""
+        if args.get("after") is not None:
+            return {"after": self.invoke(lambda: self._mod_name(str(args["after"])), 60)}
+        return {"priority": args["priority"]} if args.get("priority") is not None else {}
+
     def _move_mod(self, args: dict[str, Any]) -> dict[str, Any]:
         """Move a mod (GUI thread). Callers refresh MO2 afterwards."""
         ml = self.org.modList()
@@ -2438,6 +2471,8 @@ class Mo2Tools:
         if args.get("after") is not None and args.get("priority") is not None:
             raise ToolError("Give at most one of 'priority' or 'after'.")
 
+        move = self._placement(args)  # before anything is made, so a refused 'after' changes nothing
+
         def create() -> None:
             self._name_free(internal)
             if self.org.createMod(mobase.GuessedString(internal)) is None:
@@ -2446,7 +2481,6 @@ class Mo2Tools:
         self.invoke(create, 60)
         if not self._refresh_and_wait():
             return {"separator": label, "note": "Created, but MO2 is still refreshing; place it later with set_mod_priority."}
-        move = {k: args[k] for k in ("after", "priority") if args.get(k) is not None}
         if move:
             placed = self.invoke(lambda: self._move_mod({"name": internal, **move}), 60)
             return placed | {"separator": label, "refreshed": self._refresh_and_wait()}
@@ -2575,6 +2609,7 @@ class Mo2Tools:
             self._name_free(name)
             return name, os.path.join(self.org.modsPath(), name)
 
+        move = self._placement(args)  # before any file moves, so a refused 'after' changes nothing
         target, target_path = self.invoke(resolve, 60)
         clashes = [f for f in files if os.path.exists(os.path.join(target_path, f))] if into else []
         plan: dict[str, Any] = {
@@ -2633,7 +2668,6 @@ class Mo2Tools:
             result["replaced"] = len(clashes)
         if not self._refresh_and_wait():
             return result | {"note": "Files moved, but MO2 is still refreshing; place and enable the mod later."}
-        move = {k: args[k] for k in ("after", "priority") if args.get(k) is not None}
         if move:
             result["priority"] = self.invoke(lambda: self._move_mod({"name": target, **move}), 60)["priority"]
         if "enable" in args or not into:  # a new mod is enabled unless enable=false; an existing one keeps its state
@@ -2666,13 +2700,14 @@ class Mo2Tools:
     def run_executable(self, args: dict[str, Any]) -> Any:
         exe = str(args["executable"])
         exe_args = [str(a) for a in args.get("args", [])]
-        known = {e["title"].lower(): e["title"] for e in self.list_executables({})}
-        if exe.lower() in known:
-            title = known[exe.lower()]
+        titles = [str(e["title"]) for e in self.list_executables({})]
+        picked = _pick(exe, titles, "program")
+        if picked is not None:
+            title = picked
         elif os.path.isabs(exe):
             title = exe
         else:
-            raise ToolError(f"'{exe}' is not an MO2 executable. Known: {', '.join(known.values())}")
+            raise ToolError(f"'{exe}' is not an MO2 executable. Known: {', '.join(titles)}")
         handle = self.org.startApplication(title, exe_args, str(args.get("cwd", "")))
         if not handle or handle in (-1, 0xFFFFFFFFFFFFFFFF):
             raise ToolError(f"MO2 could not start '{title}'. Check MO2's log.")
@@ -2834,12 +2869,19 @@ class Mo2Tools:
     def loot_sort(self, args: dict[str, Any]) -> Any:
         """Sort with the standalone LOOT (an executable configured in MO2), never MO2's built-in sort."""
         exes = self.invoke(lambda: self.list_executables({}), 30)
-        wanted = str(args.get("executable", "")).strip().lower()
-        candidates = [e for e in exes if (e["title"].lower() == wanted if wanted
-                                          else os.path.basename(str(e["binary"])).lower() == "loot.exe")]
+        wanted = str(args.get("executable", "")).strip()
+        if wanted:
+            title = _pick(wanted, [str(e["title"]) for e in exes], "program")
+            candidates = [e for e in exes if e["title"] == title]
+        else:
+            candidates = [e for e in exes if os.path.basename(str(e["binary"])).lower() == "loot.exe"]
         if not candidates:
             raise ToolError("No standalone LOOT is configured in MO2's executables (binary LOOT.exe)."
-                            if not wanted else f"No MO2 executable titled '{args.get('executable')}'.")
+                            if not wanted else f"No MO2 executable titled '{wanted}'.")
+        if len(candidates) > 1:
+            shown = ", ".join(f"'{e['title']}'" for e in candidates)
+            raise ToolError(f"More than one LOOT is set up in MO2 ({shown}): choose one with 'executable'. "
+                            "Nothing was changed.")
         exe = candidates[0]
 
         def state() -> tuple[list[str], str]:
