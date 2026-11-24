@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.28.0
+
+- **Changes are refused while a window is open in MO2.** A live test with MO2's Settings window open showed that tools could still switch mods on and off: a modal window's event loop runs the plugin's queued calls, although MO2 blocks the user's own input to the main window. Every tool that changes something (`writes=True`, 15 tools) now checks `QApplication.activeModalWidget()` first and is refused with "A window is open in MO2 ("<title>"): answer or close it first, then try again. Nothing was changed." No backup is made then. For tools that run on MO2's thread the check runs again in the same job, right before the change. Reading tools keep working. This also protects an open install question or FOMOD installer from other changes. Idea from MO2 Agent Control 1.1.0. `wait_for_run` doesn't refresh MO2 while such a window is open (it says so in `note`). When MO2's thread is busy (profile switch, refresh) a change now fails with "MO2 is busy … Nothing was changed" instead of a bare TimeoutError. New module `dialogs.py`.
+
 ## 0.27.1
 
 - `share_load_order` with `update`: send `_method=PATCH`, not `PUT`. The API docs say PUT, but the live site answers HTTP 405 ("Supported methods: GET, HEAD, PATCH, DELETE"). Found in the first live test, where creating a list with a token worked.

@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, assets, backups, crashlog, dds, interface, lol, loot, nif, outputs, patches, pex, records, saves, scripts, snapshots, swf, toollogs, vfs
+from . import animations, assets, backups, crashlog, dialogs, dds, interface, lol, loot, nif, outputs, patches, pex, records, saves, scripts, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -2694,7 +2694,12 @@ class Mo2Tools:
         self.runs.wait(run, timeout)
         result = run.describe()
         if not run.running and args.get("refresh", True):
-            result["refreshed"] = self._refresh_and_wait()
+            window = self.invoke(dialogs.open_dialog, 30)
+            if window:  # a refresh is a change: not while MO2 waits on a window (see dialogs.py)
+                result["refreshed"] = False
+                result["note"] = (f"Not refreshed: a window is open in MO2 (\"{window}\"). Close it, then call refresh.")
+            else:
+                result["refreshed"] = self._refresh_and_wait()
         elif run.running:
             result["note"] = "Still running; call wait_for_run again."
         return result

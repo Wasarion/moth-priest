@@ -20,11 +20,11 @@ You can ask things like:
 
 The assistant reads and changes MO2 through MO2's own plugin interface, so everything it does is exactly what you would have clicked, and MO2 keeps its own files consistent.
 
-**You stay in charge:** installing a mod always needs your **Yes** in an MO2 dialog, new mods arrive disabled, files are moved but never deleted, and nothing can be changed while a tool such as xEdit or DynDOLOD is still running.
+**You stay in charge:** installing a mod always needs your **Yes** in an MO2 dialog, new mods arrive disabled, files are moved but never deleted, and nothing can be changed while a tool such as xEdit or DynDOLOD is still running, or while a window in MO2 is waiting for you (Settings, an install question, a FOMOD installer).
 
 No extra software is needed: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows.
 
-> Status: v0.27.1, a personal learning project. Every tool, and the automatic backup before changes, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. Feedback and pull requests welcome.
+> Status: v0.28.0, a personal learning project. Every tool, and the automatic backup before changes, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. Feedback and pull requests welcome.
 
 ## How it works
 
@@ -116,6 +116,7 @@ Requirements: Windows, Mod Organizer 2 **2.5.x** (with its Python plugin support
 
 - Listens on `127.0.0.1` only; requests need the token from `connection.json`, a local `Host` header and no browser `Origin` header.
 - `install_mod` always shows a Yes/No dialog in MO2. Changes are refused while a program started with `run_executable` is still running.
+- Changes are also refused while a modal window is open in MO2: MO2 blocks your own input to the mod list then, but such a window still runs the plugin's queued calls, so without this check a change could slip in underneath (found 24 Nov). The error names the window. Reading tools keep working.
 - `download_mod` uses MO2's own Nexus login (`IDownloadManager.startDownloadNexusFile`). The plugin never reads, stores or returns your Nexus API key. It shows no dialog in MO2, so the AI is told to download only files you approved in chat; the download only lands in MO2's downloads folder, and installing it still goes through `install_mod`'s dialog.
 - `share_load_order` is the only tool that uploads your files (`download_mod` only fetches from Nexus). It is marked as reaching the internet (not read-only), its description tells the AI to ask you first, it sends only the backup's lists and INIs, it refuses files with personal paths, and your `lol_token` is used only in the request's `Authorization` header.
 - `connection.json` and `tools.json` are machine-specific and must never be committed (see `.gitignore`).

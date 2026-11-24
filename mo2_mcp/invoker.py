@@ -52,7 +52,7 @@ class MainThreadInvoker(QObject):
         if not job.done.wait(timeout):
             job.cancelled = True
             raise TimeoutError(
-                f"MO2 did not respond within {timeout:.0f} s (busy, or a dialog is open)."
+                f"MO2 did not respond within {timeout:.0f} s (busy)."
             )
         if job.error is not None:
             raise job.error

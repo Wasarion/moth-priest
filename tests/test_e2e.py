@@ -154,7 +154,7 @@ class FakeBackend:
     def exit_code(s,h): return None if s.alive else 0
     def close(s,h): pass
 
-app = QApplication([])
+app = QApplication([]); app.setQuitOnLastWindowClosed(False)  # test dialogs are the only windows here
 tmp = tempfile.mkdtemp()
 from mo2_mcp import plugin as P
 P.CONNECTION_FILE = P.Path(tmp)/"connection.json"; P.TOOLS_CACHE=P.Path(tmp)/"tools.json"
@@ -995,6 +995,42 @@ def client():
               not e and not cmpe_ and r_["backup"] == bkname_ and r_["changes"] == {"mods": {"enabled": ["Unused"]}})
         e,t = call("backups", {"compare": "no such backup"})
         check("backups compare: an unknown name is an error naming the candidates", e and bkname_ in t)
+        from PyQt6.QtWidgets import QDialog
+        def show_modal_(title):
+            d = QDialog(); d.setWindowTitle(title); d.setModal(True); d.show(); return d
+        dlg_ = plug._invoker.invoke(lambda: show_modal_("Test window"))
+        nbk0_ = len(os.listdir(bkroot_)); was_ = "Unused" in org.ml.active
+        try:
+            e,td_ = call("set_mods_enabled", {"names":["Unused"],"enabled": not was_})
+            check("a change is refused while a modal MO2 window is open, naming it; nothing changed, no backup",
+                  e and "Test window" in td_ and "Nothing was changed" in td_ and ("Unused" in org.ml.active) == was_
+                  and len(os.listdir(bkroot_)) == nbk0_)
+            e,t = call("get_status")
+            check("a reading tool still answers while a modal window is open", not e and "profile" in json.loads(t))
+            e,tdl_ = call("download_mod", {"mod_id": 199063, "file_id": 1, "wait_seconds": 1})
+            e2,tlo_ = call("loot_sort", {"dry_run": True})
+            check("worker-thread change tools are refused too (download_mod, loot_sort)",
+                  e and "Test window" in tdl_ and e2 and "Test window" in tlo_)
+        finally:
+            plug._invoker.invoke(lambda: (dlg_.close(), dlg_.deleteLater()))
+        hidden_ = plug._invoker.invoke(lambda: (lambda d: (d.hide(), d)[1])(show_modal_("Hidden window")))
+        e,t = call("set_mods_enabled", {"names":["Unused"],"enabled": was_})
+        check("after the window is closed (and with a shown-then-hidden modal dialog alive) the change works",
+              not e and json.loads(t).get("Unused") == was_)
+        plug._invoker.invoke(lambda: hidden_.deleteLater())
+        from mo2_mcp import dialogs as dlgm_
+        real_open_ = dlgm_.open_dialog; real_budget_ = P.DIALOG_CHECK_TIMEOUT
+        P.DIALOG_CHECK_TIMEOUT = 1
+        dlgm_.open_dialog = lambda: (time.sleep(2), "")[1]
+        nbk1_ = len(os.listdir(bkroot_))
+        try:
+            e,tb_ = call("set_mods_enabled", {"names":["Unused"],"enabled": not was_})
+        finally:
+            dlgm_.open_dialog = real_open_; P.DIALOG_CHECK_TIMEOUT = real_budget_
+        time.sleep(1.5)
+        check("a busy MO2 gives a clear refusal saying nothing was changed, no backup",
+              e and "busy" in tb_ and "Nothing was changed" in tb_ and "TimeoutError" not in tb_
+              and ("Unused" in org.ml.active) == was_ and len(os.listdir(bkroot_)) == nbk1_)
         from mo2_mcp import lol as lolm_
         from fixtures import FakeLol
         fk_ = FakeLol(); api0_ = lolm_.API; lolm_.API = fk_.url
@@ -1095,6 +1131,14 @@ def client():
         check("wait finished + refresh", r2["status"]=="finished" and r2["exit_code"]==0 and org.refreshed==before+1)
         e,t = call("run_executable", {"executable":"LOOT"})
         check("run by exact-case title", not e and org.started==["SSEEdit","LOOT"])
+        loot_run_ = json.loads(t)["run_id"]
+        from PyQt6.QtWidgets import QDialog as QD_
+        wd_ = plug._invoker.invoke(lambda: (lambda d: (d.setWindowTitle("Busy window"), d.setModal(True), d.show(), d)[3])(QD_()))
+        before=org.refreshed
+        e,t = call("wait_for_run", {"run_id": loot_run_, "timeout_seconds": 5}); rw_ = json.loads(t) if not e else {}
+        plug._invoker.invoke(lambda: (wd_.close(), wd_.deleteLater()))
+        check("wait_for_run doesn't refresh MO2 while a window is open, and says so",
+              not e and rw_.get("refreshed") is False and org.refreshed == before and "Busy window" in rw_.get("note", ""))
         os.makedirs(org.downloadsPath(),exist_ok=True); open(os.path.join(org.downloadsPath(),"a.7z"),"w").close()
         e,t = call("install_mod", {"archive":"a.7z"}); check("install declined in dialog -> isError", e and "declined" in t)
         e,t = call("install_mod", {"archive":"missing.7z"}); check("install missing archive", e and "not found" in t)

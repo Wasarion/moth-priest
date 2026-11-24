@@ -17,6 +17,7 @@ from PyQt6.QtCore import QCoreApplication
 from PyQt6.QtWidgets import QMainWindow, QMessageBox
 
 from .invoker import MainThreadInvoker
+from . import dialogs
 from .mcp import McpServer, Tool, ToolError
 from .procs import RunTracker
 from .tools import Mo2Tools, PLUGIN_NAME
@@ -24,7 +25,7 @@ from .tools import Mo2Tools, PLUGIN_NAME
 # MO2's log handler prints the raw message without %-formatting, so log with f-strings.
 log = logging.getLogger("mo2_mcp")
 
-VERSION = "0.27.1"
+VERSION = "0.28.0"
 HERE = Path(__file__).resolve().parent
 CONNECTION_FILE = HERE / "connection.json"   # port + token, read by bridge.ps1
 TOOLS_CACHE = HERE / "tools.json"            # tool list for the bridge while MO2 is closed
@@ -35,9 +36,18 @@ INSTRUCTIONS = """Controls the user's running Mod Organizer 2 instance.
 - Mod priority 0 is the top of the left pane; higher priority wins file conflicts.
 - Never install a mod unless the user approved that exact archive in chat. MO2 also asks them to confirm.
 - Never download a Nexus file (download_mod) unless the user approved that exact file in chat.
+- Changes are refused while a window is open in MO2 (Settings, an install question, a FOMOD installer); the error names it. Ask the user to answer or close it.
 - Never call share_load_order unless the user approved the list name, private or public, and the files in chat: it publishes their load order on Load Order Library.
 - Changes are refused while a program started with run_executable is still running.
 - After xEdit, DynDOLOD, Nemesis/Pandora etc. write output, refresh (wait_for_run does it for you)."""
+
+
+DIALOG_CHECK_TIMEOUT = 60.0  # seconds to wait for MO2's thread before a change (it can be busy: profile switch, refresh)
+
+
+def _refuse_if_dialog(title: str) -> None:
+    if title:
+        raise ToolError(f"A window is open in MO2 (\"{title}\"): answer or close it first, then try again. Nothing was changed.")
 
 
 class McpPlugin(mobase.IPlugin):
@@ -103,6 +113,15 @@ class McpPlugin(mobase.IPlugin):
             busy = self._runs.active()
             if busy:
                 raise ToolError(f"{busy[0].title} (run {busy[0].id}) is still running. Wait for it with wait_for_run first.")
+        if tool.writes:
+            assert self._invoker is not None
+            budget = min(tool.timeout, DIALOG_CHECK_TIMEOUT)
+            try:
+                title = self._invoker.invoke(lambda: dialogs.open_dialog(), budget)
+            except TimeoutError:
+                raise ToolError(f"MO2 is busy and did not answer within {budget:.0f} s. Nothing was changed; try again "
+                                "in a moment.") from None
+            _refuse_if_dialog(title)
         backup = ""
         if tool.backs_up and not args.get("dry_run") and self._tools is not None:
             backup = self._tools.backup_now(tool.name)
@@ -110,7 +129,12 @@ class McpPlugin(mobase.IPlugin):
             result = tool.handler(args)
         else:
             assert self._invoker is not None
-            result = self._invoker.invoke(lambda: tool.handler(args), tool.timeout)
+
+            def job() -> Any:
+                if tool.writes:  # again in the same GUI-thread job, so no window can open in between
+                    _refuse_if_dialog(dialogs.open_dialog())
+                return tool.handler(args)
+            result = self._invoker.invoke(job, tool.timeout)
         if backup and isinstance(result, dict):
             result = {**result, "_backup": backup}
         return result
