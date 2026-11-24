@@ -1,6 +1,6 @@
 # mo2-mcp
 
-**Let your AI assistant work in your Mod Organizer 2 for you.**
+**Let your AI assistant work with you in your Mod Organizer 2 when modding Skyrim Special Edition.**
 
 mo2-mcp is a small plugin for [Mod Organizer 2](https://github.com/ModOrganizer2/modorganizer) (MO2). It lets an AI assistant that speaks [MCP](https://modelcontextprotocol.io), such as the Claude desktop app, see and use your running MO2 directly, instead of you clicking through it or sending screenshots.
 
