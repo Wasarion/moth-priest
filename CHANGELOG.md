@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.29.1
+
+- **FOMOD installs no longer freeze the plugin.** Found in the first live test of 0.29.0: while MO2's FOMOD window was open, the plugin answered nothing, not even a ping. MO2's Python bridge keeps Python's lock (the GIL) for the whole `installMod` call, so the plugin's server threads could not run. Now a timer on MO2's thread runs while `installMod` is in progress: every 50 ms it sleeps 5 ms, which gives the lock to the server threads. Calls are answered again during the install (a little slower), and the work they queue for MO2's thread runs inside the installer's own event loop. The automatic tests can only check that the timer runs during an install and stops after it: their stand-in for MO2 does not hold the lock.
+
 ## 0.29.0
 
 - **FOMOD installs with the options the user approved.** `install_mod` now posts MO2's install and comes back as soon as the FOMOD installer opens (`status: "fomod"` with its first page: groups, options, ticked or not, descriptions, the Next button's state), when another MO2 window waits for the user (`status: "dialog"`), when the install is done (as before, plus `install_id`), or after `wait_seconds` (default 60). New argument `wait_seconds`.

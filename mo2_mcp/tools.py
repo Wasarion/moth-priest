@@ -36,6 +36,8 @@ log = logging.getLogger("mo2_mcp")
 PLUGIN_NAME = "Claude MCP Server"  # plugin.py returns this as name(); settings are stored under it
 INSTALL_QUESTION_WAIT = 1800  # seconds the user has to answer MO2's Yes/No install question
 INSTALL_WAIT_MAX = 300  # seconds install_mod / wait_for_install wait at most per call
+LOCK_PUMP_EVERY_MS = 50  # during installMod: every 50 ms MO2's thread...
+LOCK_PUMP_PAUSE = 0.005  # ...sleeps 5 ms, giving Python's lock to the plugin's server threads
 OTHER_WINDOW_GRACE = 3.0  # a non-FOMOD window open this long during an install is reported to the AI
 BACKUP_FOLDER = "mo2mcp_backups"
 MAX_BACKUPS_LISTED = 50
@@ -116,6 +118,7 @@ class Mo2Tools:
         self.invoke = invoke  # run something on the GUI thread (for worker-thread tools)
         self.post = post or self._no_post  # run something on the GUI thread later, without waiting
         self.installs = installs.Installs()
+        self.pump_ticks = 0  # times the install's lock pump has run (see install_mod)
         # Downloads started by download_mod, keyed by our own id: (mod_id, file_id, start time, downloads folder).
         # MO2's own download ids are not stable (its list is re-sorted), so finished archives are found by their .meta.
         self._dl_lock = threading.Lock()
@@ -2676,6 +2679,11 @@ class Mo2Tools:
         run = self.runs.add(title, exe_args, int(handle))
         return run.describe() | {"note": "Use wait_for_run to wait for it, then refresh if it wrote files."}
 
+    def _pump_lock(self) -> None:
+        """Sleep briefly on MO2's thread: time.sleep gives up Python's lock, so the server threads can run."""
+        self.pump_ticks += 1
+        time.sleep(LOCK_PUMP_PAUSE)
+
     @staticmethod
     def _no_post(fn: Callable[[], Any]) -> None:
         raise ToolError("Installing needs MO2's thread (no post function was given).")
@@ -2697,6 +2705,12 @@ class Mo2Tools:
         rec = self.installs.start(path)
 
         def job() -> None:  # on MO2's thread; installMod returns only when the install (FOMOD window included) is over
+            # MO2's Python bridge keeps Python's lock (the GIL) for the whole installMod call, so the plugin's server
+            # threads would freeze while the FOMOD window is open (found live, 24 Nov). A timer on MO2's thread runs
+            # inside the installer's event loop and gives the lock away for a moment each time.
+            pump = QTimer()
+            pump.timeout.connect(self._pump_lock)
+            pump.start(LOCK_PUMP_EVERY_MS)
             try:
                 mod = self.org.installMod(path, suggestion)
                 if mod is None:
@@ -2709,6 +2723,9 @@ class Mo2Tools:
             except Exception as e:  # noqa: BLE001 - recorded, never left "running"
                 log.exception(f"Claude MCP: install {rec.id} failed")
                 self.installs.finish(rec.id, error=f"{type(e).__name__}: {e}")
+            finally:
+                pump.stop()
+                pump.deleteLater()
         self.post(job)
         return self._install_progress(rec, max(0.0, min(float(args.get("wait_seconds") or 60), INSTALL_WAIT_MAX)))
 

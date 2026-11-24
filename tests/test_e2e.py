@@ -1277,6 +1277,8 @@ def client():
             check("other changes are refused during the install, naming it", e and "install" in t.lower() and "Nothing was changed" in t)
             e,t = call("install_mod", {"archive": "plain.7z", "name": "Second"})
             check("a second install_mod during an install is refused", e and "in progress" in t)
+            pt0_ = plug._tools.pump_ticks; time.sleep(0.4); pt1_ = plug._tools.pump_ticks
+            check("while an install runs, the lock pump ticks (MO2 holds Python's lock during installMod)", pt1_ > pt0_)
             e,t = call("fomod", {"install_id": iid_}); r_ = json.loads(t) if not e else {}
             check("fomod without arguments reads the page", not e and r_.get("status") == "fomod" and r_["fomod"]["next"] == "Disabled")
             e,t = call("fomod", {"install_id": iid_, "select": ["Option B"], "action": "next"}); r_ = json.loads(t) if not e else {}
@@ -1291,6 +1293,8 @@ def client():
                   not e and r_.get("installed") == "Fomod Mod" and r_.get("install_id") == iid_ and org.fomod_chosen == ["Option B", "USSEP patch"])
             e,t = call("wait_for_install", {"install_id": iid_}); r_ = json.loads(t) if not e else {}
             check("wait_for_install reports the finished install", not e and r_.get("installed") == "Fomod Mod")
+            pt2_ = plug._tools.pump_ticks; time.sleep(0.3)
+            check("after the install the lock pump has stopped", plug._tools.pump_ticks == pt2_)
             e,t = call("set_mods_enabled", {"names": ["Unused"], "enabled": True})
             check("changes work again after the install", not e)
             e,t = call("install_mod", {"archive": "fomod_b.7z", "name": "Fomod B"}); iid2_ = json.loads(t)["install_id"] if not e else 0
