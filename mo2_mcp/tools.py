@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, assets, backups, crashlog, dialogs, fomod, installs, dds, interface, lol, loot, modcompare, nif, outputs, patches, pex, records, saves, scripts, skseinfo, snapshots, swf, toollogs, vfs
+from . import animations, archives, assets, backups, crashlog, dialogs, fomod, installs, dds, interface, lol, loot, modcompare, nif, outputs, patches, pex, records, saves, scripts, skseinfo, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -1431,6 +1431,91 @@ class Mo2Tools:
             "overridden_by": summary(loses),
             "note": "Loose files only, without files MO2 hides (.mohidden); BSA contents are not compared. 'data' means the game's own Data folder.",
         }
+
+    def check_archives(self, args: dict[str, Any]) -> Any:
+        """Every BSA of the build: intact, LE or SE, and what loads it (see archives.py)."""
+        deep = bool(args.get("deep"))
+        include_disabled = bool(args.get("include_disabled"))
+        if deep and not args.get("mod"):
+            raise ToolError("deep unpacks every file (about a minute per GB here): give one mod with 'mod'. The quick "
+                            "check without deep covers the whole build in seconds.")
+
+        def collect() -> dict[str, Any]:
+            ml, pl = self.org.modList(), self.org.pluginList()
+            only = self._mod_name(str(args["mod"])) if args.get("mod") else ""
+            mods = []  # (name, folder, enabled), lowest priority first
+            for n in ml.allModsByProfilePriority():
+                mod = ml.getMod(n)
+                if mod is None or mod.isSeparator() or mod.isOverwrite() or mod.isBackup() or mod.isForeign():
+                    continue
+                mods.append((n, mod.absolutePath(), _flag(ml.state(n), mobase.ModState.ACTIVE)))
+            vin = self._vfs_input()
+            plugins = {p: pl.state(p) == mobase.PluginState.ACTIVE for p in pl.pluginNames()}
+            return {"only": only, "mods": mods, "data_dir": vin.data_dir, "ini": vin.game_ini, "plugins": plugins,
+                    "active": list(vin.plugins)}
+
+        st = self.invoke(collect, 60)
+        ini_archives = vfs.game_archives(st["ini"])
+        found: list[tuple[str, str, str, bool]] = []  # (archive, mod, path, enabled), lowest priority first
+        sources = [("(game Data folder)", st["data_dir"], True)] + st["mods"]
+        for mod, folder, enabled in sources:
+            try:
+                names = sorted(f for f in os.listdir(folder) if f.lower().endswith(".bsa"))
+            except OSError:
+                continue
+            found += [(n, mod, os.path.join(folder, n), enabled) for n in names]
+        winner: dict[str, str] = {}
+        for archive, mod, _, enabled in found:
+            if enabled:
+                winner[archive.lower()] = mod  # the higher mod's copy wins, as in MO2's virtual Data folder
+
+        rows, problems, damaged_total = [], [], 0
+        for archive, mod, path, enabled in found:
+            if st["only"] and mod != st["only"]:
+                continue
+            if not enabled and not include_disabled and not st["only"]:
+                continue  # a mod named with 'mod' is checked even when it is disabled
+            row: dict[str, Any] = {"archive": archive, "mod": mod}
+            wins = enabled and winner.get(archive.lower()) == mod
+            if enabled and not wins:
+                row["status"] = f"overridden by {winner[archive.lower()]}"
+                problems.append({**row, "problem": f"{row['status']} (same archive name; only one copy is used)"})
+                rows.append(row)
+                continue
+            try:
+                result = archives.check(path, deep)
+            except Exception as e:  # noqa: BLE001 — one archive must never stop the report
+                result = {"files": 0, "bytes": 0, "version": 0, "damaged": [], "damaged_count": 0,
+                          "problems": [f"unreadable: {type(e).__name__}"]}
+            row.update(files=result["files"], bytes=result["bytes"], version=result["version"])
+            issues = list(result["problems"])
+            if result["damaged"]:
+                row["damaged"] = result["damaged"]
+                damaged_total += result["damaged_count"]
+            if not enabled:
+                row["status"] = "mod disabled"
+            else:
+                row["loaded_by"] = archives.loaded_by(archive, st["active"], ini_archives)
+                if not row["loaded_by"]:
+                    issues.append(f"not loaded: {archives.unloaded_reason(archive, st['plugins'])}")
+            if issues:
+                problems.append({"archive": archive, "mod": mod, "problem": "; ".join(issues),
+                                 **({"damaged": result["damaged"]} if result["damaged"] else {})})
+            rows.append(row)
+        out: dict[str, Any] = {
+            "summary": {"archives": len(rows), "problems": len(problems),
+                        "loaded": sum(1 for r in rows if r.get("loaded_by")),
+                        "gigabytes": round(sum(r.get("bytes", 0) for r in rows) / 2 ** 30, 2),
+                        "deep": deep, **({"damaged_files": damaged_total} if deep else {})},
+            "problems": problems,
+            "note": ("Quick check: header, index and that every file lies inside the archive. deep: true also unpacks "
+                     "every file (slow: use mod to check one mod)." if not deep else
+                     "Deep check: every compressed file was unpacked and its size checked (uncompressed files "
+                     "can only be checked to lie inside the archive)."),
+        }
+        if args.get("full"):
+            out["archives"] = rows
+        return out
 
     def compare_mods(self, args: dict[str, Any]) -> Any:
         """Two installed mods side by side, as if the new one took the old one's place (see modcompare.py)."""
@@ -3319,6 +3404,13 @@ class Mo2Tools:
                                                      "loot", "skse"]},
                   "name": s, "lines": {"type": "integer"}, "contains": s, "problems_only": b, "session": b},
                  self.read_log, main_thread=False),
+            Tool("check_archives", "Every BSA archive in the enabled mods and the game's Data folder: can it be read, is it an "
+                 "LE archive (version 104, which Skyrim SE can't use), does anything load it (an active plugin of the same "
+                 "name, '<name> - Textures.bsa' included, or the game INI), is its plugin disabled, is the same archive "
+                 "name in two mods (the higher one wins). deep: also unpack every file (needs mod: one mod at a time). "
+                 "include_disabled: also disabled mods. full: every archive with its files, size and loader. Reads only.",
+                 {"deep": b, "mod": s, "include_disabled": b, "full": b}, self.check_archives, main_thread=False,
+                 timeout=900),
             Tool("compare_mods", "Compare two installed mods before swapping one for the other (an update installed under "
                  "another name, or a mod that replaces another): content kinds (new ones first), files (also inside BSAs) and "
                  "which other mods they win or lose against, plugins and records (overrides by FormID, own records by "

@@ -1119,6 +1119,49 @@ def modcompare_scripts_pure():
     check("save use: the examples are cut to the limit, the count is not",
           mc.save_use(["A_Script", "C_Gone"], ["a_script", "c_gone"], limit=1) == {"uses": 2, "examples": ["a_script"]})
 
+def archives_pure():
+    """check_archives: one BSA at a time, and which plugin loads it."""
+    from mo2_mcp import archives as ar, bsa as bs
+    from fixtures import make_bsa
+    d_ = tempfile.mkdtemp(); P_ = lambda n: os.path.join(d_, n)
+    files_ = {"textures\\a\\one.dds": b"A" * 300, "meshes\\b\\two.nif": b"B" * 200}
+    good_ = ar.check(make_bsa(P_("Good.bsa"), files_, compress=True) or P_("Good.bsa"))
+    check("archives: a good SE archive has no problems; counts right", good_["problems"] == [] and good_["files"] == 2
+          and good_["version"] == 105 and good_["bytes"] > 0)
+    make_bsa(P_("Old.bsa"), files_, version=104)
+    check("archives: an LE archive (version 104) is a problem", any("LE archive" in x for x in ar.check(P_("Old.bsa"))["problems"]))
+    raw_ = open(P_("Good.bsa"), "rb").read(); open(P_("Cut.bsa"), "wb").write(raw_[:len(raw_) // 2])
+    check("archives: a truncated archive is unreadable", any(x.startswith("unreadable") for x in ar.check(P_("Cut.bsa"))["problems"]))
+    e_ = next(x for x in bs.read_index(P_("Good.bsa")) if x.path.endswith("one.dds"))
+    bad_ = bytearray(raw_); bad_[e_.offset + 8:e_.offset + 16] = b"\xff" * 8; open(P_("Bad.bsa"), "wb").write(bytes(bad_))
+    quick_, deep_ = ar.check(P_("Bad.bsa")), ar.check(P_("Bad.bsa"), deep=True)
+    check("archives: a damaged compressed file is found only by the deep check",
+          quick_["problems"] == [] and deep_["damaged"] == ["textures\\a\\one.dds"] and any("1 damaged" in x for x in deep_["problems"]))
+    import struct as st_
+    emb_ = bytearray(open(make_bsa(P_("Emb.bsa"), {"textures\\a\\one.dds": b"Z" * 50}) or P_("Emb.bsa"), "rb").read())
+    fl_ = st_.unpack_from("<I", emb_, 12)[0]; st_.pack_into("<I", emb_, 12, fl_ | 0x100)  # embedded names
+    ee_ = bs.read_index(P_("Emb.bsa"))[0]
+    rec_ = emb_.find(st_.pack("<II", ee_.size, ee_.offset)); st_.pack_into("<I", emb_, rec_, 0)  # a record of size 0
+    open(P_("Emb.bsa"), "wb").write(bytes(emb_))
+    try:
+        emb_res_ = ar.check(P_("Emb.bsa"), deep=True); emb_err_ = ""
+    except Exception as ex_:
+        emb_res_, emb_err_ = {}, repr(ex_)
+    check("archives: a damaged entry that makes the reader raise is counted as damaged, not a crash",
+          not emb_err_ and emb_res_.get("damaged_count") == 1)
+    check("archives: an unreadable archive's error names no folder",
+          ar.check(P_("Missing.bsa"))["problems"] == ["unreadable: No such file or directory"])
+    check("archives: a plugin whose own name ends in ' - Textures' loads its archives",
+          ar.loaded_by("Foo - Textures.bsa", ["Foo - Textures.esp"], []) == "Foo - Textures.esp"
+          and ar.loaded_by("Foo - Textures - Textures.bsa", ["Foo - Textures.esp"], []) == "Foo - Textures.esp")
+    act_ = ["Skyrim.esm", "Mod.esp", "Other.esm"]
+    check("archives: which plugin or the INI loads an archive",
+          ar.loaded_by("mod.bsa", act_, []) == "Mod.esp" and ar.loaded_by("Mod - Textures.bsa", act_, []) == "Mod.esp"
+          and ar.loaded_by("Skyrim - Misc.bsa", act_, ["Skyrim - Misc.bsa"]) == "game INI" and ar.loaded_by("Lost.bsa", act_, []) == "")
+    check("archives: why an archive isn't loaded",
+          ar.unloaded_reason("Off - Textures.bsa", {"Off.esp": False}) == "its plugin Off.esp is disabled"
+          and ar.unloaded_reason("Lost.bsa", {}) == "no plugin named Lost.esp/.esm/.esl")
+
 def activity_pure():
     """The record behind the status light: no Qt, no MO2."""
     from mo2_mcp.activity import Activity, summarize_args, summarize_result
@@ -1247,6 +1290,7 @@ def client():
         modcompare_files_pure()
         modcompare_records_pure()
         modcompare_scripts_pure()
+        archives_pure()
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
@@ -1263,7 +1307,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 48 tools", len(names)==48 and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 49 tools", len(names)==49 and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -2803,6 +2847,54 @@ def client():
         org.pl.order.remove("ccTest.esl"); del org.pl.st["ccTest.esl"]
         org.pl.order.remove("Assets.esp"); del org.pl.st["Assets.esp"]; del org.plugin_files["Skyrim.esm"]
         org.pl.order.remove("Bwin.esp"); del org.pl.st["Bwin.esp"]
+        # -- check_archives --
+        from fixtures import make_bsa as ab_
+        from mo2_mcp import bsa as abs_
+        aroot_ = os.path.join(tmp, "mods"); afiles_ = {"textures\\arc\\one.dds": b"A" * 300}
+        def amod_(mod, archive, version=105, compress=True):
+            os.makedirs(os.path.join(aroot_, mod), exist_ok=True)
+            return ab_(os.path.join(aroot_, mod, archive), afiles_, compress=compress, version=version) or os.path.join(aroot_, mod, archive)
+        amod_("Arc A", "ArcA.bsa"); amod_("Arc LE", "ArcLE.bsa", version=104, compress=False); amod_("Arc Lost", "Lost.bsa")
+        amod_("Arc Off", "ArcOff - Textures.bsa"); amod_("Arc Dup1", "Dup.bsa"); amod_("Arc Dup2", "Dup.bsa")
+        araw_ = open(os.path.join(aroot_, "Arc A", "ArcA.bsa"), "rb").read(); ae_ = abs_.read_index(os.path.join(aroot_, "Arc A", "ArcA.bsa"))[0]
+        abad_ = bytearray(araw_); abad_[ae_.offset + 8:ae_.offset + 16] = b"\xff" * 8
+        open(os.path.join(aroot_, "Arc A", "ArcA.bsa"), "wb").write(bytes(abad_))
+        amods_ = ["Arc A", "Arc LE", "Arc Lost", "Arc Off", "Arc Dup1", "Arc Dup2"]
+        for n_ in amods_:
+            org.ml.order.append(n_); org.ml.mods[n_] = Mod(n_, os.path.join(aroot_, n_)); org.ml.active.add(n_)
+        for pn_, on_ in (("ArcA.esp", True), ("ArcLE.esp", True), ("ArcOff.esp", False), ("Dup.esp", True)):
+            org.pl.order.append(pn_); org.pl.st[pn_] = mobase.PluginState.ACTIVE if on_ else mobase.PluginState.INACTIVE
+        try:
+            e,t = call("check_archives"); r = json.loads(t) if not e else {}
+            if e: print("check_archives error:", t)
+            pr_ = {(x["archive"], x["mod"]): x["problem"] for x in r.get("problems", [])}
+            check("check_archives: an LE archive, an archive nothing loads, one whose plugin is off, an overridden copy",
+                  not e and "LE archive" in pr_.get(("ArcLE.bsa", "Arc LE"), "")
+                  and "no plugin named Lost.esp" in pr_.get(("Lost.bsa", "Arc Lost"), "")
+                  and "ArcOff.esp is disabled" in pr_.get(("ArcOff - Textures.bsa", "Arc Off"), "")
+                  and "overridden by Arc Dup2" in pr_.get(("Dup.bsa", "Arc Dup1"), "")
+                  and ("Dup.bsa", "Arc Dup2") not in pr_ and ("ArcA.bsa", "Arc A") not in pr_
+                  and r["summary"]["archives"] >= 6)
+            e,t = call("check_archives", {"deep": True, "mod": "Arc A"}); rd_ = json.loads(t) if not e else {}
+            check("check_archives: the deep check finds a damaged file the quick one doesn't; mod filter",
+                  not e and rd_["summary"]["archives"] == 1 and "1 damaged" in rd_["problems"][0]["problem"]
+                  and rd_["problems"][0]["damaged"] == ["textures\\arc\\one.dds"])
+            e,t = call("check_archives", {"deep": True})
+            check("check_archives: a deep run needs one mod", e and "mod" in t)
+            org.ml.active.discard("Arc LE")
+            e,t = call("check_archives", {"mod": "Arc LE"}); rl_ = json.loads(t) if not e else {}
+            check("check_archives: a named disabled mod is still checked, and the answer says it's disabled",
+                  not e and rl_["summary"]["archives"] == 1 and "LE archive" in rl_["problems"][0]["problem"])
+            org.ml.active.add("Arc LE")
+            e,t = call("check_archives", {"mod": "Arc A", "full": True}); rf_ = json.loads(t) if not e else {}
+            check("check_archives: full lists every archive with its loader",
+                  not e and rf_["archives"][0]["archive"] == "ArcA.bsa" and rf_["archives"][0]["loaded_by"] == "ArcA.esp"
+                  and rf_["archives"][0]["files"] == 1)
+        finally:
+            for n_ in amods_:
+                org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
+            for pn_ in ("ArcA.esp", "ArcLE.esp", "ArcOff.esp", "Dup.esp"):
+                org.pl.order.remove(pn_); del org.pl.st[pn_]
         # -- compare_mods --
         from fixtures import make_plugin as cmp_mp, make_pex as cmp_pex, make_bsa as cmp_bsa, make_skse_dll as cmp_dll, make_hkx as cmp_hkx
         from mo2_mcp import skseinfo as cmp_si
@@ -2884,7 +2976,7 @@ def client():
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             for pn_ in ("CmpBase.esm", "CmpOld.esp", "CmpPatch.esp"):
                 org.pl.order.remove(pn_); del org.pl.st[pn_]; del org.plugin_files[pn_]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==48)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==49)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

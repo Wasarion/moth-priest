@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.32.0
+
+- New tool **`check_archives`** (49 tools; idea from Spooky's AutoMod Toolkit's `archive validate`, no code taken): every BSA in the enabled mods and the game's Data folder (`include_disabled` adds disabled mods, `mod` checks one). Quick check: header and index readable, every file inside the archive, LE archives (version 104) flagged. `deep: true` (with `mod`: one mod at a time, as unpacking takes about a minute per GB) also unpacks every compressed file and lists damaged ones; a named disabled mod is checked too. Loading: which active plugin (`<name>.bsa`, `<name> - Textures.bsa`) or the game INI loads each archive; archives nothing loads, with the reason (no such plugin, or its plugin is disabled); the same archive name in two mods (the higher one wins, the other is reported as overridden). `full: true` lists every archive with files, size and loader. New module `archives.py`.
+
 ## 0.31.1
 
 Found in the first live run of `compare_mods` (VSO against UOSC, 24 Nov):
