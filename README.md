@@ -1,4 +1,6 @@
-# mo2-mcp
+<p align="center"><img src="docs/img/emblem.svg" width="200" alt="mo2-mcp emblem: an enchanted Nordic sword in the snow under an aurora"></p>
+
+<h1 align="center">mo2-mcp</h1>
 
 **Let your AI assistant work together with you in Mod Organizer 2 when modding Skyrim Special Edition.**
 
