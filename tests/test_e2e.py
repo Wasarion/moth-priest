@@ -1106,12 +1106,18 @@ def modcompare_scripts_pure():
            {"added": [], "removed": [], "changed": ["Q1"]}, {"QUST"}, 3)
     signs_ = mc.new_game_signs(rd_, sc_, [{"plugin": "Patch.esp", "missing_masters": [], "broken_overrides": 1, "examples": ["OwnMove"]}])
     names_ = [x["sign"] for x in signs_]
-    check("new-game signs: removed and renumbered records, removed masters, removed scripts and properties, quests, broken patches",
-          names_ == ["records removed", "records renumbered", "masters removed", "scripts removed", "script properties or states removed",
+    check("new-game signs: removed and renumbered records, removed scripts and properties, quests, broken patches (masters "
+          "removed is a compatibility fact, not a sign)",
+          names_ == ["records removed", "records renumbered", "scripts removed", "script properties or states removed",
                      "quests changed", "patches broken"]
           and all(x["why"] and x["examples"] for x in signs_))
+    signs2_ = mc.new_game_signs(rd_, sc_, [], still_provided={"c_gone"})
+    check("new-game signs: a removed script that the game or another mod still provides is no sign",
+          "scripts removed" not in [x["sign"] for x in signs2_])
     su_ = mc.save_use(["A_Script", "Other", "C_Gone"], ["a_script", "c_gone", "d_same"])
     check("save use: the old mod's scripts that the save knows", su_ == {"uses": 2, "examples": ["a_script", "c_gone"]})
+    check("save use: the examples are cut to the limit, the count is not",
+          mc.save_use(["A_Script", "C_Gone"], ["a_script", "c_gone"], limit=1) == {"uses": 2, "examples": ["a_script"]})
 
 def activity_pure():
     """The record behind the status light: no Qt, no MO2."""

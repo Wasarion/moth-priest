@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.31.1
+
+Found in the first live run of `compare_mods` (VSO against UOSC, 24 Nov):
+
+- `newest_save` listed every script name the save shares with the old mod (321 of them); the list is now cut to `limit` like the others, and `uses` still counts them all.
+- "scripts removed" is only a new-game sign when nothing provides the script any more: a script the mod stops shipping but the game or another mod still has (vanilla scripts in a script-optimisation mod) isn't orphaned in a save.
+- "masters removed" is no longer a new-game sign: it stays in `plugins.headers` as a compatibility fact. A plugin that drops a master it only overrode records from harms no save.
+
 ## 0.31.0
 
 - New tool **`compare_mods`** (48 tools): two installed mods side by side before swapping one for the other — an update installed under another name, or a mod that replaces another (idea from Spooky's AutoMod Toolkit's `archive diff`; no code taken). One report, read-only:

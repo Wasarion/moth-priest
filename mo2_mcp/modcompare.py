@@ -396,9 +396,11 @@ def compare_scripts(old: dict[str, bytes], new: dict[str, bytes]) -> dict[str, A
     return out
 
 
-def new_game_signs(diff: RecordDiff, scripts: dict[str, Any], dependents: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def new_game_signs(diff: RecordDiff, scripts: dict[str, Any], dependents: list[dict[str, Any]],
+                   still_provided: set[str] | frozenset[str] = frozenset()) -> list[dict[str, Any]]:
     """Warning signs that swapping the mod on an existing save could break it. Signs, not verdicts: the author's
-    notes decide."""
+    notes decide. still_provided: lower-case script names the game or another mod still provides (a script the mod
+    stops shipping but the game still has is not removed for a save)."""
     signs: list[dict[str, Any]] = []
 
     def add(sign: str, why: str, examples: list[str]) -> None:
@@ -409,10 +411,8 @@ def new_game_signs(diff: RecordDiff, scripts: dict[str, Any], dependents: list[d
         [x["editor_id"] or x["form_id"] for x in diff.own_removed])
     add("records renumbered", "Same record, new FormID (often after compacting for ESL): saves still point at the old "
         "FormID.", [f"{x['editor_id']} ({x['old']} → {x['new']})" for x in diff.renumbered])
-    add("masters removed", "A master the old version needed is gone from the new one.",
-        [m for h in diff.headers for m in h["masters_removed"]])
-    add("scripts removed", "Saves keep running script instances; a removed script leaves orphaned data.",
-        list(scripts.get("removed", [])))
+    add("scripts removed", "Saves keep running script instances; a script nothing provides any more leaves orphaned "
+        "data.", [x for x in scripts.get("removed", []) if x not in still_provided])
     add("script properties or states removed", "Saved script data no longer fits the script.",
         [f"{c['script']}: {', '.join(c['properties_removed'] + [f'state {s}' for s in c['states_removed']])}"
          for c in scripts.get("changed", []) if c["properties_removed"] or c["states_removed"]])
@@ -424,11 +424,11 @@ def new_game_signs(diff: RecordDiff, scripts: dict[str, Any], dependents: list[d
     return signs
 
 
-def save_use(save_scripts: Iterable[str], old_scripts: Iterable[str]) -> dict[str, Any]:
-    """How many of the old mod's scripts the save knows (its Papyrus script table)."""
+def save_use(save_scripts: Iterable[str], old_scripts: Iterable[str], limit: int | None = None) -> dict[str, Any]:
+    """How many of the old mod's scripts the save knows (its Papyrus script table); examples cut to limit."""
     known = {s.lower() for s in save_scripts}
     used = sorted(s for s in {x.lower() for x in old_scripts} if s in known)
-    return {"uses": len(used), "examples": used}
+    return {"uses": len(used), "examples": used if limit is None else used[:limit]}
 
 
 def _source_index(scan: records.Scanner, src: records.Source) -> int:

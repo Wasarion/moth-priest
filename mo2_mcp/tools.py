@@ -1580,7 +1580,7 @@ class Mo2Tools:
         else:
             try:
                 names = saves.papyrus(found[1].papyrus).scripts if found[1].papyrus else []
-                newest = {"save": found[0], **modcompare.save_use(names, old_pex)}
+                newest = {"save": found[0], **modcompare.save_use(names, old_pex, limit)}
             except saves.SaveError as e:
                 newest = {"save": found[0], "note": f"its script data could not be read: {e}"}
 
@@ -1592,7 +1592,9 @@ class Mo2Tools:
             why = [f"file: {p}" for p in file_runs.get(tool, [])] + [f"records: {t}" for t in rec_runs.get(tool, [])]
             reruns[tool] = {"rerun": bool(why), "why": cut(why)}
 
-        signs = modcompare.new_game_signs(rdiff, scripts_diff, deps)
+        # scripts the old mod ships that the game or another mod still provides after the swap
+        still = {k.rsplit("\\", 1)[-1][:-4] for k in index.files if k.startswith("scripts\\") and k.endswith(".pex")}
+        signs = modcompare.new_game_signs(rdiff, scripts_diff, deps, still)
         roots = [st["old_dir"], st["new_dir"], vin.data_dir, os.path.dirname(st["old_dir"])]
         for u in unreadable:
             u["error"] = modcompare.scrub(u["error"], roots)
