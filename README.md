@@ -24,7 +24,7 @@ The assistant reads and changes MO2 through MO2's own plugin interface, so every
 
 No extra software is needed: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows.
 
-> Status: v0.29.1, a personal learning project. Every tool except `fomod`, `wait_for_install` and `install_mod`'s new FOMOD path (new in 0.29.0), and the automatic backup before changes, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. Feedback and pull requests welcome.
+> Status: v0.29.1, a personal learning project. Every tool, including FOMOD installs, and the automatic backup before changes, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. Feedback and pull requests welcome.
 
 ## How it works
 
@@ -134,7 +134,7 @@ QT_QPA_PLATFORM=offscreen python tests/test_e2e.py   # end-to-end test against a
 
 The test starts the real plugin and HTTP server against a fake organizer (`tests/mobase.py` is a tiny runtime stand-in for `mobase`) and exercises every tool over HTTP.
 
-Every tool has also run against a live MO2 2.5.2 with Skyrim SE 1.7.104; the results are in [issue #6](https://github.com/Wasarion/mo2-mcp/issues/6). Not tried live yet: `fomod` driving a FOMOD installer.
+Every tool has also run against a live MO2 2.5.2 with Skyrim SE 1.7.104; the results are in [issue #6](https://github.com/Wasarion/mo2-mcp/issues/6). `fomod` drove a 3-page FOMOD installer (AI Overhaul) live on 24 Nov 2026.
 
 ## Limits
 
