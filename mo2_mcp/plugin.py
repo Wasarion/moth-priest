@@ -16,8 +16,9 @@ import mobase
 from PyQt6.QtCore import QCoreApplication
 from PyQt6.QtWidgets import QMainWindow, QMessageBox
 
+from .activity import Activity
 from .invoker import MainThreadInvoker
-from . import dialogs, fomod
+from . import dialogs, fomod, statusui
 from .mcp import McpServer, Tool, ToolError
 from .procs import RunTracker
 from .tools import Mo2Tools, PLUGIN_NAME
@@ -25,7 +26,7 @@ from .tools import Mo2Tools, PLUGIN_NAME
 # MO2's log handler prints the raw message without %-formatting, so log with f-strings.
 log = logging.getLogger("mo2_mcp")
 
-VERSION = "0.29.1"
+VERSION = "0.30.0"
 HERE = Path(__file__).resolve().parent
 CONNECTION_FILE = HERE / "connection.json"   # port + token, read by bridge.ps1
 TOOLS_CACHE = HERE / "tools.json"            # tool list for the bridge while MO2 is closed
@@ -43,6 +44,7 @@ INSTRUCTIONS = """Controls the user's running Mod Organizer 2 instance.
 - After xEdit, DynDOLOD, Nemesis/Pandora etc. write output, refresh (wait_for_run does it for you)."""
 
 
+CONFIRM_TITLE = "Claude – install mod?"  # the Yes/No box install_mod shows
 DIALOG_CHECK_TIMEOUT = 60.0  # seconds to wait for MO2's thread before a change (it can be busy: profile switch, refresh)
 
 
@@ -60,6 +62,8 @@ class McpPlugin(mobase.IPlugin):
         self._invoker: MainThreadInvoker | None = None
         self._runs = RunTracker()
         self._tools: Mo2Tools | None = None
+        self._activity = Activity()  # every tool call, for the status light and the Claude tab
+        self._status: statusui.StatusUi | None = None
 
     # -- IPlugin -----------------------------------------------------------------
     def name(self) -> str:
@@ -92,18 +96,39 @@ class McpPlugin(mobase.IPlugin):
             self.start()
         except OSError as e:
             log.error(f"Claude MCP: could not start server: {e}")
+            self._activity.server_error = f"port {self._port()} in use" if getattr(e, "errno", None) in (98, 10048) else str(e)
         return True
 
     # -- server ------------------------------------------------------------------
     def _on_ui(self, window: QMainWindow) -> None:
         self._main_window = window
+        try:
+            self._status = statusui.StatusUi(window, self._activity, self._waits, VERSION, self._port())
+        except Exception as e:  # noqa: BLE001 — the light is a nicety; the tools must keep working
+            log.error(f"Claude MCP: status light not shown: {e}")
+
+    def _waits(self) -> tuple[str, str]:
+        """For the light: (what waits for the user, what Claude has running). GUI thread."""
+        busy = self._runs.active()
+        running = busy[0].title if busy else ""
+        title = dialogs.open_dialog()
+        if title == CONFIRM_TITLE:
+            return "install question", running
+        install = self._tools.installs.running() if self._tools is not None else None
+        if install is None:
+            return "", running
+        if fomod.find() is not None:
+            return "FOMOD installer", running
+        if title and not fomod.progress_open():  # e.g. MO2's name or merge question
+            return f"\"{title}\" window", running
+        return "", running or f"install of {os.path.basename(install.archive)}"  # extracting or copying files
 
     def _confirm_install(self, archive: str, name: str) -> bool:
         text = f"Claude wants to install:\n\n{os.path.basename(archive)}"
         if name:
             text += f"\n\nas \"{name}\""
         answer = QMessageBox.question(
-            self._main_window, "Claude – install mod?", text,
+            self._main_window, CONFIRM_TITLE, text,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -154,12 +179,15 @@ class McpPlugin(mobase.IPlugin):
         self._tools = tools
         extra = self._organizer.pluginSetting(self.name(), "extra_instructions")
         instructions = INSTRUCTIONS + (f"\n{extra.strip()}" if isinstance(extra, str) and extra.strip() else "")
-        return McpServer("mo2", VERSION, tools.tools(), instructions, self._execute)
+        return McpServer("mo2", VERSION, tools.tools(), instructions, self._execute, activity=self._activity)
 
-    def start(self) -> None:
+    def _port(self) -> int:
         assert self._organizer is not None
         setting = self._organizer.pluginSetting(self.name(), "port")
-        port = int(setting) if isinstance(setting, (int, str)) and str(setting).isdigit() else 52525
+        return int(setting) if isinstance(setting, (int, str)) and str(setting).isdigit() else 52525
+
+    def start(self) -> None:
+        port = self._port()
         server = self.build_server()
         token = _load_or_create_token()
         self._httpd = ThreadingHTTPServer(("127.0.0.1", port), _make_handler(server, token, port))

@@ -24,7 +24,7 @@ The assistant reads and changes MO2 through MO2's own plugin interface, so every
 
 No extra software is needed: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows.
 
-> Status: v0.29.1, a personal learning project. Every tool, including FOMOD installs, and the automatic backup before changes, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. Feedback and pull requests welcome.
+> Status: v0.30.0, a personal learning project. Every tool, including FOMOD installs, and the automatic backup before changes, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. Feedback and pull requests welcome.
 
 ## How it works
 
@@ -35,6 +35,20 @@ AI client ⇄ (stdio) ⇄ bridge.ps1 ⇄ (HTTP, 127.0.0.1 + token) ⇄ mo2_mcp p
 - The plugin starts a small HTTP server bound to `127.0.0.1` only. Every request must carry a random token that the plugin writes to `connection.json` in its own folder.
 - MO2's plugin API is not thread-safe, so every call is handed to MO2's GUI thread and runs exactly as if you had clicked it.
 - `bridge.ps1` is what your MCP client starts. It forwards each JSON-RPC message to the plugin. When MO2 is closed it answers by itself, so the client keeps the tools listed and simply gets "MO2 is not running" until you start it.
+
+### Status light
+
+A light in MO2's status bar (bottom right; View → Status bar if you've hidden it) shows what the AI is doing:
+
+| Light | Means |
+|---|---|
+| grey | "not connected yet": the server is up, no tool call so far |
+| green | "idle" |
+| blue | "working – <tool> (n s)", or "running …" while a program the AI started runs or MO2 unpacks an install |
+| amber | "waiting for you": the install question, a FOMOD installer or another MO2 question during an install is open (shown even while a call runs) |
+| red | "last call failed – <tool>" (until a call works again), or "server off" when the plugin couldn't start |
+
+Click it to show or hide the **Claude** tab next to MO2's Log tab: one line per tool call with the time, the tool, a short summary of what it was asked, ✓ or ✗ with the result or error, how long it took, and the backup it made. Refusals and bad arguments are listed too. The last 200 calls are kept, only while MO2 runs; token and key values are never shown. The light only shows status: to steer or stop the AI, tell it in chat.
 
 ## Tools
 

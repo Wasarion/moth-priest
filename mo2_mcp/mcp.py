@@ -10,6 +10,8 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from .activity import Activity
+
 log = logging.getLogger("mo2_mcp")
 
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -106,12 +108,14 @@ class McpServer:
         tools: list[Tool],
         instructions: str = "",
         executor: Callable[[Tool, dict[str, Any]], Any] | None = None,
+        activity: Activity | None = None,
     ):
         self.name = name
         self.version = version
         self.instructions = instructions
         self.tools = {t.name: t for t in tools}
         self.executor = executor or (lambda tool, args: tool.handler(args))
+        self.activity = activity  # records every call for the status light
 
     def tool_list(self) -> list[dict[str, Any]]:
         return [t.schema() for t in self.tools.values()]
@@ -178,22 +182,35 @@ class McpServer:
         if tool is None:
             raise RpcError(INVALID_PARAMS, f"Unknown tool: {name}")
         args = params.get("arguments") or {}
+        call_id = self.activity.start(tool.name, args if isinstance(args, dict) else {}) if self.activity else 0
+        ok, result = False, "the call stopped unexpectedly"
+        try:
+            ok, result, reply = self._run_tool(tool, args)
+            return reply
+        finally:  # also when something unexpected escapes, so the light never stays on "working"
+            if self.activity:
+                self.activity.finish(call_id, ok, result)
+
+    def _run_tool(self, tool: Tool, args: Any) -> tuple[bool, Any, dict[str, Any]]:
+        """(ok, the value or the error text, the MCP reply)."""
+        def failed(text: str) -> tuple[bool, Any, dict[str, Any]]:
+            return False, text, {"content": [{"type": "text", "text": text}], "isError": True}
         try:
             if not isinstance(args, dict):
                 raise RpcError(INVALID_PARAMS, "arguments must be an object")
             _check_args(tool, args)
         except RpcError as e:
             # Bad arguments are a tool error the model can see and fix, not a protocol error.
-            return {"content": [{"type": "text", "text": str(e)}], "isError": True}
+            return failed(str(e))
         try:
             value = self.executor(tool, args)
         except ToolError as e:
-            return {"content": [{"type": "text", "text": str(e)}], "isError": True}
+            return failed(str(e))
         except Exception as e:  # noqa: BLE001
             log.exception(f"tool {tool.name} failed")
-            return {"content": [{"type": "text", "text": f"{type(e).__name__}: {e}"}], "isError": True}
+            return failed(f"{type(e).__name__}: {e}")
         text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=1)
-        return {"content": [{"type": "text", "text": text}], "isError": False}
+        return True, value, {"content": [{"type": "text", "text": text}], "isError": False}
 
 
 def _error(msg_id: Any, code: int, message: str) -> dict[str, Any]:

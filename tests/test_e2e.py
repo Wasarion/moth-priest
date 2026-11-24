@@ -875,9 +875,106 @@ def pure_tests():
     check("assets damaged record: run goes on, plugin reported", any(a.path == "meshes\\fine.nif" for a in asks_b)
           and errors == {"Bad.esp": 1})
 
+def activity_pure():
+    """The record behind the status light: no Qt, no MO2."""
+    from mo2_mcp.activity import Activity, summarize_args, summarize_result
+    a = Activity()
+    check("light: grey before any call", a.light() == ("grey", "Claude: not connected yet"))
+    i = a.start("set_mods_enabled", {"names": ["A", "B", "C"], "enabled": True})
+    col, txt = a.light(now=a.recent()[0].started + 2)
+    check("light: blue while a call runs, with its tool and seconds",
+          col == "blue" and "working – set_mods_enabled (2 s)" in txt)
+    a.finish(i, True, {"changed": 3, "_backup": "2026-11-24 183000 set_mods_enabled"})
+    c = a.recent()[0]
+    check("light: green after it; backup and result summary kept",
+          a.light()[0] == "green" and c.backup == "2026-11-24 183000 set_mods_enabled" and "changed: 3" in c.result
+          and c.ok is True and c.finished is not None and "_backup" not in c.result)
+    a.finish(a.start("fomod", {}), False, "Unknown option 'X'")
+    check("light: red after a failed call, naming the tool", a.light() == ("red", "Claude: last call failed – fomod"))
+    check("light: amber while an install waits, over a failed call",
+          a.light(installing="FOMOD installer") == ("amber", "Claude: waiting for you – FOMOD installer"))
+    j = a.start("install_mod", {"archive": "x.7z"})
+    check("light: amber beats a running call (the install question opens inside install_mod)",
+          a.light(installing="install question")[0] == "amber")
+    a.finish(j, False, "No")
+    check("light: blue while a program Claude started runs", a.light(running="xEdit") == ("blue", "Claude: running xEdit"))
+    a.finish(a.start("get_status", {}), True, {"profile": "Step"})
+    check("light: green again after a call that works", a.light()[0] == "green")
+    a.server_error = "port 52525 in use"
+    check("light: server off beats everything", a.light(installing="x") == ("red", "Claude: server off – port 52525 in use"))
+    sa = summarize_args({"lol_token": "abc", "api_key": "x", "names": ["A", "B", "C", "D"]})
+    check("args: token and key values hidden, lists cut", "abc" not in sa and "=x" not in sa and sa.count("***") == 2
+          and "A" in sa and "+2" in sa)
+    sl = summarize_args({"archive": "y" * 300})
+    check("args: long strings cut, one short line", len(sl) <= 80 and sl.endswith("…"))
+    check("result: first line of a string", summarize_result("line1\nline2") == "line1")
+    check("result: list counted, long dict short", summarize_result([1, 2, 3]) == "3 items"
+          and len(summarize_result({"a": "z" * 200, "b": 1, "c": 2, "d": 3})) <= 80)
+    b = Activity()
+    for _ in range(250): b.finish(b.start("ping", {}), True, "ok")
+    r = b.recent()
+    check("keeps the last 200 calls", len(r) == 200 and r[0].id == 51)
+    r[0].tool = "changed"
+    check("recent() gives copies", b.recent()[0].tool == "ping")
+
+def status_ui_tests():
+    """The light and the Claude tab, on MO2's thread (call through plug._invoker.invoke)."""
+    from PyQt6.QtWidgets import QMainWindow, QStatusBar, QDockWidget, QLabel
+    from PyQt6.QtCore import Qt
+    from mo2_mcp.activity import Activity
+    from mo2_mcp.statusui import StatusUi
+    w = QMainWindow(); w.setCentralWidget(QLabel("mods")); w.setStatusBar(QStatusBar())
+    logdock = QDockWidget("Log", w); logdock.setObjectName("logDock"); logdock.setWidget(QLabel("log"))
+    w.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, logdock)
+    w.resize(800, 600); w.show(); app.processEvents()
+    a = Activity()
+    ui = StatusUi(w, a, lambda: ("", ""), "0.30.0", 52525)
+    app.processEvents()  # Qt reports tabbed docks only after its event loop has run
+    check("status ui: a light in the status bar, grey at first",
+          ui.light is not None and ui.light.objectName() == "mo2mcpStatusLight" and ui.light.text() == "Claude: not connected yet"
+          and w.statusBar().findChild(type(ui.light), "mo2mcpStatusLight") is ui.light)
+    check("status ui: the Claude tab sits with MO2's Log tab",
+          ui.dock.objectName() == "mo2mcpClaudeDock" and ui.dock.windowTitle() == "Claude"
+          and ui.dock in w.tabifiedDockWidgets(logdock))
+    a.finish(a.start("fomod", {"select": ["X"]}), False, "boom")
+    ui.update()
+    row = ui.tree.topLevelItem(0)
+    texts = [row.text(c) for c in range(ui.tree.columnCount())] if row else []
+    check("status ui: a failed call is a row with ✗ and the error; the light says so",
+          ui.tree.topLevelItemCount() == 1 and any("✗" in x and "boom" in x for x in texts) and "fomod" in texts
+          and "last call failed" in ui.light.text())
+    i = a.start("get_status", {})
+    ui.update()
+    check("status ui: a call in progress shows …", ui.tree.topLevelItemCount() == 2
+          and any("…" in ui.tree.topLevelItem(1).text(c) for c in range(ui.tree.columnCount())) and "working" in ui.light.text())
+    a.finish(i, True, {"profile": "Step"}); ui.update()
+    r2 = ui.tree.topLevelItem(1)
+    check("status ui: ...and is filled in when it finishes, still one row",
+          ui.tree.topLevelItemCount() == 2 and any("✓" in r2.text(c) and "profile: Step" in r2.text(c) for c in range(ui.tree.columnCount()))
+          and ui.light.text() == "Claude: idle")
+    for _ in range(210): a.finish(a.start("ping", {}), True, "ok")
+    ui.update()
+    check("status ui: at most 200 rows", ui.tree.topLevelItemCount() == 200)
+    ui2 = StatusUi(w, Activity(), lambda: ("FOMOD installer", ""), "0.30.0", 52525)
+    ui2.update()
+    check("status ui: waiting for an install is amber", "waiting for you – FOMOD installer" in (ui2.light.text() if ui2.light else ""))
+    ui2.dock.close(); w.removeDockWidget(ui2.dock); w.statusBar().removeWidget(ui2.light)
+    ui.light.click(); app.processEvents()
+    check("status ui: a click shows the Claude tab in front", not ui.dock.isHidden() and not ui.dock.visibleRegion().isEmpty())
+    ui.light.click(); app.processEvents()
+    check("status ui: a second click hides it", ui.dock.isHidden())
+    ui.timer.stop(); ui2.timer.stop(); w.close()
+    bare = QMainWindow()
+    ub = StatusUi(bare, Activity(), lambda: ("", ""), "0.30.0", 52525)
+    check("status ui: a window without status bar or Log tab: no light, the tab at the bottom",
+          ub.light is None and bare.dockWidgetArea(ub.dock) == Qt.DockWidgetArea.BottomDockWidgetArea
+          and bare.findChild(QStatusBar) is None)
+    ub.timer.stop()
+
 def client():
     try:
         pure_tests()
+        activity_pure()
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
@@ -896,6 +993,14 @@ def client():
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
+        la_ = plug._activity.recent()[-1]
+        check("activity: a call is recorded", la_.tool == "get_status" and la_.ok is True)
+        e,t = call("get_mod", {})
+        la_ = plug._activity.recent()[-1]
+        check("activity: bad arguments are recorded as failed, light red",
+              e and la_.tool == "get_mod" and la_.ok is False and "missing required" in la_.result
+              and plug._activity.light()[0] == "red")
+        e,t = call("get_status")
         check("get_status counts", not e and s["mods"]=={"total":4,"enabled":3,"separators":2} and s["plugins"]["enabled"]==3)
         e,t = call("list_mods", {"separator":"Fixes"}); print(t)
         check("list_mods separator filter", "SSE Engine Fixes" in t and "SKSE" not in t and "- Unused" in t)
@@ -929,7 +1034,30 @@ def client():
         e,t = call("list_profiles"); r=json.loads(t)
         check("list_profiles", not e and r["active"]=="Step" and [x["name"] for x in r["profiles"]]==["Mod Dev","Step"])
         e,t = call("switch_profile", {"name":"Mod Dev"}); check("switch before MO2's window is up refused", e and "not ready" in t)
-        plug._on_ui(win)
+        plug._invoker.invoke(lambda: status_ui_tests(), 30)
+        import mo2_mcp.statusui as SU_
+        real_ = SU_.StatusUi
+        def broken_(*a, **k): raise RuntimeError("no window today")
+        SU_.StatusUi = broken_
+        try:
+            plug._invoker.invoke(lambda: plug._on_ui(win))
+        finally:
+            SU_.StatusUi = real_
+        e,t = call("get_status")
+        check("a failing status light never stops the plugin", plug._main_window is win and not e)
+        def show_confirm_():
+            from PyQt6.QtWidgets import QDialog as QD_
+            d = QD_(); d.setWindowTitle(P.CONFIRM_TITLE); d.setModal(True); d.show(); return d
+        cq_ = plug._invoker.invoke(show_confirm_)
+        try:
+            wq_ = plug._invoker.invoke(plug._waits)
+        finally:
+            plug._invoker.invoke(lambda: (cq_.close(), cq_.deleteLater()))
+        check("status light: amber 'install question' while MO2 asks the user to confirm an install",
+              wq_ == ("install question", ""))
+        plug._invoker.invoke(lambda: plug._on_ui(win))
+        check("plugin: the status light is built, nothing waits when idle",
+              plug._status is not None and plug._status.light is None and plug._invoker.invoke(plug._waits) == ("", ""))
         e,t = call("switch_profile", {"name":"Nope"}); check("unknown profile refused", e and "Profiles: Mod Dev, Step" in t)
         e,t = call("switch_profile", {"name":"<Manage...>"}); check("<Manage...> is never picked", e and not org.manage_opened)
         e,t = call("switch_profile", {"name":"step"}); check("already active profile is a no-op", not e and "already active" in t)
@@ -1016,6 +1144,8 @@ def client():
         nbk0_ = len(os.listdir(bkroot_)); was_ = "Unused" in org.ml.active
         try:
             e,td_ = call("set_mods_enabled", {"names":["Unused"],"enabled": not was_})
+            la_ = plug._activity.recent()[-1]
+            check("activity: a refusal is recorded as failed", la_.ok is False and "A window is open" in la_.result)
             check("a change is refused while a modal MO2 window is open, naming it; nothing changed, no backup",
                   e and "Test window" in td_ and "Nothing was changed" in td_ and ("Unused" in org.ml.active) == was_
                   and len(os.listdir(bkroot_)) == nbk0_)
@@ -1273,6 +1403,20 @@ def client():
             check("install_mod comes back at the FOMOD window with page 1",
                   not e and r_.get("status") == "fomod" and r_["fomod"]["page"]["title"] == "Main"
                   and [o["name"] for o in r_["fomod"]["groups"][0]["options"]] == ["Option A", "Option B"])
+            wf_ = plug._invoker.invoke(plug._waits)
+            check("status light: amber 'FOMOD installer' while the FOMOD window waits",
+                  wf_ == ("FOMOD installer", "") and plug._activity.light(*wf_)[0] == "amber")
+            from PyQt6.QtWidgets import QProgressDialog
+            def show_progress_():
+                pd = QProgressDialog("Extracting files", "Cancel", 0, 0); pd.setWindowTitle("Extracting files")
+                pd.setModal(True); pd.show(); return pd
+            pg_ = plug._invoker.invoke(show_progress_)
+            try:
+                wp_ = plug._invoker.invoke(plug._waits)
+            finally:
+                plug._invoker.invoke(lambda: (pg_.close(), pg_.deleteLater()))
+            check("status light: blue 'install of …' while MO2 only extracts (nothing waits for the user)",
+                  wp_ == ("", "install of fomod_a.7z"))
             e,t = call("set_mods_enabled", {"names": ["Unused"], "enabled": True})
             check("other changes are refused during the install, naming it", e and "install" in t.lower() and "Nothing was changed" in t)
             e,t = call("install_mod", {"archive": "plain.7z", "name": "Second"})
@@ -1331,6 +1475,12 @@ def client():
               and org.dm.started==[(199063,1)])
         e,t = call("download_mod", {"mod_id":196070,"file_id":3,"wait_seconds":1}); d=json.loads(t)
         check("slow download keeps going", not e and d["status"]=="not finished" and "wait_for_download" in d["note"])
+        wres_ = {}
+        wt_ = threading.Thread(target=lambda: wres_.update(r=call("wait_for_download", {"download_id": d["download_id"], "timeout_seconds": 2})))
+        wt_.start(); time.sleep(0.5); lw_ = plug._activity.light()
+        wt_.join()
+        check("activity: light blue while a call runs", lw_[0] == "blue" and "working – wait_for_download" in lw_[1]
+              and plug._activity.light()[0] != "blue")
         e,t = call("wait_for_download", {"download_id":d["download_id"],"timeout_seconds":1})
         check("wait_for_download still not finished", not e and json.loads(t)["status"]=="not finished")
         e,t = call("wait_for_download", {"download_id":99}); check("wait for unknown download refused", e and "Unknown" in t)

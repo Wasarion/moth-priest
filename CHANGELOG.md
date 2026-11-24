@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.30.0
+
+- **Status light and Claude tab.** A coloured light in MO2's status bar says what the AI is doing: grey (not connected yet), green (idle), blue (working on a tool, a program it started is running, or MO2 is unpacking an install), amber (the install question, a FOMOD installer or another MO2 question during an install waits for you; shown even while a call runs), red (the last call failed, or the server couldn't start). Clicking it shows or hides a "Claude" tab next to MO2's Log tab with one line per tool call: time, tool, a short summary of the arguments, ✓/✗ with the result or error, duration and backup name. Refusals and bad arguments are listed too. The last 200 calls are kept in memory only; argument values whose name contains "token" or "key" are shown as `***`. The light and the tab are redrawn by a 500 ms timer on MO2's thread, so tool calls never wait for them, and if MO2's window has no status bar or Log tab that part is left out. Status only: there are no buttons that control the AI. New modules `activity.py` and `statusui.py`; tool count unchanged (47).
+
 ## 0.29.1
 
 - **FOMOD installs no longer freeze the plugin.** Found in the first live test of 0.29.0: while MO2's FOMOD window was open, the plugin answered nothing, not even a ping. MO2's Python bridge keeps Python's lock (the GIL) for the whole `installMod` call, so the plugin's server threads could not run. Now a timer on MO2's thread runs while `installMod` is in progress: every 50 ms it sleeps 5 ms, which gives the lock to the server threads. Calls are answered again during the install (a little slower), and the work they queue for MO2's thread runs inside the installer's own event loop. The automatic tests can only check that the timer runs during an install and stops after it: their stand-in for MO2 does not hold the lock.

@@ -1,0 +1,172 @@
+"""The status light in MO2's status bar and the "Claude" tab next to MO2's Log tab.
+
+Built on MO2's GUI thread when its window is ready, and redrawn from the Activity record by a
+500 ms timer. Nothing here calls mobase, and tool calls never wait for anything here.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Callable
+
+from PyQt6.QtCore import QPointF, Qt, QTimer
+from PyQt6.QtGui import QBrush, QColor, QIcon, QPainter, QPixmap, QRadialGradient
+from PyQt6.QtWidgets import (QDockWidget, QHeaderView, QMainWindow, QStatusBar, QToolButton, QTreeWidget,
+                             QTreeWidgetItem)
+
+from .activity import Activity, Call
+
+log = logging.getLogger("mo2_mcp")
+
+REFRESH_MS = 500
+COLOURS = {"grey": "#8a8f98", "green": "#3fb950", "blue": "#4493f8", "amber": "#e3a008", "red": "#f85149"}
+FAILED = "#f85149"
+COLUMNS = ["Time", "Tool", "Asked", "Result", "Took", "Backup"]
+DOT = 16
+
+
+def _dot(colour: str) -> QIcon:
+    """A round light with a soft glow and a highlight, like a small LED."""
+    pix = QPixmap(DOT, DOT)
+    pix.fill(Qt.GlobalColor.transparent)
+    base = QColor(COLOURS.get(colour, COLOURS["grey"]))
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    glow = QRadialGradient(QPointF(DOT / 2, DOT / 2), DOT / 2)
+    halo = QColor(base)
+    halo.setAlpha(90)
+    edge = QColor(base)
+    edge.setAlpha(0)
+    glow.setColorAt(0.55, halo)
+    glow.setColorAt(1.0, edge)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QBrush(glow))
+    painter.drawEllipse(0, 0, DOT, DOT)
+    core = QRadialGradient(QPointF(DOT * 0.42, DOT * 0.38), DOT * 0.36)
+    core.setColorAt(0.0, base.lighter(170))
+    core.setColorAt(1.0, base)
+    painter.setBrush(QBrush(core))
+    inset = DOT * 0.2
+    painter.drawEllipse(QPointF(DOT / 2, DOT / 2), DOT / 2 - inset, DOT / 2 - inset)
+    painter.end()
+    return QIcon(pix)
+
+
+class StatusUi:
+    def __init__(self, win: QMainWindow, activity: Activity, waits: Callable[[], tuple[str, str]],
+                 version: str, port: int) -> None:
+        self.win = win
+        self.activity = activity
+        self.waits = waits
+        self.version = version
+        self.port = port
+        self._rows: dict[int, QTreeWidgetItem] = {}
+        self._pending: set[int] = set()
+        self._shown: tuple[str, str] | None = None
+        self._icons: dict[str, QIcon] = {}
+        self._failed_once = False
+
+        self.dock = QDockWidget("Claude", win)
+        self.dock.setObjectName("mo2mcpClaudeDock")
+        self.tree = QTreeWidget(self.dock)
+        self.tree.setColumnCount(len(COLUMNS))
+        self.tree.setHeaderLabels(COLUMNS)
+        self.tree.setRootIsDecorated(False)
+        self.tree.setUniformRowHeights(True)
+        self.tree.setAlternatingRowColors(True)
+        header = self.tree.header()
+        if header is not None:
+            header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+            header.setStretchLastSection(True)
+        self.dock.setWidget(self.tree)
+        self._place_dock()
+
+        self.light: QToolButton | None = None
+        bar = win.findChild(QStatusBar)  # MO2's own; never create one
+        if bar is not None:
+            self.light = QToolButton(bar)
+            self.light.setObjectName("mo2mcpStatusLight")
+            self.light.setAutoRaise(True)
+            self.light.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            self.light.clicked.connect(self.toggle)
+            bar.addPermanentWidget(self.light)
+
+        self.timer = QTimer(self.dock)
+        self.timer.setInterval(REFRESH_MS)
+        self.timer.timeout.connect(self.update)
+        self.timer.start()
+        self.update()
+
+    def _place_dock(self) -> None:
+        if self.win.restoreDockWidget(self.dock):  # MO2 restored the place the user gave it last time
+            return
+        logdock = self.win.findChild(QDockWidget, "logDock")
+        area = self.win.dockWidgetArea(logdock) if logdock is not None else Qt.DockWidgetArea.BottomDockWidgetArea
+        if area == Qt.DockWidgetArea.NoDockWidgetArea:
+            area = Qt.DockWidgetArea.BottomDockWidgetArea
+        self.win.addDockWidget(area, self.dock)
+        if logdock is not None:
+            self.win.tabifyDockWidget(logdock, self.dock)
+            logdock.raise_()  # MO2's own log stays in front; the light shows our tab
+
+    def toggle(self) -> None:
+        if self.dock.isHidden() or self.dock.visibleRegion().isEmpty():
+            self.dock.show()
+            self.dock.raise_()
+        else:
+            self.dock.hide()
+
+    def update(self) -> None:
+        try:
+            self._update()
+        except Exception as e:  # noqa: BLE001 — never let a drawing problem reach MO2
+            if not self._failed_once:
+                self._failed_once = True
+                log.error(f"Claude MCP: status light not updated: {e}")
+
+    def _update(self) -> None:
+        try:
+            installing, running = self.waits()
+        except Exception:  # noqa: BLE001
+            installing, running = "", ""
+        calls = self.activity.recent()
+        if self.light is not None:
+            colour, text = self.activity.light(installing, running)
+            if (colour, text) != self._shown:
+                self._shown = (colour, text)
+                if colour not in self._icons:
+                    self._icons[colour] = _dot(colour)
+                self.light.setIcon(self._icons[colour])
+                self.light.setText(text)
+            total = calls[-1].id if calls else 0
+            self.light.setToolTip(f"Claude MCP {self.version} on 127.0.0.1:{self.port}\n"
+                                  f"{total} tool calls since MO2 started\nClick to show or hide the Claude tab")
+        self._sync_rows(calls)
+
+    def _sync_rows(self, calls: list[Call]) -> None:
+        kept = {c.id for c in calls}
+        for gone in [i for i in self._rows if i not in kept]:
+            item = self._rows.pop(gone)
+            self._pending.discard(gone)
+            self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(item))
+        added = False
+        for call in calls:
+            item = self._rows.get(call.id)
+            if item is None:
+                item = QTreeWidgetItem([call.clock, call.tool, call.asked, "…", "", ""])
+                item.setToolTip(2, call.asked)
+                self.tree.addTopLevelItem(item)
+                self._rows[call.id] = item
+                self._pending.add(call.id)
+                added = True
+            if call.id in self._pending and call.finished is not None:
+                self._pending.discard(call.id)
+                item.setText(3, ("✓ " if call.ok else "✗ ") + call.result)
+                item.setToolTip(3, call.result)
+                item.setText(4, f"{call.finished - call.started:.1f} s")
+                item.setText(5, call.backup)
+                if not call.ok:
+                    for col in range(len(COLUMNS)):
+                        item.setForeground(col, QBrush(QColor(FAILED)))
+        if added:
+            self.tree.scrollToBottom()
