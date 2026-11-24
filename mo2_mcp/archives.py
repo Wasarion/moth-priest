@@ -14,6 +14,7 @@ from . import bsa
 
 LE_VERSION = 104
 PLUGIN_EXT = (".esp", ".esm", ".esl")
+ENGINE_LOADED = {"marketplacetextures.bsa"}  # loaded by Skyrim SE itself, with no plugin and no INI entry
 TEXTURES_SUFFIX = " - textures"
 
 
@@ -62,6 +63,8 @@ def loaded_by(archive: str, active_plugins: list[str], ini_archives: list[str]) 
     low = archive.lower()
     if low in {a.lower() for a in ini_archives}:
         return "game INI"
+    if low in ENGINE_LOADED:
+        return "game engine"
     for plugin in active_plugins:
         if plugin.lower().endswith(PLUGIN_EXT) and low in _loads(plugin):
             return plugin

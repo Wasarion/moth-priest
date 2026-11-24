@@ -1158,6 +1158,8 @@ def archives_pure():
     check("archives: which plugin or the INI loads an archive",
           ar.loaded_by("mod.bsa", act_, []) == "Mod.esp" and ar.loaded_by("Mod - Textures.bsa", act_, []) == "Mod.esp"
           and ar.loaded_by("Skyrim - Misc.bsa", act_, ["Skyrim - Misc.bsa"]) == "game INI" and ar.loaded_by("Lost.bsa", act_, []) == "")
+    check("archives: MarketplaceTextures.bsa is loaded by the game engine itself (no plugin, not in the INI)",
+          ar.loaded_by("MarketplaceTextures.bsa", act_, []) == "game engine")
     check("archives: why an archive isn't loaded",
           ar.unloaded_reason("Off - Textures.bsa", {"Off.esp": False}) == "its plugin Off.esp is disabled"
           and ar.unloaded_reason("Lost.bsa", {}) == "no plugin named Lost.esp/.esm/.esl")
