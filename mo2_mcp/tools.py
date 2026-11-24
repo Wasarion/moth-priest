@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, assets, backups, crashlog, dialogs, fomod, installs, dds, interface, lol, loot, nif, outputs, patches, pex, records, saves, scripts, snapshots, swf, toollogs, vfs
+from . import animations, assets, backups, crashlog, dialogs, fomod, installs, dds, interface, lol, loot, modcompare, nif, outputs, patches, pex, records, saves, scripts, skseinfo, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -80,6 +80,21 @@ def _child_dir(path: str, *names: str) -> str | None:
             return None
         path = os.path.join(path, match)
     return path if os.path.isdir(path) else None
+
+
+def _saves_newest_first(folder: str) -> list[str]:
+    """The .ess files in a save folder, newest first."""
+    def mtime(path: str) -> float:
+        try:
+            return os.path.getmtime(path)
+        except OSError:  # the game's autosave rotation may delete it meanwhile
+            return 0.0
+
+    try:
+        found = [os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith(".ess")]
+    except OSError:
+        return []
+    return sorted(found, key=mtime, reverse=True)
 
 
 def _check_name(name: str) -> str:
@@ -570,10 +585,7 @@ class Mo2Tools:
         max_scripts = max(1, int(args.get("max_scripts") or 15))
 
         def collect() -> tuple[str, dict[str, bool], list[tuple[str, str]]]:
-            if self.org.profile().localSavesEnabled():
-                folder = os.path.join(self.org.profilePath(), "saves")
-            else:
-                folder = self.org.managedGame().savesDirectory().absolutePath()
+            folder = self._save_folder()
             pl, ml = self.org.pluginList(), self.org.modList()
             off = []  # (mod, folder) of switched-off mods: MO2 doesn't list their plugins
             for n in ml.allModsByProfilePriority():
@@ -583,20 +595,9 @@ class Mo2Tools:
             return folder, {p: pl.state(p) == mobase.PluginState.ACTIVE for p in pl.pluginNames()}, off
 
         folder, known, off_mods = self.invoke(collect, 60)
-
-        def mtime(path: str) -> float:
-            try:
-                return os.path.getmtime(path)
-            except OSError:  # the game's autosave rotation may delete it meanwhile
-                return 0.0
-
-        try:
-            found = [os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith(".ess")]
-        except OSError:
-            found = []
+        found = _saves_newest_first(folder)
         if not found:
             raise ToolError(f"No saves (.ess) in {folder}.")
-        found.sort(key=mtime, reverse=True)
         chosen = [f for f in found if wanted in os.path.basename(f).lower()] if wanted else found
         if not chosen:
             raise ToolError(f"No save whose name contains '{wanted}'. Newest: "
@@ -674,6 +675,24 @@ class Mo2Tools:
     # Data folder couldn't be read
     BASE_SCRIPTS = frozenset(["Form", "ObjectReference", "Actor", "Quest", "ReferenceAlias", "LocationAlias", "Alias",
                               "ActiveMagicEffect", "GlobalVariable", "Debug", "Game", "Utility"])
+
+    def _save_folder(self) -> str:
+        """The active profile's save folder (GUI thread)."""
+        if self.org.profile().localSavesEnabled():
+            return os.path.join(self.org.profilePath(), "saves")
+        return self.org.managedGame().savesDirectory().absolutePath()
+
+    def _newest_save(self) -> tuple[str, saves.Save] | str:
+        """The newest save of the active profile, read; or why there is none to read."""
+        folder = self.invoke(self._save_folder, 60)
+        found = _saves_newest_first(folder)
+        if not found:
+            return "no saves in the profile's save folder"
+        try:
+            with open(found[0], "rb") as f:
+                return os.path.basename(found[0]), saves.read(f.read())
+        except (OSError, saves.SaveError) as e:
+            return f"{os.path.basename(found[0])}: {e}"
 
     def _save_papyrus(self, block: bytes, max_scripts: int) -> dict[str, Any]:
         """inspect_save's papyrus section: counts, top scripts with the mod giving each .pex, orphaned scripts."""
@@ -1413,24 +1432,238 @@ class Mo2Tools:
             "note": "Loose files only, without files MO2 hides (.mohidden); BSA contents are not compared. 'data' means the game's own Data folder.",
         }
 
+    def compare_mods(self, args: dict[str, Any]) -> Any:
+        """Two installed mods side by side, as if the new one took the old one's place (see modcompare.py)."""
+        limit = None if args.get("full") else max(1, int(args.get("limit") or 20))
+
+        def cut(items: list[Any]) -> list[Any]:
+            return items if limit is None else items[:limit]
+
+        def collect() -> dict[str, Any]:
+            ml, pl = self.org.modList(), self.org.pluginList()
+            old, new = self._mod_name(str(args["old"])), self._mod_name(str(args["new"]))
+            for n in (old, new):
+                if ml.getMod(n).isSeparator():
+                    raise ToolError(f"'{n}' is a separator, not a mod.")
+            if old == new:
+                raise ToolError(f"'{old}' is the same mod twice: give the old and the new version.")
+            vfs_in = self._vfs_input()
+            active = sorted((p for p in pl.pluginNames() if pl.state(p) == mobase.PluginState.ACTIVE), key=pl.priority)
+            game = self.org.managedGame()
+            return {"old": old, "new": new,
+                    "old_dir": ml.getMod(old).absolutePath(), "new_dir": ml.getMod(new).absolutePath(),
+                    "old_enabled": _flag(ml.state(old), mobase.ModState.ACTIVE),
+                    "order": [n for n in ml.allModsByProfilePriority()], "vfs": vfs_in,
+                    "active": [(p, self.org.resolvePath(p)) for p in active],
+                    "game_version": game.gameVersion(),
+                    "skse_log": os.path.join(game.documentsDirectory().absolutePath(), "SKSE", "skse64.log")}
+
+        st = self.invoke(collect, 60)
+        unreadable: list[dict[str, str]] = []
+        old_files = modcompare.mod_files(st["old_dir"], unreadable)
+        new_files = modcompare.mod_files(st["new_dir"], unreadable)
+        diff_files = modcompare.compare_files(old_files, new_files)
+
+        # scripts (also tell whether a side has a SkyUI menu)
+        old_pex = modcompare.script_bytes(st["old_dir"], old_files, unreadable)
+        new_pex = modcompare.script_bytes(st["new_dir"], new_files, unreadable)
+
+        def has_mcm(scripts: dict[str, bytes]) -> bool:
+            for data in scripts.values():
+                try:
+                    if pex.read(data).parent == "ski_configbase":
+                        return True
+                except pex.PexError:
+                    pass
+            return False
+        scripts_diff = modcompare.compare_scripts(old_pex, new_pex)
+        old_kinds = modcompare.content_kinds(old_files, has_mcm(old_pex))
+        new_kinds = modcompare.content_kinds(new_files, has_mcm(new_pex))
+
+        # plugins of each side, and the other active plugins in load order
+        def side_plugins(folder: str) -> list[records.Source]:
+            out = []
+            for f in sorted(os.listdir(folder), key=str.lower):
+                if f.lower().endswith(modcompare.PLUGINS) and os.path.isfile(os.path.join(folder, f)):
+                    src = records.Source(f, os.path.join(folder, f), bool(OFFICIAL.match(f)))
+                    why = records.probe(src)
+                    if why:
+                        unreadable.append({"file": f, "error": why})
+                    else:
+                        out.append(src)
+            return out
+        old_srcs, new_srcs = side_plugins(st["old_dir"]), side_plugins(st["new_dir"])
+        side_names = {s.name.lower() for s in old_srcs + new_srcs}
+        others: list[records.Source] = []
+        for name, path in st["active"]:
+            if name.lower() in side_names or not path or not os.path.isfile(path):
+                continue
+            src = records.Source(name, path, bool(OFFICIAL.match(name)))
+            if records.probe(src) is None:
+                others.append(src)
+        rdiff = modcompare.compare_records(old_srcs, new_srcs)
+        deps = modcompare.dependents(rdiff, others)
+
+        # the swap: the new mod at the old mod's place, its plugins where the old ones load
+        active_names = [n for n, _ in st["active"]]
+        placed = [s_.name for s_ in new_srcs]
+        new_plugins_order, assumptions = modcompare.simulate_order(active_names, [s_.name for s_ in old_srcs], placed)
+        if not st["old_enabled"]:
+            assumptions.append("The old mod is disabled: its files are compared as if it were enabled at its place in "
+                               "the left pane.")
+        order = {n.lower(): i for i, n in enumerate(new_plugins_order)}
+        new_order = {n.lower(): order[n.lower()] for n in placed}
+        rec_conflicts = modcompare.record_conflicts(rdiff, others, order, new_order)
+
+        vin: vfs.VfsInput = st["vfs"]
+        mods = [(n, f) for n, f in vin.mods if n != st["old"] and n != st["new"]]
+        priority = {n: i for i, n in enumerate(st["order"])}
+        mods.append((st["new"], st["new_dir"]))
+        mods.sort(key=lambda m: priority.get(st["old"] if m[0] == st["new"] else m[0], -1))
+        index = vfs.build(vfs.VfsInput(mods, vin.overwrite, vin.data_dir, new_plugins_order, vin.game_ini))
+        new_plugin_names = {n.lower() for n in placed}
+
+        def new_wins(rel: str) -> tuple[bool, list[str], bool]:
+            """Does the new mod's copy win; the other mods that have the path; does the game itself have it."""
+            sources = index.files.get(vfs.norm(rel), [])
+            mine = [x for x in sources if (x.kind == "mod" and x.owner == st["new"])
+                    or (x.kind == "bsa" and x.owner.lower() in new_plugin_names)]
+            game = [x for x in sources if x.kind == "data" or (x.kind == "bsa" and x.owner.lower().endswith(modcompare.ARCHIVES))]
+            others_ = [x.owner for x in sources if x not in mine and x not in game]
+            return bool(sources) and sources[0] in mine, others_, bool(game)
+
+        conflicts, seen_in_game, game_files = [], list(diff_files["removed"]), 0
+        for rel in diff_files["added"] + diff_files["changed"]:
+            wins, also, in_game = new_wins(rel)
+            game_files += in_game
+            if wins:
+                seen_in_game.append(rel)
+            if also:
+                conflicts.append({"path": rel, "also_in": sorted(set(also)), "result": "wins" if wins else "loses"})
+        conflicts.sort(key=lambda c: (c["result"] != "loses", c["path"]))  # losses first: they are the surprises
+
+        # SKSE DLLs
+        log_skse = ""
+        if os.path.isfile(st["skse_log"]):
+            with open(st["skse_log"], encoding="utf-8", errors="replace") as f:
+                log_skse = parse_skse_log(f.read()).skse_version
+        address_files = {k.rsplit("\\", 1)[-1] for k in index.files if k.startswith("skse\\plugins\\") and k.endswith(".bin")}
+        dlls = {k: v for k, v in (("old", old_files), ("new", new_files))}
+        dll_names = {side: {r.rsplit("/", 1)[-1]: e for r, e in files.items() if r.startswith("skse/plugins/")
+                            and r.endswith(".dll") and e.path} for side, files in dlls.items()}
+        real = {side: {os.path.basename(e.path).lower(): os.path.basename(e.path) for e in d.values()}
+                for side, d in dll_names.items()}
+        skse_new = []
+        for low, entry in sorted(dll_names["new"].items()):
+            row: dict[str, Any] = {"dll": real["new"][low]}
+            try:
+                info = skseinfo.read(entry.path)
+                row["game_fit"] = skseinfo.game_fit(info, st["game_version"], log_skse, address_files)
+                if info.plugin_version:
+                    row["plugin_version"] = info.plugin_version
+            except (OSError, ValueError) as e:
+                row["game_fit"] = [f"unreadable: {e}"]
+            version = dll_file_version(entry.path)
+            if version:
+                row["file_version"] = version
+            skse_new.append(row)
+        changed_paths = set(diff_files["changed"])
+        skse = {"added": sorted(real["new"][k] for k in dll_names["new"] if k not in dll_names["old"]),
+                "removed": sorted(real["old"][k] for k in dll_names["old"] if k not in dll_names["new"]),
+                "changed": sorted(real["new"][k] for k in dll_names["new"] if f"skse/plugins/{k}" in changed_paths),
+                "new": skse_new}
+
+        # newest save
+        found = self._newest_save()
+        if isinstance(found, str):
+            newest: dict[str, Any] = {"save": None, "note": found}
+        else:
+            try:
+                names = saves.papyrus(found[1].papyrus).scripts if found[1].papyrus else []
+                newest = {"save": found[0], **modcompare.save_use(names, old_pex)}
+            except saves.SaveError as e:
+                newest = {"save": found[0], "note": f"its script data could not be read: {e}"}
+
+        # reruns
+        file_runs = modcompare.file_reruns(seen_in_game)
+        rec_runs = modcompare.record_reruns(rdiff)
+        reruns = {}
+        for tool in ("pgpatcher", "xlodgen", "texgen", "dyndolod", "grass", "pandora"):
+            why = [f"file: {p}" for p in file_runs.get(tool, [])] + [f"records: {t}" for t in rec_runs.get(tool, [])]
+            reruns[tool] = {"rerun": bool(why), "why": cut(why)}
+
+        signs = modcompare.new_game_signs(rdiff, scripts_diff, deps)
+        roots = [st["old_dir"], st["new_dir"], vin.data_dir, os.path.dirname(st["old_dir"])]
+        for u in unreadable:
+            u["error"] = modcompare.scrub(u["error"], roots)
+        for row in skse_new:
+            row["game_fit"] = [modcompare.scrub(v, roots) for v in row["game_fit"]]
+        if "note" in newest:
+            newest["note"] = modcompare.scrub(newest["note"], roots)
+        scripts_lists = {k: v for k, v in scripts_diff.items() if isinstance(v, list)}
+        anims = modcompare.animation_changes(diff_files)
+        return {
+            "old": st["old"], "new": st["new"],
+            "content": {"old_kinds": sorted(old_kinds), "new_kinds": sorted(new_kinds),
+                        "new_kinds_only": sorted(new_kinds - old_kinds), "gone_kinds": sorted(old_kinds - new_kinds)},
+            "files": {"counts": {k: len(v) for k, v in diff_files.items()}
+                      | {"conflicts": len(conflicts), "loses": sum(1 for c in conflicts if c["result"] == "loses"),
+                         "overrides_game_files": game_files},
+                      **{k: cut(v) for k, v in diff_files.items()}, "conflicts": cut(conflicts)},
+            "plugins": {"plugins": rdiff.plugins, "headers": rdiff.headers, "by_type": rdiff.by_type,
+                        "counts": {"own_removed": len(rdiff.own_removed), "renumbered": len(rdiff.renumbered),
+                                   **{f"examples_{k}": len(v) for k, v in rdiff.examples.items()}},
+                        "examples": {k: cut(v) for k, v in rdiff.examples.items()},
+                        "own_removed": cut(rdiff.own_removed), "renumbered": cut(rdiff.renumbered),
+                        "quests": rdiff.quests, "matched_by_editor_id": rdiff.matched_by_editor_id,
+                        "conflicts": {"count": len(rec_conflicts), "loses": sum(1 for c in rec_conflicts if c["result"] == "loses"),
+                                      "examples": cut(rec_conflicts)}},
+            "dependents": cut([{**d, "examples": cut(d["examples"])} for d in deps]),
+            "skse": skse,
+            "scripts": {"counts": {k: len(v) for k, v in scripts_lists.items()}, **{k: cut(v) for k, v in scripts_lists.items()}},
+            "animations": {"counts": {k: len(v) for k, v in anims.items()}, **{k: cut(v) for k, v in anims.items()}},
+            "new_game_signs": [{**x, "count": len(x["examples"]), "examples": cut(x["examples"])} for x in signs],
+            "newest_save": newest,
+            "reruns": reruns,
+            "assumptions": assumptions,
+            "unreadable": unreadable,
+            "note": "The tool lists facts and warning signs, not verdicts: read the mod's changelog and the Step forum "
+                    "before deciding. Lists show the first items; counts are complete (full: true shows everything).",
+        }
+
     def list_skse_plugins(self, args: dict[str, Any]) -> Any:
-        ml = self.org.modList()
-        game = self.org.managedGame()
-        log_path = os.path.join(game.documentsDirectory().absolutePath(), "SKSE", "skse64.log")
+        def collect() -> tuple[str, str, list[tuple[str, str, bool, int | None]], dict[str, str]]:
+            ml = self.org.modList()
+            game = self.org.managedGame()
+            found: list[tuple[str, str, bool, int | None]] = []  # (mod, folder, enabled, priority)
+            for name in self._mods_in_order():
+                mod = ml.getMod(name)
+                if mod.isSeparator():
+                    continue
+                found.append((name, mod.absolutePath(), _flag(ml.state(name), mobase.ModState.ACTIVE), ml.priority(name)))
+            found.append(("(game Data folder)", game.dataDirectory().absolutePath(), True, None))
+            winners: dict[str, str] = {}  # "skse/plugins/<dll>" -> the mod whose copy wins (enabled mods only)
+            for _, folder, enabled, _ in found:
+                plugins_dir = _child_dir(folder, "SKSE", "Plugins")
+                if not enabled or plugins_dir is None:
+                    continue
+                for f in os.listdir(plugins_dir):
+                    key = f.lower()
+                    if key not in winners:
+                        origins = list(self.org.getFileOrigins(os.path.join("SKSE", "Plugins", f)))
+                        winners[key] = origins[0] if origins else ""
+            log_path = os.path.join(game.documentsDirectory().absolutePath(), "SKSE", "skse64.log")
+            return log_path, game.gameVersion(), found, winners
+
+        log_path, game_version, sources, winners = self.invoke(collect, 60)
         log = None
         log_time = None
         if os.path.isfile(log_path):
             with open(log_path, encoding="utf-8", errors="replace") as f:
                 log = parse_skse_log(f.read())
             log_time = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(log_path)))
-
-        sources: list[tuple[str, str, bool, int | None]] = []  # (mod, folder, enabled, priority)
-        for name in self._mods_in_order():
-            mod = ml.getMod(name)
-            if mod.isSeparator():
-                continue
-            sources.append((name, mod.absolutePath(), _flag(ml.state(name), mobase.ModState.ACTIVE), ml.priority(name)))
-        sources.append(("(game Data folder)", game.dataDirectory().absolutePath(), True, None))
+        address_files = set(winners)  # Address Library's versionlib-*.bin sit next to the DLLs
+        address_files = {k for k in address_files if k.endswith(".bin")}
 
         rows: list[dict[str, Any]] = []
         seen: set[str] = set()
@@ -1443,8 +1676,7 @@ class Mo2Tools:
                 if priority is not None:
                     row["priority"] = priority
                 if enabled:
-                    origins = list(self.org.getFileOrigins(os.path.join("SKSE", "Plugins", dll)))
-                    winner = origins[0] if origins else mod_name
+                    winner = winners.get(dll.lower()) or mod_name
                     if winner != mod_name and not (mod_name.startswith("(") and winner == "data"):
                         row["status"] = f"overridden by {winner}"
                 if "status" not in row:
@@ -1470,6 +1702,16 @@ class Mo2Tools:
                             if entry.version:
                                 row["version"] = entry.version
                         seen.add(dll.lower())
+                try:
+                    info = skseinfo.read(os.path.join(plugins_dir, dll))
+                    row["game_fit"] = skseinfo.game_fit(info, game_version, log.skse_version if log else "", address_files)
+                    if info.plugin_version:
+                        row["plugin_version"] = info.plugin_version
+                    if row["game_fit"] not in (["fits"], ["not an SKSE plugin"]) and not row["status"].startswith(
+                            ("overridden", "mod disabled")):
+                        row["problem"] = True
+                except (OSError, ValueError) as e:
+                    row["game_fit"] = [f"unreadable: {e}"]
                 file_version = dll_file_version(os.path.join(plugins_dir, dll))
                 if file_version:
                     row["file_version"] = file_version
@@ -3075,10 +3317,21 @@ class Mo2Tools:
                                                      "loot", "skse"]},
                   "name": s, "lines": {"type": "integer"}, "contains": s, "problems_only": b, "session": b},
                  self.read_log, main_thread=False),
+            Tool("compare_mods", "Compare two installed mods before swapping one for the other (an update installed under "
+                 "another name, or a mod that replaces another): content kinds (new ones first), files (also inside BSAs) and "
+                 "which other mods they win or lose against, plugins and records (overrides by FormID, own records by "
+                 "EditorID; renamed plugins, renumbered records, masters, ESL flag), plugins that depend on the old mod, SKSE "
+                 "DLLs and whether they fit this game version, scripts, animations, warning signs that the swap needs a new "
+                 "game (and whether the newest save uses the old mod's scripts), and which Step tools to rerun (PGPatcher, "
+                 "xLODGen, TexGen, DynDOLOD, grass cache, Pandora). Reads only; facts, not verdicts: check the mod's changelog "
+                 "too. limit: items per list (default 20), full: every item.",
+                 {"old": s, "new": s, "limit": {"type": "integer"}, "full": b}, self.compare_mods, required=["old", "new"],
+                 main_thread=False, timeout=900),
             Tool("list_skse_plugins", "Every SKSE plugin DLL in the mods (enabled or not) and the game's Data folder: its mod, "
                  "whether another mod's copy wins, and whether it loaded in the last game start (from skse64.log, with the "
-                 "plugin's name and version). Filters: text, enabled_only, problems_only.",
-                 {"filter": s, "enabled_only": b, "problems_only": b}, self.list_skse_plugins),
+                 "plugin's name and version), and game_fit: whether the DLL is built for this game version (from its own "
+                 "version data: fits, needs Address Library, other game versions, needs newer SKSE, won't load). Filters: text, enabled_only, problems_only.",
+                 {"filter": s, "enabled_only": b, "problems_only": b}, self.list_skse_plugins, main_thread=False),
             Tool("check_community_shaders", "Community Shaders check: which mod provides CommunityShaders.dll (and "
                  "other copies), every feature .ini with its version and winning mod, feature files overriding the "
                  "core's own version, each feature's status at the last game start and the warnings from "

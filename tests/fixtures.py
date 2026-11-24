@@ -492,3 +492,59 @@ def make_fomod_dialog(pages, mod_name="Test Mod"):
     dlg.chosen = []
     update()
     return dlg
+
+
+def make_skse_dll(path, exports=("SKSEPlugin_Version",), version_data=None):
+    """A minimal PE32+ DLL with an export table naming `exports`. With "SKSEPlugin_Version" among them, the export
+    points at SKSE's PluginVersionData filled from version_data: plugin_version (int), name, author,
+    independence (int bits: 1 Address Library, 2 signatures, 4 structs), independence_ex (1 no struct use,
+    2 Address Library v5), compatible (packed ints), min_skse (int), timestamp (the DLL's build time)."""
+    vd = dict(version_data or {})
+    section_rva, raw_ptr = 0x1000, 0x200
+    names = sorted(exports)
+    # export directory (40) + functions + names + ordinals + name strings + version data
+    n = len(names)
+    off_funcs = 40
+    off_names = off_funcs + 4 * n
+    off_ords = off_names + 4 * n
+    off_strs = off_ords + 2 * n
+    strs = b""
+    name_rvas = []
+    for nm in names:
+        name_rvas.append(section_rva + off_strs + len(strs))
+        strs += nm.encode() + b"\0"
+    off_data = (off_strs + len(strs) + 15) & ~15
+    data = bytearray(848)
+    struct.pack_into("<II", data, 0, 1, vd.get("plugin_version", 0x01020000))
+    data[8:8 + len(vd.get("name", "Test").encode())] = vd.get("name", "Test").encode()
+    data[264:264 + len(vd.get("author", "Someone").encode())] = vd.get("author", "Someone").encode()
+    struct.pack_into("<II", data, 772, vd.get("independence_ex", 0), vd.get("independence", 0))
+    for i, v in enumerate(vd.get("compatible", [])[:16]):
+        struct.pack_into("<I", data, 780 + 4 * i, v)
+    struct.pack_into("<I", data, 844, vd.get("min_skse", 0))
+    funcs = [section_rva + off_data if nm == "SKSEPlugin_Version" else section_rva + off_data + 848 for nm in names]
+    sec = bytearray(off_data + 848 + 16)
+    struct.pack_into("<IIHHIIIIIII", sec, 0, 0, 0, 0, 0, section_rva + off_strs, 1, n, n,
+                     section_rva + off_funcs, section_rva + off_names, section_rva + off_ords)
+    for i in range(n):
+        struct.pack_into("<I", sec, off_funcs + 4 * i, funcs[i])
+        struct.pack_into("<I", sec, off_names + 4 * i, name_rvas[i])
+        struct.pack_into("<H", sec, off_ords + 2 * i, i)
+    sec[off_strs:off_strs + len(strs)] = strs
+    if "SKSEPlugin_Version" in names:
+        sec[off_data:off_data + 848] = data
+    head = bytearray(raw_ptr)
+    head[0:2] = b"MZ"; struct.pack_into("<I", head, 0x3C, 0x40)
+    head[0x40:0x44] = b"PE\0\0"
+    struct.pack_into("<HHIIIHH", head, 0x44, 0x8664, 1, vd.get("timestamp", 0), 0, 0, 240, 0x2022)  # build time
+    opt = 0x58
+    struct.pack_into("<H", head, opt, 0x20B)
+    struct.pack_into("<I", head, opt + 108, 16)  # NumberOfRvaAndSizes
+    if n:
+        struct.pack_into("<II", head, opt + 112, section_rva, len(sec))  # export directory
+    shdr = opt + 240
+    head[shdr:shdr + 8] = b".rdata\0\0"
+    struct.pack_into("<IIII", head, shdr + 8, len(sec), section_rva, len(sec), raw_ptr)
+    with open(path, "wb") as f:
+        f.write(bytes(head) + bytes(sec))
+    return path

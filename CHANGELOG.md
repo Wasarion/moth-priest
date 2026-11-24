@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.31.0
+
+- New tool **`compare_mods`** (48 tools): two installed mods side by side before swapping one for the other — an update installed under another name, or a mod that replaces another (idea from Spooky's AutoMod Toolkit's `archive diff`; no code taken). One report, read-only:
+  - **content**: the kinds of content each has (MO2's Content-column categories, counting files inside BSAs), new kinds first;
+  - **files**: added, removed, changed (loose files by content, BSA entries by stored size), and the other mods each new or changed file wins or loses against, with the new mod in the old one's place;
+  - **plugins**: renamed plugins, masters, ESM/ESL flags, form version; records added, removed, changed by type — overrides matched by FormID, the mods' own records by EditorID, so a successor mod still matches; renumbered records (e.g. after compacting for ESL); record conflicts at the simulated load-order place;
+  - **dependents**: patches in the list that need the old plugin, with missing masters and overrides of removed or renumbered records;
+  - **skse**: DLLs added, removed, changed, and whether each new one fits the game version;
+  - **scripts** (properties, states, parent), **animations** (behaviours, animations, OAR/DAR, Nemesis/Pandora patches);
+  - **new_game_signs** with reasons, and how many of the old mod's scripts the newest save uses;
+  - **reruns** for PGPatcher, xLODGen, TexGen, DynDOLOD, the grass cache and Pandora: only files the game would see (another mod winning a file means no rerun for it), and plugins only by the record types that changed.
+- **`list_skse_plugins`** shows `game_fit` for every DLL: read from the DLL's own SKSE version data (`SKSEPlugin_Version`): fits, needs Address Library, other game versions, needs newer SKSE, or won't load on this game version (old-style plugins on game 1.6.629 and later). The tool now reads files off MO2's thread.
+- New modules `modcompare.py` and `skseinfo.py`.
+
 ## 0.30.2
 
 Small points left over from earlier reviews (PRs #60, #62, #65, #66, #69, #72):

@@ -904,6 +904,215 @@ def pure_tests():
     check("assets damaged record: run goes on, plugin reported", any(a.path == "meshes\\fine.nif" for a in asks_b)
           and errors == {"Bad.esp": 1})
 
+def skseinfo_pure():
+    """SKSE DLLs: which game versions they are built for."""
+    from mo2_mcp import skseinfo as si
+    from fixtures import make_skse_dll
+    d_ = tempfile.mkdtemp(); p_ = lambda n: os.path.join(d_, n)
+    pv = si.pack_version
+    check("skseinfo: version packing round-trips", si.unpack_version(pv("1.7.104.0")) == "1.7.104"
+          and si.unpack_version(pv("2.3.1.2")) == "2.3.1.2")
+    listed = si.read(make_skse_dll(p_("listed.dll"), version_data={"compatible": [pv("1.7.104")], "plugin_version": pv("2.1.0")}))
+    check("skseinfo: version data read; the game version listed fits",
+          listed.kind == "version_data" and listed.compatible == ["1.7.104"] and listed.plugin_version == "2.1.0"
+          and listed.name == "Test" and si.game_fit(listed, "1.7.104.0") == ["fits"])
+    al = si.read(make_skse_dll(p_("al.dll"), version_data={"independence": 1 | 4, "independence_ex": 2}))
+    check("skseinfo: Address Library plugins fit when the game's versionlib file is there",
+          al.address_library and si.game_fit(al, "1.7.104.0", address_library_files={"versionlib-1-7-104-0.bin"}) == ["fits"]
+          and any("needs Address Library" in v and "versionlib-1-7-104-0.bin" in v for v in si.game_fit(al, "1.7.104.0")))
+    check("skseinfo: before 1.6 the Address Library file is version-*.bin",
+          si.game_fit(al, "1.5.97.0", address_library_files={"version-1-5-97-0.bin"}) == ["fits"])
+    al_old = si.read(make_skse_dll(p_("al_old.dll"), version_data={"independence": 1 | 4, "timestamp": 1700000000}))
+    v104 = {"versionlib-1-7-104-0.bin"}
+    check("skseinfo: an Address Library plugin built before 2025-05-26 without the v5 flag must be recompiled (game 1.7.99+)",
+          any("recompiled for the new Address Library" in v for v in si.game_fit(al_old, "1.7.104", address_library_files=v104))
+          and si.game_fit(al_old, "1.6.1170", address_library_files={"versionlib-1-6-1170-0.bin"}) == ["fits"])
+    al_old_listed = si.read(make_skse_dll(p_("al_old2.dll"), version_data={"independence": 1 | 4, "timestamp": 1700000000,
+                                                                           "compatible": [pv("1.7.104")]}))
+    check("skseinfo: ...unless the game version is in its list", si.game_fit(al_old_listed, "1.7.104", address_library_files=v104) == ["fits"])
+    check("skseinfo: the Address Library file is checked even when the game version is listed",
+          any("needs Address Library" in v for v in si.game_fit(al_old_listed, "1.7.104")))
+    nostruct = si.read(make_skse_dll(p_("nostruct.dll"), version_data={"independence": 2}))
+    check("skseinfo: a version-independent plugin without the struct-layout flag is for games before 1.6.629",
+          any("before 1.6.629" in v for v in si.game_fit(nostruct, "1.7.104"))
+          and si.game_fit(si.read(make_skse_dll(p_("nostruct2.dll"), version_data={"independence": 2, "independence_ex": 1})), "1.7.104") == ["fits"])
+    unknown = si.read(make_skse_dll(p_("unknown.dll"), version_data={"independence": 8}))
+    noname = si.read(make_skse_dll(p_("noname.dll"), version_data={"name": "", "compatible": [pv("1.7.104")]}))
+    check("skseinfo: unknown independence flags and a missing name are refused like SKSE does",
+          any("unsupported version independence" in v for v in si.game_fit(unknown, "1.7.104"))
+          and any("no name" in v for v in si.game_fit(noname, "1.7.104")))
+    other = si.read(make_skse_dll(p_("other.dll"), version_data={"compatible": [pv("1.6.1170")]}))
+    check("skseinfo: only other game versions listed", any("other game versions: 1.6.1170" in v for v in si.game_fit(other, "1.7.104")))
+    newer = si.read(make_skse_dll(p_("newer.dll"), version_data={"compatible": [pv("1.7.104")], "min_skse": pv("2.3.2")}))
+    check("skseinfo: needs a newer SKSE than the one installed",
+          any("needs newer SKSE" in v and "2.3.2" in v for v in si.game_fit(newer, "1.7.104", skse="2.3.1"))
+          and si.game_fit(newer, "1.7.104", skse="2.3.2") == ["fits"])
+    query = si.read(make_skse_dll(p_("query.dll"), exports=("SKSEPlugin_Query", "SKSEPlugin_Load")))
+    check("skseinfo: an old-style plugin won't load on AE runtimes, is unknown before",
+          query.kind == "query_only" and any("won't load on this game version" in v for v in si.game_fit(query, "1.7.104"))
+          and si.game_fit(query, "1.5.97") == ["unknown (old-style plugin)"])
+    none = si.read(make_skse_dll(p_("helper.dll"), exports=("Something",)))
+    check("skseinfo: a DLL without SKSE exports is no SKSE plugin", none.kind == "none" and si.game_fit(none, "1.7.104") == ["not an SKSE plugin"])
+    open(p_("bad.dll"), "wb").write(b"MZ\0\0")
+    check("skseinfo: a broken file is a ValueError", raises(ValueError, si.read, p_("bad.dll")))
+
+def modcompare_files_pure():
+    """compare_mods, file side: two mod folders, no MO2."""
+    from mo2_mcp import modcompare as mc
+    from fixtures import make_bsa, make_pex
+    root_ = tempfile.mkdtemp(); o_ = os.path.join(root_, "old"); n_ = os.path.join(root_, "new")
+    def w_(base, rel, data=b"x"):
+        p = os.path.join(base, *rel.split("/")); os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f: f.write(data)
+    w_(o_, "meshes/old/gone.nif"); w_(o_, "textures/a/same.dds", b"aaaa"); w_(o_, "textures/a/hash.dds", b"abcd")
+    w_(o_, "meta.ini", b"[General]"); w_(o_, "textures/a/hidden.dds.mohidden")
+    make_bsa(os.path.join(o_, "Old.bsa"), {"meshes\\b\\inbsa.nif": b"12345", "meshes\\b\\shadow.nif": b"zz"})
+    w_(n_, "textures/a/same.dds", b"aaaa"); w_(n_, "textures/a/hash.dds", b"abce"); w_(n_, "textures/a/new.dds")
+    w_(n_, "meshes/b/shadow.nif", b"loose wins")
+    make_bsa(os.path.join(n_, "New.bsa"), {"meshes\\b\\inbsa.nif": b"1234567", "meshes\\b\\shadow.nif": b"zz"})
+    w_(n_, "skse/plugins/thing.dll"); w_(n_, "meshes/actors/character/behaviors/0_master.hkx")
+    w_(n_, "meshes/actors/character/animations/openanimationreplacer/x/config.json")
+    w_(n_, "meshes/actors/character/animations/swing.hkx"); w_(n_, "nemesis_engine/mod/abcd/info.ini")
+    w_(n_, "meshes/lod/rock_lod_0.nif"); w_(n_, "textures/stone_p.dds"); w_(n_, "textures/landscape/grass/fern.dds")
+    unr_ = []
+    of_, nf_ = mc.mod_files(o_, unr_), mc.mod_files(n_, unr_)
+    check("modcompare: loose files and BSA entries, meta.ini and .mohidden left out; a loose file shadows its own BSA entry",
+          "meshes/b/inbsa.nif" in of_ and of_["meshes/b/inbsa.nif"].bsa == "Old.bsa" and "meta.ini" not in of_
+          and not any(k.endswith(".mohidden") for k in of_) and nf_["meshes/b/shadow.nif"].bsa == "" and not unr_)
+    d_ = mc.compare_files(of_, nf_)
+    check("modcompare: added, removed and changed (hash for same size, stored size in BSAs)",
+          "textures/a/new.dds" in d_["added"] and "meshes/old/gone.nif" in d_["removed"]
+          and "textures/a/hash.dds" in d_["changed"] and "textures/a/same.dds" not in d_["changed"]
+          and "meshes/b/inbsa.nif" in d_["changed"] and "meshes/b/shadow.nif" in d_["changed"])
+    ok_ = mc.content_kinds(of_); nk_ = mc.content_kinds(nf_)
+    check("modcompare: content kinds count BSA contents; new kinds found",
+          {"mesh", "texture", "bsa"} <= ok_ and {"skse", "animation"} <= nk_ - ok_)
+    w_(root_, "mcm/scripts/my_mcm.pex", make_pex("my_MCM", parent="SKI_ConfigBase"))
+    check("modcompare: an MCM is found by MCM Helper config or a SkyUI menu script",
+          "menu" in mc.content_kinds(["mcm/config/mymod/config.json"]) and "menu" not in mc.content_kinds(["textures/x.dds"])
+          and "menu" in mc.content_kinds(["scripts/my_mcm.pex"], menu_scripts=True))
+    an_ = mc.animation_changes(d_)
+    check("modcompare: behaviours, animations, OAR/DAR folders and engine patches sorted out",
+          an_["behaviors"] == ["meshes/actors/character/behaviors/0_master.hkx"]
+          and an_["animations"] == ["meshes/actors/character/animations/swing.hkx"]
+          and an_["oar_dar"] == ["meshes/actors/character/animations/openanimationreplacer/x"]
+          and an_["engine_patches"] == ["nemesis_engine/mod/abcd"])
+    fr_ = mc.file_reruns(d_["added"] + d_["changed"] + d_["removed"])
+    check("modcompare: file reruns per tool",
+          "meshes/lod/rock_lod_0.nif" in fr_["dyndolod"] and "meshes/lod/rock_lod_0.nif" in fr_["texgen"]
+          and "textures/stone_p.dds" in fr_["pgpatcher"] and "meshes/lod/rock_lod_0.nif" not in fr_["pgpatcher"] and "meshes/actors/character/behaviors/0_master.hkx" in fr_["pandora"]
+          and fr_["grass"] == ["textures/landscape/grass/fern.dds"] and "nemesis_engine/mod/abcd/info.ini" in fr_["pandora"])
+
+def modcompare_records_pure():
+    """compare_mods, record side: plugins of two mods, renaming, renumbering, dependents."""
+    from mo2_mcp import modcompare as mc, records as rc
+    from fixtures import make_plugin as mp
+    d_ = tempfile.mkdtemp(); P_ = lambda n: os.path.join(d_, n)
+    z = lambda t: t.encode() + b"\0"
+    def src(name):
+        x = rc.Source(name, P_(name)); assert rc.probe(x) is None; return x
+    mp(P_("Base.esm"), [], [("STAT", 0x000800, [("EDID", z("Rock")), ("DATA", b"\0")], 0)])
+    mp(P_("Old.esp"), ["Base.esm"], [
+        ("STAT", 0x000800, [("EDID", z("Rock")), ("DATA", b"\x10\x11")], 0),
+        ("MISC", 0x01000801, [("EDID", z("OwnKeep")), ("DATA", b"k")], 0),
+        ("MISC", 0x01000802, [("EDID", z("OwnGone")), ("DATA", b"g")], 0),
+        ("MISC", 0x01000803, [("EDID", z("OwnMove")), ("DATA", b"m")], 0),
+        ("QUST", 0x01000804, [("EDID", z("Q1")), ("DATA", b"x")], 0)])
+    mp(P_("New.esp"), ["Base.esm", "Extra.esm"], [
+        ("STAT", 0x000800, [("EDID", z("Rock")), ("DATA", b"\x20\x21")], 0),
+        ("MISC", 0x02000801, [("EDID", z("OwnKeep")), ("DATA", b"k")], 0),
+        ("MISC", 0x02000900, [("EDID", z("OwnMove")), ("DATA", b"m")], 0),
+        ("MISC", 0x02000805, [("EDID", z("OwnNew")), ("DATA", b"n")], 0),
+        ("QUST", 0x02000804, [("EDID", z("Q1")), ("DATA", b"y")], 0)], flags=0x200)
+    mp(P_("Patch.esp"), ["Base.esm", "Old.esp"], [("MISC", 0x01000803, [("EDID", z("OwnMove")), ("DATA", b"p")], 0),
+                                                  ("MISC", 0x01000801, [("EDID", z("OwnKeep")), ("DATA", b"p")], 0)])
+    rd = mc.compare_records([src("Old.esp")], [src("New.esp")])
+    check("records: a single old and new plugin with other names count as renamed; masters and ESL flag changes",
+          rd.plugins["renamed"] == ["Old.esp → New.esp"] and rd.plugins["kept"] == []
+          and rd.headers and rd.headers[0]["masters_added"] == ["extra.esm"] and rd.headers[0]["esl_added"] is True)
+    check("records: an override changed, own records added/removed by EditorID, a renumbered one found",
+          rd.by_type["STAT"]["changed"] == 1 and rd.by_type["MISC"]["added"] == 1 and rd.by_type["MISC"]["removed"] == 1
+          and [x["editor_id"] for x in rd.own_removed] == ["OwnGone"]
+          and [x["editor_id"] for x in rd.renumbered] == ["OwnMove"] and rd.matched_by_editor_id >= 3
+          and rd.by_type["MISC"]["changed"] == 0 and rd.quests["changed"] == ["Q1"])
+    check("records: LOD reruns only when LOD record types changed",
+          set(mc.record_reruns(rd)) >= {"xlodgen", "dyndolod"} and "STAT" in mc.record_reruns(rd)["dyndolod"])
+    mp(P_("QOld.esp"), ["Base.esm"], [("QUST", 0x01000804, [("EDID", z("Q1")), ("DATA", b"x")], 0)])
+    mp(P_("QNew.esp"), ["Base.esm"], [("QUST", 0x01000804, [("EDID", z("Q1")), ("DATA", b"y")], 0)])
+    rq = mc.compare_records([src("QOld.esp")], [src("QNew.esp")])
+    check("records: a quest-only update asks for no LOD rerun", rq.changed_types == {"QUST"} and mc.record_reruns(rq) == {})
+    import shutil as sh_
+    sh_.copy(P_("Old.esp"), P_("Same2.esp"))
+    rs = mc.compare_records([src("Old.esp")], [src("Same2.esp")])
+    check("records: a renamed plugin with the same content shows no changes",
+          rs.plugins["renamed"] == ["Old.esp → Same2.esp"] and not rs.renumbered and not rs.own_removed
+          and all(v == {"added": 0, "removed": 0, "changed": 0} for v in rs.by_type.values()))
+    lr_ = mc.RecordDiff({}, [], {}, {}, [], [], {}, {"REFR", "LAND"}, 0)
+    check("records: moved placed objects ask for DynDOLOD, terrain for xLODGen",
+          "REFR" in mc.record_reruns(lr_).get("dyndolod", []) and "LAND" in mc.record_reruns(lr_).get("xlodgen", []))
+    fid_ = lambda master_index, obj: struct.pack("<I", master_index << 24 | obj)
+    mp(P_("SA.esp"), ["Base.esm"], [("REFR", 0x01000801, [("NAME", fid_(1, 0x802))], 0), ("MISC", 0x01000802, [("EDID", z("Target")), ("DATA", b"tt")], 0)])
+    mp(P_("SB.esp"), ["Base.esm"], [("REFR", 0x01000801, [("NAME", fid_(0, 0x800))], 0)])
+    sh_.copy(P_("SA.esp"), P_("SA2.esp")); sh_.copy(P_("SB.esp"), P_("SB2.esp"))
+    mp(P_("SBe.esp"), ["Base.esm"], [("MISC", 0x01000805, [("EDID", z("Other")), ("DATA", b"oo")], 0)])
+    rm_ = mc.compare_records([src("SA.esp"), src("SB.esp")], [src("SA.esp"), src("SBe.esp")])
+    check("records: own records without EditorID are matched within their own plugin (two plugins, same object IDs)",
+          rm_.by_type["REFR"] == {"added": 0, "removed": 1, "changed": 0} and len(rm_.own_removed) == 1)
+    mp(P_("SAr.esp"), ["Base.esm"], [("REFR", 0x01000801, [("NAME", fid_(1, 0x802))], 0), ("MISC", 0x01000802, [("EDID", z("Target")), ("DATA", b"tt")], 0)])
+    rr_ = mc.compare_records([src("SA.esp")], [src("SAr.esp")])
+    check("records: a renamed plugin whose records point at its own records shows nothing changed",
+          rr_.plugins["renamed"] == ["SA.esp → SAr.esp"] and all(not any(v.values()) for v in rr_.by_type.values()))
+    mp(P_("W1.esp"), ["Base.esm"], [("WRLD", 0x01000900, [("EDID", z("World")), ("OFST", b"\x01\x02\x03\x04")], 0)])
+    mp(P_("W2.esp"), ["Base.esm"], [("WRLD", 0x01000900, [("EDID", z("World")), ("OFST", b"\x09\x08\x07\x06")], 0)])
+    check("records: a rebuilt OFST table is no change", mc.compare_records([src("W1.esp")], [src("W2.esp")]).changed_types == set())
+    so_, sa_ = mc.simulate_order(["Base.esm", "A.esm", "X.esp", "A - X patch.esp", "Z.esp"], ["A.esm", "A - X patch.esp"],
+                                 ["A.esm", "A - X patch.esp", "A extra.esp"])
+    check("swap: same-name plugins keep the old places, a new one loads last",
+          so_ == ["Base.esm", "A.esm", "X.esp", "A - X patch.esp", "Z.esp", "A extra.esp"] and any("last" in a for a in sa_))
+    so2_, _ = mc.simulate_order(["Base.esm", "Old.esp", "Z.esp", "New.esp"], ["Old.esp"], ["New.esp"])
+    check("swap: a renamed plugin takes its predecessor's place; an already enabled new mod isn't listed twice",
+          so2_ == ["Base.esm", "New.esp", "Z.esp"])
+    check("scrub: full paths in error texts become relative, the home folder is hidden",
+          mc.scrub("can't read C:\\Users\\jdoe\\x\\mods\\Old\\a.esp: bad", ["C:\\Users\\jdoe\\x\\mods\\Old"]) == "can't read a.esp: bad"
+          and "jdoe" not in mc.scrub("C:\\Users\\jdoe\\file.txt", []))
+    dep = mc.dependents(rd, [src("Patch.esp")])
+    check("records: a patch that needs the old plugin: missing master, override of a renumbered record",
+          dep == [{"plugin": "Patch.esp", "missing_masters": ["old.esp"], "broken_overrides": 1,
+                   "examples": ["OwnMove"]}])
+
+def modcompare_scripts_pure():
+    """compare_mods: scripts and the signs that an update may need a new game."""
+    from mo2_mcp import modcompare as mc
+    from fixtures import make_pex
+    old_ = {"a_script": make_pex("A_Script", "Quest", props=(("Count", "auto"), ("Gone", "auto")), states={"": ["OnInit"]}),
+            "b_script": make_pex("B_Script", "ObjectReference"), "c_gone": make_pex("C_Gone", "Actor"),
+            "d_same": make_pex("D_Same", "Actor")}
+    new_ = {"a_script": make_pex("A_Script", "Quest", props=(("Count", "auto"),), states={"": ["OnInit"], "busy": ["OnUpdate"]}),
+            "b_script": make_pex("B_Script", "Actor"), "d_same": make_pex("D_Same", "Actor"), "e_new": make_pex("E_New", "Quest"),
+            "f_bad": b"not a script"}
+    sc_ = mc.compare_scripts(old_, new_)
+    ch_ = {c["script"]: c for c in sc_["changed"]}
+    check("scripts: added, removed, changed with properties, states and parent; unreadable listed",
+          sc_["added"] == ["e_new"] and sc_["removed"] == ["c_gone"] and set(ch_) == {"a_script", "b_script"}
+          and ch_["a_script"]["properties_removed"] == ["gone"] and ch_["a_script"]["states_added"] == ["busy"]
+          and ch_["b_script"]["parent_changed"] == ["objectreference", "actor"]
+          and [u["script"] for u in sc_["unreadable"]] == ["f_bad"])
+    from mo2_mcp import records as rc
+    rd_ = mc.RecordDiff({"kept": [], "added": [], "removed": [], "renamed": []}, [{"old": "A.esp", "new": "A.esp",
+           "masters_added": [], "masters_removed": ["gone.esm"], "esm_added": False, "esm_removed": False, "esl_added": True,
+           "esl_removed": False, "form_version": 1.71}], {}, {"added": [], "removed": [], "changed": []},
+           [{"editor_id": "OwnGone", "form_id": "a.esp:000802", "type": "MISC"}],
+           [{"editor_id": "OwnMove", "old": "a.esp:000803", "new": "a.esp:000900"}],
+           {"added": [], "removed": [], "changed": ["Q1"]}, {"QUST"}, 3)
+    signs_ = mc.new_game_signs(rd_, sc_, [{"plugin": "Patch.esp", "missing_masters": [], "broken_overrides": 1, "examples": ["OwnMove"]}])
+    names_ = [x["sign"] for x in signs_]
+    check("new-game signs: removed and renumbered records, removed masters, removed scripts and properties, quests, broken patches",
+          names_ == ["records removed", "records renumbered", "masters removed", "scripts removed", "script properties or states removed",
+                     "quests changed", "patches broken"]
+          and all(x["why"] and x["examples"] for x in signs_))
+    su_ = mc.save_use(["A_Script", "Other", "C_Gone"], ["a_script", "c_gone", "d_same"])
+    check("save use: the old mod's scripts that the save knows", su_ == {"uses": 2, "examples": ["a_script", "c_gone"]})
+
 def activity_pure():
     """The record behind the status light: no Qt, no MO2."""
     from mo2_mcp.activity import Activity, summarize_args, summarize_result
@@ -1028,6 +1237,10 @@ def client():
     try:
         pure_tests()
         activity_pure()
+        skseinfo_pure()
+        modcompare_files_pure()
+        modcompare_records_pure()
+        modcompare_scripts_pure()
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
@@ -1044,7 +1257,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 47 tools", len(names)==47 and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 48 tools", len(names)==48 and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -1633,6 +1846,23 @@ def client():
               and r["in_log_but_not_found"]==["Gone.dll"])
         e,t = call("list_skse_plugins", {"problems_only":True}); check("SKSE problems_only", sorted(x["dll"] for x in json.loads(t)["plugins"])==["Broken.dll","New.dll"])
         e,t = call("list_skse_plugins", {"enabled_only":True,"filter":"engine"}); check("SKSE filters (text matches DLL or mod name)", len(json.loads(t)["plugins"])==3)
+        from fixtures import make_skse_dll as mksd_
+        from mo2_mcp import skseinfo as si_
+        fitp_ = os.path.join(mods, "SSE Engine Fixes", "SKSE", "Plugins")
+        mksd_(os.path.join(fitp_, "Fits.dll"), version_data={"compatible": [si_.pack_version("1.6.1170")]})
+        mksd_(os.path.join(fitp_, "OldStyle.dll"), exports=("SKSEPlugin_Query", "SKSEPlugin_Load"))
+        skl_ = os.path.join(tmp, "docs", "SKSE", "skse64.log"); skl_keep_ = open(skl_).read()
+        with open(skl_, "a") as f:
+            f.write("plugin Fits.dll (00000001 Fits 01000000) loaded correctly (handle 4)\n"
+                    "plugin OldStyle.dll (00000001 Old 01000000) loaded correctly (handle 5)\n")
+        e,t = call("list_skse_plugins"); r=json.loads(t) if not e else {}
+        with open(skl_, "w") as f: f.write(skl_keep_)
+        by = {x["dll"]: x for x in r.get("plugins", [])}
+        check("SKSE game fit: a DLL built for the game version fits; an old-style one won't load and is a problem",
+              not e and by.get("Fits.dll", {}).get("game_fit") == ["fits"] and not by["Fits.dll"].get("problem")
+              and "won't load on this game version" in by.get("OldStyle.dll", {}).get("game_fit", [""])[0]
+              and by["OldStyle.dll"].get("problem") is True)
+        os.remove(os.path.join(fitp_, "Fits.dll")); os.remove(os.path.join(fitp_, "OldStyle.dll"))
         # -- plugin headers / light candidates --
         import struct
         def plugin_bytes(masters, records, flags=0, version=1.71):
@@ -2567,7 +2797,88 @@ def client():
         org.pl.order.remove("ccTest.esl"); del org.pl.st["ccTest.esl"]
         org.pl.order.remove("Assets.esp"); del org.pl.st["Assets.esp"]; del org.plugin_files["Skyrim.esm"]
         org.pl.order.remove("Bwin.esp"); del org.pl.st["Bwin.esp"]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==47)
+        # -- compare_mods --
+        from fixtures import make_plugin as cmp_mp, make_pex as cmp_pex, make_bsa as cmp_bsa, make_skse_dll as cmp_dll, make_hkx as cmp_hkx
+        from mo2_mcp import skseinfo as cmp_si
+        cz_ = lambda t: t.encode() + b"\0"
+        croot_ = os.path.join(tmp, "mods")
+        def cw_(mod, rel, data=b"x"):
+            p_ = os.path.join(croot_, mod, *rel.split("/")); os.makedirs(os.path.dirname(p_), exist_ok=True)
+            with open(p_, "wb") as f: f.write(data)
+            return p_
+        cmp_mp(cw_("Cmp Third", "CmpBase.esm"), [], [("STAT", 0x000800, [("EDID", cz_("Rock")), ("DATA", b"\x00\x00")], 0)])
+        cmp_mp(cw_("Cmp Old", "CmpOld.esp"), ["CmpBase.esm"], [
+            ("STAT", 0x000800, [("EDID", cz_("Rock")), ("DATA", b"\x10\x11")], 0),
+            ("MISC", 0x01000803, [("EDID", cz_("OwnMove")), ("DATA", b"mm")], 0)])
+        cmp_bsa(os.path.join(croot_, "Cmp Old", "CmpOld.bsa"), {"textures\\cmp\\inbsa.dds": b"12345"})
+        cw_("Cmp Old", "scripts/cmp_a.pex", cmp_pex("Cmp_A", "Quest", props=(("Count", "auto"), ("Gone", "auto"))))
+        cmp_dll(cw_("Cmp Old", "skse/plugins/CmpThing.dll"), version_data={"compatible": [cmp_si.pack_version("1.6.1170")]})
+        cmp_mp(cw_("Cmp New", "CmpNew.esp"), ["CmpBase.esm"], [
+            ("STAT", 0x000800, [("EDID", cz_("Rock")), ("DATA", b"\x20\x21")], 0),
+            ("MISC", 0x01000900, [("EDID", cz_("OwnMove")), ("DATA", b"mm")], 0)])
+        cw_("Cmp New", "scripts/cmp_a.pex", cmp_pex("Cmp_A", "Quest", props=(("Count", "auto"),)))
+        cw_("Cmp New", "meshes/actors/character/behaviors/cmp_master.hkx", cmp_hkx("se"))
+        cw_("Cmp New", "meshes/lod/cmprock_lod_0.nif"); cw_("Cmp New", "textures/cmp/shared.dds", b"new")
+        cmp_dll(cw_("Cmp New", "skse/plugins/CmpOld.dll"), exports=("SKSEPlugin_Query", "SKSEPlugin_Load"))
+        cw_("Cmp Third", "textures/cmp/shared.dds", b"third")
+        cw_("Cmp New", "textures/cmp/vanilla.dds", b"replacer")
+        gv_ = os.path.join(tmp, "gamedata", "textures", "cmp"); os.makedirs(gv_, exist_ok=True)
+        with open(os.path.join(gv_, "vanilla.dds"), "wb") as f: f.write(b"vanilla")
+        cmp_mp(cw_("Cmp Third", "CmpPatch.esp"), ["CmpBase.esm", "CmpOld.esp"],
+               [("MISC", 0x01000803, [("EDID", cz_("OwnMove")), ("DATA", b"pp")], 0)])
+        for n_ in ("Cmp Old", "Cmp New", "Cmp Third"):
+            org.ml.order.append(n_); org.ml.mods[n_] = Mod(n_, os.path.join(croot_, n_))
+        org.ml.active |= {"Cmp Old", "Cmp Third"}
+        for pn_, mod_ in (("CmpBase.esm", "Cmp Third"), ("CmpOld.esp", "Cmp Old"), ("CmpPatch.esp", "Cmp Third")):
+            org.pl.order.append(pn_); org.pl.st[pn_] = mobase.PluginState.ACTIVE; org.plugin_files[pn_] = os.path.join(croot_, mod_, pn_)
+        try:
+            e,t = call("compare_mods", {"old": "Cmp Old", "new": "Cmp New"}); r = json.loads(t) if not e else {}
+            if e: print("compare_mods error:", t)
+            check("compare_mods: new content kinds first; animation and pandora rerun",
+                  not e and "animation" in r["content"]["new_kinds_only"] and r["reruns"]["pandora"]["rerun"] is True
+                  and r["reruns"]["dyndolod"]["rerun"] is True and r["reruns"]["texgen"]["rerun"] is True)
+            conf_ = {c["path"]: c for c in r.get("files", {}).get("conflicts", [])}
+            check("compare_mods: a file another mod wins is a conflict the new mod loses, and no rerun reason",
+                  conf_.get("textures/cmp/shared.dds", {}).get("result") == "loses"
+                  and all("textures/cmp/shared.dds" not in " ".join(v["why"]) for v in r["reruns"].values()))
+            skse_ = {x["dll"]: x for x in r.get("skse", {}).get("new", [])}
+            check("compare_mods: the new side's old-style DLL won't load on this game version",
+                  "won't load on this game version" in " ".join(skse_.get("CmpOld.dll", {}).get("game_fit", []))
+                  and r["skse"]["removed"] == ["CmpThing.dll"])
+            signs_ = {x["sign"] for x in r.get("new_game_signs", [])}
+            check("compare_mods: renumbered record and removed property are new-game signs; the patch is named",
+                  {"records renumbered", "script properties or states removed", "patches broken"} <= signs_
+                  and r["dependents"][0]["plugin"] == "CmpPatch.esp" and r["dependents"][0]["missing_masters"] == ["cmpold.esp"]
+                  and r["plugins"]["plugins"]["renamed"] == ["CmpOld.esp → CmpNew.esp"])
+            check("compare_mods: plugin files are no rerun reason themselves (their record types decide)",
+                  not any("file: cmpnew.esp" in w or "file: cmpold.esp" in w for v in r["reruns"].values() for w in v["why"])
+                  and "records: STAT" in r["reruns"]["dyndolod"]["why"])
+            check("compare_mods: the master a record comes from is no record conflict",
+                  all("CmpBase.esm" not in c["also_in"] for c in r["plugins"]["conflicts"]["examples"]))
+            check("compare_mods: the new mod's plugins are placed where the old ones load; the answer says so",
+                  any("load-order place of CmpOld.esp" in a for a in r.get("assumptions", [])) and "note" in r and "newest_save" in r)
+            check("compare_mods: the game's own files are no conflicts, only counted; losses come first and are counted",
+                  "textures/cmp/vanilla.dds" not in conf_ and r["files"]["counts"]["overrides_game_files"] == 1
+                  and r["files"]["counts"]["loses"] == 1 and r["files"]["conflicts"][0]["result"] == "loses")
+            e,t = call("compare_mods", {"old": "Cmp Old", "new": "Cmp New", "limit": 1}); r1 = json.loads(t) if not e else {}
+            check("compare_mods: limit cuts lists, not counts",
+                  not e and len(r1["files"]["added"]) == 1 and r1["files"]["counts"]["added"] > 1
+                  and r1["plugins"]["counts"]["renumbered"] == 1 and r1["scripts"]["counts"]["changed"] == 1
+                  and r1["animations"]["counts"]["behaviors"] == 1 and all("count" in x for x in r1["new_game_signs"]))
+            org.ml.active.discard("Cmp Old"); org.pl.st["CmpOld.esp"] = mobase.PluginState.INACTIVE
+            e,t = call("compare_mods", {"old": "Cmp Old", "new": "Cmp New"}); rd_ = json.loads(t) if not e else {}
+            check("compare_mods: a disabled old mod still answers, and says the new plugins load last",
+                  not e and any("disabled" in a and "last" in a for a in rd_["assumptions"]))
+            org.ml.active.add("Cmp Old"); org.pl.st["CmpOld.esp"] = mobase.PluginState.ACTIVE
+            e,t = call("compare_mods", {"old": "Cmp Old", "new": "cmp old"})
+            e2,t2 = call("compare_mods", {"old": "Fixes", "new": "Cmp New"})
+            check("compare_mods: the same mod twice, and a separator, are refused", e and "same mod" in t and e2 and "separator" in t2)
+        finally:
+            for n_ in ("Cmp Old", "Cmp New", "Cmp Third"):
+                org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
+            for pn_ in ("CmpBase.esm", "CmpOld.esp", "CmpPatch.esp"):
+                org.pl.order.remove(pn_); del org.pl.st[pn_]; del org.plugin_files[pn_]
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==48)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:
