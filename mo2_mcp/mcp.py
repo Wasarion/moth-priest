@@ -43,6 +43,7 @@ class Tool:
     timeout: float = 60.0         # seconds to wait for the GUI thread
     destructive: bool = False
     backs_up: bool = False        # back up the profile's lists and INIs first (see backups.py)
+    on_fomod: bool = False        # may run while MO2's FOMOD window is open (it drives that window)
     open_world: bool = False      # reaches outside this PC (a website): never read-only, ask the user first
 
     def schema(self) -> dict[str, Any]:

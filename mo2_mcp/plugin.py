@@ -17,7 +17,7 @@ from PyQt6.QtCore import QCoreApplication
 from PyQt6.QtWidgets import QMainWindow, QMessageBox
 
 from .invoker import MainThreadInvoker
-from . import dialogs
+from . import dialogs, fomod
 from .mcp import McpServer, Tool, ToolError
 from .procs import RunTracker
 from .tools import Mo2Tools, PLUGIN_NAME
@@ -25,7 +25,7 @@ from .tools import Mo2Tools, PLUGIN_NAME
 # MO2's log handler prints the raw message without %-formatting, so log with f-strings.
 log = logging.getLogger("mo2_mcp")
 
-VERSION = "0.28.0"
+VERSION = "0.29.0"
 HERE = Path(__file__).resolve().parent
 CONNECTION_FILE = HERE / "connection.json"   # port + token, read by bridge.ps1
 TOOLS_CACHE = HERE / "tools.json"            # tool list for the bridge while MO2 is closed
@@ -36,6 +36,7 @@ INSTRUCTIONS = """Controls the user's running Mod Organizer 2 instance.
 - Mod priority 0 is the top of the left pane; higher priority wins file conflicts.
 - Never install a mod unless the user approved that exact archive in chat. MO2 also asks them to confirm.
 - Never download a Nexus file (download_mod) unless the user approved that exact file in chat.
+- FOMOD installs: install_mod comes back when MO2's FOMOD window opens. Show the user the page and propose options; never choose an option the user didn't approve in chat. Then call fomod with select/unselect/action, page by page, and finish with action "install".
 - Changes are refused while a window is open in MO2 (Settings, an install question, a FOMOD installer); the error names it. Ask the user to answer or close it.
 - Never call share_load_order unless the user approved the list name, private or public, and the files in chat: it publishes their load order on Load Order Library.
 - Changes are refused while a program started with run_executable is still running.
@@ -115,13 +116,20 @@ class McpPlugin(mobase.IPlugin):
                 raise ToolError(f"{busy[0].title} (run {busy[0].id}) is still running. Wait for it with wait_for_run first.")
         if tool.writes:
             assert self._invoker is not None
+            installing = self._tools.installs.running() if self._tools is not None else None
+            if installing and not tool.on_fomod:
+                raise ToolError(f"An install is in progress (install {installing.id}, "
+                                f"{os.path.basename(installing.archive)}): finish it with fomod or wait_for_install "
+                                "first, or the user finishes or cancels it in MO2. Nothing was changed.")
             budget = min(tool.timeout, DIALOG_CHECK_TIMEOUT)
             try:
-                title = self._invoker.invoke(lambda: dialogs.open_dialog(), budget)
+                title, on_fomod_window = self._invoker.invoke(lambda: (dialogs.open_dialog(), fomod.find() is not None),
+                                                              budget)
             except TimeoutError:
                 raise ToolError(f"MO2 is busy and did not answer within {budget:.0f} s. Nothing was changed; try again "
                                 "in a moment.") from None
-            _refuse_if_dialog(title)
+            if not (tool.on_fomod and (on_fomod_window or installing)):
+                _refuse_if_dialog(title)  # fomod checks the window itself during an install (progress, other windows)
         backup = ""
         if tool.backs_up and not args.get("dry_run") and self._tools is not None:
             backup = self._tools.backup_now(tool.name)
@@ -141,7 +149,8 @@ class McpPlugin(mobase.IPlugin):
 
     def build_server(self) -> McpServer:
         assert self._organizer is not None and self._invoker is not None
-        tools = Mo2Tools(self._organizer, self._runs, self._confirm_install, self._invoker.invoke, lambda: self._main_window)
+        tools = Mo2Tools(self._organizer, self._runs, self._confirm_install, self._invoker.invoke, lambda: self._main_window,
+                         post=self._invoker.post)
         self._tools = tools
         extra = self._organizer.pluginSetting(self.name(), "extra_instructions")
         instructions = INSTRUCTIONS + (f"\n{extra.strip()}" if isinstance(extra, str) and extra.strip() else "")

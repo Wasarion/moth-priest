@@ -24,7 +24,7 @@ The assistant reads and changes MO2 through MO2's own plugin interface, so every
 
 No extra software is needed: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows.
 
-> Status: v0.28.0, a personal learning project. Every tool, and the automatic backup before changes, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. Feedback and pull requests welcome.
+> Status: v0.29.0, a personal learning project. Every tool except `fomod`, `wait_for_install` and `install_mod`'s new FOMOD path (new in 0.29.0), and the automatic backup before changes, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. Feedback and pull requests welcome.
 
 ## How it works
 
@@ -76,7 +76,9 @@ AI client ⇄ (stdio) ⇄ bridge.ps1 ⇄ (HTTP, 127.0.0.1 + token) ⇄ mo2_mcp p
 | `create_mod_from_overwrite` | Move Overwrite (or some of its folders) into a new or existing mod; `dry_run` shows the plan first. Files are moved, never deleted |
 | `loot_sort` | Sort with your standalone LOOT (the LOOT executable configured in MO2, not MO2's built-in sort): runs it with LOOT's `--auto-sort` option, waits, refreshes and lists only the plugins that moved, plus LOOT's messages for your enabled plugins. `dry_run` shows LOOT's last messages and what its last sort moved without sorting |
 | `run_executable` / `wait_for_run` / `list_runs` | Start a configured executable through the VFS, wait for it, refresh afterwards |
-| `install_mod` | Install an archive — **only after the user confirms a Yes/No dialog in MO2** |
+| `install_mod` | Install an archive — **only after the user confirms a Yes/No dialog in MO2**. Comes back as soon as MO2's FOMOD installer opens, with its first page |
+| `fomod` | Read the FOMOD installer's current page, tick or untick options and press Next, Back, Install or Cancel — **only options the user approved in chat** |
+| `wait_for_install` | Wait for an install started with `install_mod` to finish |
 | `download_mod` / `wait_for_download` | Download a Nexus file into MO2's downloads folder through MO2's own Nexus login (needs Nexus Premium), and wait for it |
 
 Read-only tools are marked `readOnlyHint` so clients can auto-approve them.
@@ -115,7 +117,7 @@ Requirements: Windows, Mod Organizer 2 **2.5.x** (with its Python plugin support
 ## Safety
 
 - Listens on `127.0.0.1` only; requests need the token from `connection.json`, a local `Host` header and no browser `Origin` header.
-- `install_mod` always shows a Yes/No dialog in MO2. Changes are refused while a program started with `run_executable` is still running.
+- `install_mod` always shows a Yes/No dialog in MO2. In a FOMOD installer, `fomod` only ticks options by name, and the AI is told to choose only what you approved in chat; every name is checked before anything is clicked. While an install is in progress, every other change is refused, and a FOMOD window you opened yourself can't be driven. Changes are refused while a program started with `run_executable` is still running.
 - Changes are also refused while a modal window is open in MO2: MO2 blocks your own input to the mod list then, but such a window still runs the plugin's queued calls, so without this check a change could slip in underneath (found 24 Nov). The error names the window. Reading tools keep working.
 - `download_mod` uses MO2's own Nexus login (`IDownloadManager.startDownloadNexusFile`). The plugin never reads, stores or returns your Nexus API key. It shows no dialog in MO2, so the AI is told to download only files you approved in chat; the download only lands in MO2's downloads folder, and installing it still goes through `install_mod`'s dialog.
 - `share_load_order` is the only tool that uploads your files (`download_mod` only fetches from Nexus). It is marked as reaching the internet (not read-only), its description tells the AI to ask you first, it sends only the backup's lists and INIs, it refuses files with personal paths, and your `lol_token` is used only in the request's `Authorization` header.
@@ -132,7 +134,7 @@ QT_QPA_PLATFORM=offscreen python tests/test_e2e.py   # end-to-end test against a
 
 The test starts the real plugin and HTTP server against a fake organizer (`tests/mobase.py` is a tiny runtime stand-in for `mobase`) and exercises every tool over HTTP.
 
-Every tool has also run against a live MO2 2.5.2 with Skyrim SE 1.7.104; the results are in [issue #6](https://github.com/Wasarion/mo2-mcp/issues/6). Not tried live: installing an archive with a FOMOD installer (MO2 shows its own installer dialog to the user).
+Every tool has also run against a live MO2 2.5.2 with Skyrim SE 1.7.104; the results are in [issue #6](https://github.com/Wasarion/mo2-mcp/issues/6). Not tried live yet: `fomod` driving a FOMOD installer.
 
 ## Limits
 

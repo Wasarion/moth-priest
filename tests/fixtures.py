@@ -405,3 +405,86 @@ class FakeLol:
 
     def close(self):
         self.server.shutdown()
+
+
+def make_fomod_dialog(pages, mod_name="Test Mod"):
+    """A stand-in for MO2's FomodInstallerDialog with the real object names (modorganizer-installer_fomod).
+    pages: [{"title": str (a title starting "skip:" is skipped by Next), "groups": [{"name": str,
+    "kind": "one" | "one_or_none" | "any" | "all", "options": [(name, description, enabled)]}]}].
+    Next is disabled while a "one" group has nothing checked (tooltip lists it); its text is "Install" on the last
+    shown page, which accepts the dialog. Build and use on the GUI thread."""
+    from PyQt6.QtCore import QCoreApplication
+    from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QGroupBox, QPushButton, QRadioButton,
+                                 QStackedWidget, QVBoxLayout)
+    tr = lambda t: QCoreApplication.translate("FomodInstallerDialog", t)
+    dlg = QDialog(); dlg.setObjectName("FomodInstallerDialog"); dlg.setWindowTitle("Install Mods")
+    lay = QVBoxLayout(dlg)
+    combo = QComboBox(); combo.setObjectName("nameCombo"); combo.addItem(mod_name); combo.setEditable(True); lay.addWidget(combo)
+    stack = QStackedWidget(); stack.setObjectName("stepsStack"); lay.addWidget(stack)
+    nxt, prev, cancel = QPushButton(tr("Next")), QPushButton(tr("Back")), QPushButton(tr("Cancel"))
+    nxt.setObjectName("nextBtn"); prev.setObjectName("prevBtn"); cancel.setObjectName("cancelBtn")
+    for b in (nxt, prev, cancel):
+        lay.addWidget(b)
+    history: list[int] = []
+    needs: list[list[tuple[str, list]]] = []
+    for p in pages:
+        page = QGroupBox(p["title"]); pl = QVBoxLayout(page); page_needs = []
+        for g in p["groups"]:
+            box = QGroupBox(g["name"]); gl = QVBoxLayout(); gl.setObjectName("grouplayout"); box.setLayout(gl)
+            buttons = []
+            for name, desc, enabled in g["options"]:
+                b = QRadioButton(name) if g["kind"] in ("one", "one_or_none") else QCheckBox(name)
+                b.setObjectName("choice"); b.setProperty("description", desc)
+                if g["kind"] == "all":
+                    b.setChecked(True); b.setEnabled(False)
+                else:
+                    b.setEnabled(enabled)
+                gl.addWidget(b); buttons.append(b)
+            if g["kind"] == "one_or_none":
+                none = QRadioButton("None"); none.setObjectName("none"); gl.addWidget(none)
+            if g["kind"] == "one":
+                page_needs.append((g["name"], buttons))
+            pl.addWidget(box)
+        stack.addWidget(page); needs.append(page_needs)
+
+    def shown_after(i):
+        j = i + 1
+        while j < len(pages) and pages[j]["title"].startswith("skip:"):
+            j += 1
+        return j
+
+    def update():
+        if not pages:  # MO2's transformToSmallInstall: no pages, the stack is hidden, Next keeps "Next" and installs
+            stack.setVisible(False); prev.setEnabled(False); return
+        i = stack.currentIndex()
+        missing = [n for n, bs in needs[i] if not any(b.isChecked() for b in bs)]
+        prev.setEnabled(bool(history))
+        if missing:
+            nxt.setText(tr("Disabled")); nxt.setEnabled(False)
+            nxt.setToolTip("This button is disabled because the following group(s) need a selection: " + ", ".join(missing))
+        else:
+            nxt.setEnabled(True); nxt.setToolTip("")
+            nxt.setText(tr("Install") if shown_after(i) >= len(pages) else tr("Next"))
+
+    def on_next():
+        if not pages:
+            dlg.chosen = []; dlg.accept(); return
+        i = stack.currentIndex()
+        j = shown_after(i)
+        if j >= len(pages):
+            dlg.chosen = [b.text() for k in history + [i] for b in stack.widget(k).findChildren(QRadioButton) + stack.widget(k).findChildren(QCheckBox)
+                          if b.isChecked() and b.objectName() == "choice"]
+            dlg.accept(); return
+        history.append(i); stack.setCurrentIndex(j); update()
+
+    def on_prev():
+        if history:
+            stack.setCurrentIndex(history.pop()); update()
+
+    nxt.clicked.connect(on_next); prev.clicked.connect(on_prev); cancel.clicked.connect(dlg.reject)
+    for k in range(stack.count()):
+        for b in stack.widget(k).findChildren(QRadioButton) + stack.widget(k).findChildren(QCheckBox):
+            b.clicked.connect(update)
+    dlg.chosen = []
+    update()
+    return dlg

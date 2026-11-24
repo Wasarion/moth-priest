@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.29.0
+
+- **FOMOD installs with the options the user approved.** `install_mod` now posts MO2's install and comes back as soon as the FOMOD installer opens (`status: "fomod"` with its first page: groups, options, ticked or not, descriptions, the Next button's state), when another MO2 window waits for the user (`status: "dialog"`), when the install is done (as before, plus `install_id`), or after `wait_seconds` (default 60). New argument `wait_seconds`.
+- New tool **`fomod`**: reads the current page, `select` / `unselect` options by name (case-insensitive, "Group/Option" when a name is in two groups), and `action` next, back, install (last page only) or cancel. Unknown, ambiguous or disabled options are refused before anything is clicked. Only for installs started by `install_mod`; refused while another window (e.g. the screenshot viewer) is on top. Works with FOMODs that have no options (MO2's "small install": only `install`), with a translated MO2 (the Next button's text is compared with MO2's own translations), and with option and group names holding "/" or "&". Two options of the same pick-one group in one call are refused. MO2's extraction progress window counts as still installing, never as a window to answer.
+- New tool **`wait_for_install`** (47 tools).
+- While an install is in progress, every other change is refused ("An install is in progress … Nothing was changed"), also between windows while files are copied. One install at a time. An installer that raises is reported as failed, never left running.
+- The server instructions tell the AI to show each FOMOD page and choose only options the user approved in chat.
+- New modules `fomod.py` (from the object names in MO2's `modorganizer-installer_fomod`) and `installs.py`; `MainThreadInvoker.post`.
+
 ## 0.28.0
 
 - **Changes are refused while a window is open in MO2.** A live test with MO2's Settings window open showed that tools could still switch mods on and off: a modal window's event loop runs the plugin's queued calls, although MO2 blocks the user's own input to the main window. Every tool that changes something (`writes=True`, 15 tools) now checks `QApplication.activeModalWidget()` first and is refused with "A window is open in MO2 ("<title>"): answer or close it first, then try again. Nothing was changed." No backup is made then. For tools that run on MO2's thread the check runs again in the same job, right before the change. Reading tools keep working. This also protects an open install question or FOMOD installer from other changes. Idea from MO2 Agent Control 1.1.0. `wait_for_run` doesn't refresh MO2 while such a window is open (it says so in `note`). When MO2's thread is busy (profile switch, refresh) a change now fails with "MO2 is busy … Nothing was changed" instead of a bare TimeoutError. New module `dialogs.py`.

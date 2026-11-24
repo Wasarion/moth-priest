@@ -130,7 +130,21 @@ class Org:
     def createMod(s,name):
         p=os.path.join(s.modsPath(),str(name)); os.makedirs(p); s.pending.append(str(name)); return Mod(str(name),p,str(name).endswith("_separator"))
     def startApplication(s,exe,args=[],cwd=""): s.started.append(exe); return 1234
-    def installMod(s,path,name=""): return None
+    fomod_pages = None; fomod_chosen = None
+    def installMod(s,path,name=""):
+        base_ = os.path.basename(path)
+        if base_ == "boom.7z": raise RuntimeError("archive is broken")
+        if base_.startswith("fomod"):
+            from fixtures import make_fomod_dialog
+            d = make_fomod_dialog(s.fomod_pages, name or "Fomod Mod"); d.setModal(True)
+            ok = d.exec() == 1; s.fomod_chosen = d.chosen; d.deleteLater()
+            if not ok: return None
+        elif base_ != "plain.7z":
+            return None
+        n = name or os.path.splitext(base_)[0]
+        p_ = os.path.join(s.modsPath(), n); os.makedirs(p_, exist_ok=True)
+        s.ml.order.append(n); s.ml.mods[n] = Mod(n, p_)
+        return s.ml.mods[n]
     def downloadManager(s): return s.dm
 
 class DownloadManager:
@@ -878,7 +892,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 45 tools", len(names)==45 and "backups" in names and "share_load_order" in names)
+        check("tools/list has 47 tools", len(names)==47 and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -1031,6 +1045,108 @@ def client():
         check("a busy MO2 gives a clear refusal saying nothing was changed, no backup",
               e and "busy" in tb_ and "Nothing was changed" in tb_ and "TimeoutError" not in tb_
               and ("Unused" in org.ml.active) == was_ and len(os.listdir(bkroot_)) == nbk1_)
+        from mo2_mcp import fomod as fm_
+        from fixtures import make_fomod_dialog
+        FPAGES_ = [
+            {"title": "Main", "groups": [
+                {"name": "Version", "kind": "one", "options": [("Option A", "The first one.", True), ("Option B", "x" * 400, True)]},
+                {"name": "Extras", "kind": "any", "options": [("Same", "extra one", True), ("Locked", "can't", False)]},
+                {"name": "Core", "kind": "all", "options": [("Core files", "always", True)]}]},
+            {"title": "skip:Hidden", "groups": [{"name": "H", "kind": "any", "options": [("Hidden opt", "", True)]}]},
+            {"title": "Patches", "groups": [
+                {"name": "Group 1", "kind": "one_or_none", "options": [("Same", "patch one", True)]},
+                {"name": "Group 2", "kind": "any", "options": [("Same", "patch two", True)]}]}]
+        def fstart_():
+            d = make_fomod_dialog(FPAGES_); d.setModal(True); d.show(); return d
+        fd_ = plug._invoker.invoke(fstart_)
+        try:
+            inv_ = plug._invoker.invoke
+            d1_ = inv_(lambda: fm_.describe(fm_.find()))
+            g1_ = d1_["groups"]
+            check("fomod.describe: page, groups, kinds, options, Next disabled with its reason, no Back",
+                  d1_["mod_name"] == "Test Mod" and d1_["page"] == {"number": 1, "title": "Main"}
+                  and [(g["name"], g["kind"]) for g in g1_] == [("Version", "pick one"), ("Extras", "pick any"), ("Core", "all required")]
+                  and [o["name"] for o in g1_[0]["options"]] == ["Option A", "Option B"] and len(g1_[0]["options"][1]["description"]) <= 300
+                  and g1_[1]["options"][1]["enabled"] is False and g1_[2]["options"][0]["checked"] is True
+                  and d1_["next"] == "Disabled" and "Version" in d1_["next_blocked_by"] and d1_["can_back"] is False)
+            def ferr_(sel=(), unsel=(), act=""):
+                try:
+                    inv_(lambda: fm_.apply(fm_.find(), list(sel), list(unsel), act)); return ""
+                except ValueError as e:
+                    return str(e)
+            check("fomod.apply: next while disabled is refused with the reason", "Version" in ferr_(act="next"))
+            e_unk_ = ferr_(sel=["Nope"])
+            check("fomod.apply: an unknown name lists the options and clicks nothing",
+                  "Option A" in e_unk_ and "Nope" in e_unk_ and not any(o["checked"] for o in inv_(lambda: fm_.describe(fm_.find()))["groups"][0]["options"]))
+            check("fomod.apply: a disabled option is refused", "Locked" in ferr_(sel=["Locked"]))
+            check("fomod.apply: unselecting a radio option is refused", ferr_(unsel=["Option A"]) != "")
+            check("fomod.apply: an unknown action is refused", ferr_(act="jump") != "")
+            ferr_(sel=["Option A"]); ferr_(sel=["option b", "Same"])
+            d2_ = inv_(lambda: fm_.describe(fm_.find()))
+            check("fomod.apply: select is case-insensitive; a pick-one group keeps only the new option",
+                  [o["checked"] for o in d2_["groups"][0]["options"]] == [False, True] and d2_["groups"][1]["options"][0]["checked"]
+                  and d2_["next"] == "Next")
+            ferr_(unsel=["Same"])
+            check("fomod.apply: unselect unticks a checkbox", not inv_(lambda: fm_.describe(fm_.find()))["groups"][1]["options"][0]["checked"])
+            check("fomod.apply: install before the last page is refused", ferr_(act="install") != "")
+            ferr_(act="next")
+            d3_ = inv_(lambda: fm_.describe(fm_.find()))
+            check("fomod: next skips a conditional page; the page after it is shown, with None and Back",
+                  d3_["page"]["title"] == "Patches" and d3_["can_back"] is True and d3_["next"] == "Install"
+                  and [o["name"] for o in d3_["groups"][0]["options"]] == ["Same", "None"])
+            e_amb_ = ferr_(sel=["Same"])
+            check("fomod.apply: a name in two groups needs Group/Option", "Group 1" in e_amb_ and "Group 2" in e_amb_)
+            check("fomod.apply: next on the last page is refused (use install)", ferr_(act="next") != "")
+            check("fomod.apply: Group/Option picks the right one", ferr_(sel=["Group 2/Same"]) == ""
+                  and inv_(lambda: fm_.describe(fm_.find()))["groups"][1]["options"][0]["checked"])
+            ferr_(act="install")
+            check("fomod.apply: install on the last page accepts the dialog",
+                  inv_(lambda: fd_.result()) == 1 and inv_(lambda: fm_.find()) is None
+                  and fd_.chosen == ["Option B", "Core files", "Same"])
+        finally:
+            plug._invoker.invoke(lambda: (fd_.close(), fd_.deleteLater()))
+        def fopen_(pages_):
+            return plug._invoker.invoke(lambda: (lambda d: (d.setModal(True), d.show(), d)[2])(make_fomod_dialog(pages_)))
+        def fclose_(d_):
+            plug._invoker.invoke(lambda: (d_.close(), d_.deleteLater()))
+        def ferr2_(sel=(), unsel=(), act=""):
+            try:
+                plug._invoker.invoke(lambda: fm_.apply(fm_.find(), list(sel), list(unsel), act)); return ""
+            except ValueError as e:
+                return str(e)
+        sd_ = fopen_([])
+        try:
+            ds_ = plug._invoker.invoke(lambda: fm_.describe(fm_.find()))
+            check("fomod: a FOMOD with no options (small install) is described as such, ready to install",
+                  ds_.get("small_install") is True and ds_["groups"] == [] and ds_["next"] == "Install")
+            check("fomod: on a small install, next is refused (it would install) and install works",
+                  ferr2_(act="next") != "" and ferr2_(act="install") == "" and plug._invoker.invoke(lambda: sd_.result()) == 1)
+        finally:
+            fclose_(sd_)
+        nd_ = fopen_([{"title": "Main", "groups": [
+            {"name": "Textures", "kind": "one", "options": [("1K/2K", "", True), ("4K", "", True)]},
+            {"name": "CBBE/3BA patches", "kind": "any", "options": [("Patch", "", True)]},
+            {"name": "Extras", "kind": "any", "options": [("Bells & Whistles", "", True)]}]}])
+        try:
+            dn_ = plug._invoker.invoke(lambda: fm_.describe(fm_.find()))
+            check("fomod: option names keep their '&' as written", "Bells & Whistles" in [o["name"] for o in dn_["groups"][2]["options"]])
+            check("fomod: names with '/' match whole, or as Group/Option with a '/' in the group",
+                  ferr2_(sel=["1K/2K"]) == "" and ferr2_(sel=["CBBE/3BA patches/Patch"]) == "" and ferr2_(sel=["Bells & Whistles"]) == "")
+            check("fomod: two options of the same pick-one group in one call are refused", "Textures" in ferr2_(sel=["1K/2K", "4K"]))
+        finally:
+            fclose_(nd_)
+        from PyQt6.QtCore import QTranslator, QCoreApplication as QCA_
+        class SvTr_(QTranslator):
+            def translate(self, ctx, src, dis=None, n=-1):
+                return {"Install": "Installera", "Next": "Nästa", "Disabled": "Avaktiverad"}.get(src, "") if ctx == "FomodInstallerDialog" else ""
+        trn_ = SvTr_(); plug._invoker.invoke(lambda: QCA_.installTranslator(trn_))
+        td2_ = fopen_([{"title": "Only", "groups": [{"name": "G", "kind": "any", "options": [("X", "", True)]}]}])
+        try:
+            dt_ = plug._invoker.invoke(lambda: fm_.describe(fm_.find()))
+            check("fomod: a translated MO2 (Install = Installera) is still read as the last page",
+                  dt_["next"] == "Install" and ferr2_(act="next") != "" and ferr2_(act="install") == "")
+        finally:
+            fclose_(td2_); plug._invoker.invoke(lambda: QCA_.removeTranslator(trn_))
         from mo2_mcp import lol as lolm_
         from fixtures import FakeLol
         fk_ = FakeLol(); api0_ = lolm_.API; lolm_.API = fk_.url
@@ -1142,6 +1258,66 @@ def client():
         os.makedirs(org.downloadsPath(),exist_ok=True); open(os.path.join(org.downloadsPath(),"a.7z"),"w").close()
         e,t = call("install_mod", {"archive":"a.7z"}); check("install declined in dialog -> isError", e and "declined" in t)
         e,t = call("install_mod", {"archive":"missing.7z"}); check("install missing archive", e and "not found" in t)
+        for f_ in ("plain.7z", "fomod_a.7z", "fomod_b.7z", "boom.7z"):
+            open(os.path.join(org.downloadsPath(), f_), "w").close()
+        plug._tools.confirm_install = lambda a_, n_: True
+        org.fomod_pages = [
+            {"title": "Main", "groups": [{"name": "Version", "kind": "one", "options": [("Option A", "a", True), ("Option B", "b", True)]}]},
+            {"title": "Patches", "groups": [{"name": "Patches", "kind": "any", "options": [("USSEP patch", "p", True)]}]}]
+        try:
+            e,t = call("install_mod", {"archive": "plain.7z", "name": "Plain Mod"}); r_ = json.loads(t) if not e else {}
+            check("install_mod without a FOMOD answers as before, with install_id",
+                  not e and r_.get("installed") == "Plain Mod" and r_.get("enabled") is False and isinstance(r_.get("install_id"), int))
+            e,t = call("install_mod", {"archive": "fomod_a.7z", "name": "Fomod Mod"}); r_ = json.loads(t) if not e else {}
+            iid_ = r_.get("install_id")
+            check("install_mod comes back at the FOMOD window with page 1",
+                  not e and r_.get("status") == "fomod" and r_["fomod"]["page"]["title"] == "Main"
+                  and [o["name"] for o in r_["fomod"]["groups"][0]["options"]] == ["Option A", "Option B"])
+            e,t = call("set_mods_enabled", {"names": ["Unused"], "enabled": True})
+            check("other changes are refused during the install, naming it", e and "install" in t.lower() and "Nothing was changed" in t)
+            e,t = call("install_mod", {"archive": "plain.7z", "name": "Second"})
+            check("a second install_mod during an install is refused", e and "in progress" in t)
+            e,t = call("fomod", {"install_id": iid_}); r_ = json.loads(t) if not e else {}
+            check("fomod without arguments reads the page", not e and r_.get("status") == "fomod" and r_["fomod"]["next"] == "Disabled")
+            e,t = call("fomod", {"install_id": iid_, "select": ["Option B"], "action": "next"}); r_ = json.loads(t) if not e else {}
+            check("fomod select + next shows page 2", not e and r_.get("status") == "fomod" and r_["fomod"]["page"]["title"] == "Patches"
+                  and r_["fomod"]["next"] == "Install")
+            e,t = call("fomod", {"install_id": iid_, "select": ["Nope"]})
+            check("fomod with an unknown option is refused, listing the options", e and "USSEP patch" in t)
+            e,t = call("fomod", {"install_id": 999})
+            check("fomod with an unknown install_id is refused", e and "Not an install started by Claude" in t)
+            e,t = call("fomod", {"install_id": iid_, "select": ["USSEP patch"], "action": "install"}); r_ = json.loads(t) if not e else {}
+            check("fomod install finishes the install; MO2 saw exactly the chosen options",
+                  not e and r_.get("installed") == "Fomod Mod" and r_.get("install_id") == iid_ and org.fomod_chosen == ["Option B", "USSEP patch"])
+            e,t = call("wait_for_install", {"install_id": iid_}); r_ = json.loads(t) if not e else {}
+            check("wait_for_install reports the finished install", not e and r_.get("installed") == "Fomod Mod")
+            e,t = call("set_mods_enabled", {"names": ["Unused"], "enabled": True})
+            check("changes work again after the install", not e)
+            e,t = call("install_mod", {"archive": "fomod_b.7z", "name": "Fomod B"}); iid2_ = json.loads(t)["install_id"] if not e else 0
+            from PyQt6.QtWidgets import QProgressDialog as QPD_
+            pd_ = plug._invoker.invoke(lambda: (lambda d: (d.setWindowTitle("Extracting files"), d.setModal(True), d.show(), d)[3])(QPD_()))
+            e,tpd_ = call("fomod", {"install_id": iid2_, "action": "next"})
+            check("fomod while MO2's progress window is up says MO2 is still working, not 'answer it'",
+                  e and "still working" in tpd_ and "answer" not in tpd_.lower())
+            e,t = call("wait_for_install", {"install_id": iid2_, "timeout_seconds": 5}); r_ = json.loads(t) if not e else {}
+            check("wait_for_install treats MO2's progress window as still installing, not as a window to answer",
+                  not e and r_.get("status") == "installing")
+            plug._invoker.invoke(lambda: (pd_.close(), pd_.deleteLater()))
+            from PyQt6.QtWidgets import QMessageBox as QMB_
+            box_ = plug._invoker.invoke(lambda: (lambda b: (b.setWindowTitle("Install anyway?"), b.setModal(True), b.show(), b)[3])(QMB_()))
+            e,tbx_ = call("fomod", {"install_id": iid2_, "action": "next"})
+            plug._invoker.invoke(lambda: (box_.close(), box_.deleteLater()))
+            check("fomod is refused while another window (here a message box) is on top of the FOMOD window, naming it", e and "Install anyway?" in tbx_)
+            e,t = call("fomod", {"install_id": iid2_, "action": "cancel"})
+            check("fomod cancel ends the install as cancelled", e and "cancelled or failed" in t)
+            e,t = call("wait_for_install", {"install_id": iid2_})
+            check("wait_for_install reports the cancelled install", e and "cancelled" in t)
+            e,t = call("install_mod", {"archive": "boom.7z"})
+            check("installMod raising ends as failed with the error text", e and "archive is broken" in t)
+            e,t = call("set_mods_enabled", {"names": ["Unused"], "enabled": True})
+            check("after a failed install changes work again", not e)
+        finally:
+            plug._tools.confirm_install = lambda a_, n_: False
         dl=org.downloadsPath()
         old=os.path.join(dl,"Old copy.7z"); open(old,"w").close()  # an earlier download of the same file
         with open(old+".meta","w") as f: f.write("[General]\nmodID=199063\nfileID=1\n")
@@ -2057,7 +2233,7 @@ def client():
         org.pl.order.remove("ccTest.esl"); del org.pl.st["ccTest.esl"]
         org.pl.order.remove("Assets.esp"); del org.pl.st["Assets.esp"]; del org.plugin_files["Skyrim.esm"]
         org.pl.order.remove("Bwin.esp"); del org.pl.st["Bwin.esp"]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==45)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==47)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, assets, backups, crashlog, dialogs, dds, interface, lol, loot, nif, outputs, patches, pex, records, saves, scripts, snapshots, swf, toollogs, vfs
+from . import animations, assets, backups, crashlog, dialogs, fomod, installs, dds, interface, lol, loot, nif, outputs, patches, pex, records, saves, scripts, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -34,6 +34,9 @@ from .skse import dll_file_version, parse_skse_log
 log = logging.getLogger("mo2_mcp")
 
 PLUGIN_NAME = "Claude MCP Server"  # plugin.py returns this as name(); settings are stored under it
+INSTALL_QUESTION_WAIT = 1800  # seconds the user has to answer MO2's Yes/No install question
+INSTALL_WAIT_MAX = 300  # seconds install_mod / wait_for_install wait at most per call
+OTHER_WINDOW_GRACE = 3.0  # a non-FOMOD window open this long during an install is reported to the AI
 BACKUP_FOLDER = "mo2mcp_backups"
 MAX_BACKUPS_LISTED = 50
 MAX_WAIT = 600  # seconds one wait_for_run or wait_for_download call may block
@@ -104,12 +107,15 @@ class Mo2Tools:
         confirm_install: Callable[[str, str], bool],
         invoke: Callable[[Callable[[], Any], float], Any],
         main_window: Callable[[], QMainWindow | None] = lambda: None,
+        post: Callable[[Callable[[], Any]], None] | None = None,
     ):
         self.org = organizer
         self.main_window = main_window  # MO2's window, once its UI is up (for the profile box)
         self.runs = runs
         self.confirm_install = confirm_install
         self.invoke = invoke  # run something on the GUI thread (for worker-thread tools)
+        self.post = post or self._no_post  # run something on the GUI thread later, without waiting
+        self.installs = installs.Installs()
         # Downloads started by download_mod, keyed by our own id: (mod_id, file_id, start time, downloads folder).
         # MO2's own download ids are not stable (its list is re-sorted), so finished archives are found by their .meta.
         self._dl_lock = threading.Lock()
@@ -2670,20 +2676,124 @@ class Mo2Tools:
         run = self.runs.add(title, exe_args, int(handle))
         return run.describe() | {"note": "Use wait_for_run to wait for it, then refresh if it wrote files."}
 
+    @staticmethod
+    def _no_post(fn: Callable[[], Any]) -> None:
+        raise ToolError("Installing needs MO2's thread (no post function was given).")
+
     def install_mod(self, args: dict[str, Any]) -> Any:
+        """Ask the user (Yes/No in MO2), then post MO2's installMod and come back when it is done, when its FOMOD
+        window opens, when another window waits for the user, or after wait_seconds (installs.py)."""
         path = str(args["archive"])
         if not os.path.isabs(path):
-            path = os.path.join(self.org.downloadsPath(), path)
+            path = os.path.join(self.invoke(lambda: self.org.downloadsPath(), 30), path)
         if not os.path.isfile(path):
             raise ToolError(f"Archive not found: {path}")
+        busy = self.installs.running()
+        if busy:
+            raise ToolError(f"An install is in progress (install {busy.id}): finish it with fomod or wait_for_install first.")
         suggestion = str(args.get("name", ""))
-        if not self.confirm_install(path, suggestion):
+        if not self.invoke(lambda: self.confirm_install(path, suggestion), INSTALL_QUESTION_WAIT):
             raise ToolError("The user declined the installation in MO2.")
-        mod = self.org.installMod(path, suggestion)
-        if mod is None:
-            raise ToolError("Installation cancelled or failed.")
-        return {"installed": mod.name(), "priority": self.org.modList().priority(mod.name()), "enabled": False,
-                "note": "New mods are installed disabled; enable with set_mods_enabled."}
+        rec = self.installs.start(path)
+
+        def job() -> None:  # on MO2's thread; installMod returns only when the install (FOMOD window included) is over
+            try:
+                mod = self.org.installMod(path, suggestion)
+                if mod is None:
+                    self.installs.finish(rec.id, cancelled=True)
+                    return
+                name = mod.name()
+                self.installs.finish(rec.id, {"installed": name, "priority": self.org.modList().priority(name),
+                                              "enabled": False,
+                                              "note": "New mods are installed disabled; enable with set_mods_enabled."})
+            except Exception as e:  # noqa: BLE001 - recorded, never left "running"
+                log.exception(f"Claude MCP: install {rec.id} failed")
+                self.installs.finish(rec.id, error=f"{type(e).__name__}: {e}")
+        self.post(job)
+        return self._install_progress(rec, max(0.0, min(float(args.get("wait_seconds") or 60), INSTALL_WAIT_MAX)))
+
+    def _install_outcome(self, rec: installs.Install) -> dict[str, Any]:
+        if rec.status == "done" and rec.result is not None:
+            return {**rec.result, "install_id": rec.id}
+        if rec.status == "failed":
+            raise ToolError(f"Installation failed: {rec.error}")
+        raise ToolError(f"Installation cancelled or failed (install {rec.id}).")
+
+    def _install_progress(self, rec: installs.Install, wait: float) -> dict[str, Any]:
+        """Wait up to `wait` s for the install to end or a window to need the user. A window other than the FOMOD
+        installer is reported once it has stayed open OTHER_WINDOW_GRACE s (progress windows close by themselves)."""
+        deadline = time.monotonic() + wait
+        other_since: tuple[str, float] | None = None
+        while True:
+            if not rec.running:
+                return self._install_outcome(rec)
+
+            def look() -> tuple[str, dict[str, Any] | None]:
+                dlg = fomod.find()
+                if dlg is not None:
+                    return "", fomod.describe(dlg)
+                if fomod.progress_open():  # MO2 extracting or copying files: still installing, nothing to answer
+                    return "", None
+                return dialogs.open_dialog(), None
+            try:
+                window, page = self.invoke(look, 30)
+            except TimeoutError:  # MO2's thread busy with the install itself: keep waiting
+                window, page = "", None
+            if page is not None:
+                return {"status": "fomod", "install_id": rec.id, "fomod": page,
+                        "note": "Show the user this page and propose options. Only after their OK call fomod with "
+                                "select/unselect and action next (or install on the last page)."}
+            now = time.monotonic()
+            if window:
+                if other_since is None or other_since[0] != window:
+                    other_since = (window, now)
+                elif now - other_since[1] >= OTHER_WINDOW_GRACE:
+                    return {"status": "dialog", "install_id": rec.id, "window": window,
+                            "note": "A window is open in MO2. If it asks something, the user answers it in MO2; "
+                                    "then call wait_for_install."}
+            else:
+                other_since = None
+            if now >= deadline:
+                if rec.done.wait(0):
+                    continue
+                return {"status": "installing", "install_id": rec.id, "note": "Still installing; call wait_for_install."}
+            rec.done.wait(0.25)
+
+    def fomod_step(self, args: dict[str, Any]) -> Any:
+        rec = self.installs.get(int(args["install_id"]))
+        if rec is None:
+            raise ToolError("Not an install started by Claude (unknown install_id). A FOMOD window the user opened "
+                            "is theirs to answer.")
+        if not rec.running:
+            return self._install_outcome(rec)
+        select = [str(x) for x in args.get("select") or []]
+        unselect = [str(x) for x in args.get("unselect") or []]
+        action = str(args.get("action") or "")
+
+        def act() -> tuple[str, str]:
+            dlg = fomod.find()
+            if dlg is None:
+                working = fomod.progress_open()
+                return ("working", working) if working else ("other", dialogs.open_dialog())
+            fomod.apply(dlg, select, unselect, action)
+            return "ok", ""
+        try:
+            state, window = self.invoke(act, 60)
+        except ValueError as e:
+            raise ToolError(str(e)) from None
+        if state == "working":
+            raise ToolError(f"MO2 is still working (\"{window}\"): call wait_for_install, then fomod again. "
+                            "Nothing was changed.")
+        if state == "other" and window:
+            raise ToolError(f"The FOMOD window is not in front: \"{window}\" is open in MO2. The user answers it "
+                            "there; then call fomod again.")
+        return self._install_progress(rec, 30 if action in ("install", "cancel") or state == "other" else 0)
+
+    def wait_for_install(self, args: dict[str, Any]) -> Any:
+        rec = self.installs.get(int(args["install_id"]))
+        if rec is None:
+            raise ToolError("Unknown install_id.")
+        return self._install_progress(rec, max(0.0, min(float(args.get("timeout_seconds") or 120), INSTALL_WAIT_MAX)))
 
     # -- worker-thread tools --------------------------------------------------------
     def wait_for_run(self, args: dict[str, Any]) -> Any:
@@ -3024,8 +3134,16 @@ class Mo2Tools:
                  "shows LOOT's last messages and what its last sort moved.",
                  {"executable": s, "dry_run": b, "timeout_seconds": {"type": "integer"}},
                  self.loot_sort, writes=True, backs_up=True, main_thread=False, timeout=MAX_WAIT + 200),
-            Tool("install_mod", "Install an archive from the downloads folder (or an absolute path). ONLY after the user approved this exact install in chat; MO2 also asks them to confirm. Installer dialogs (FOMOD) appear in MO2 for the user.",
-                 {"archive": s, "name": s}, self.install_mod, ["archive"], writes=True, backs_up=True, timeout=1800),
+            Tool("install_mod", "Install an archive from the downloads folder (or an absolute path). ONLY after the user approved this exact install in chat; MO2 also asks them to confirm. Comes back when done (installed mod, install_id), when MO2's FOMOD installer opens (status fomod with its first page: then show the user the page, propose options and wait for their OK before calling fomod), when another MO2 window waits for the user (status dialog), or after wait_seconds (default 60; then wait_for_install).",
+                 {"archive": s, "name": s, "wait_seconds": {"type": "integer"}}, self.install_mod, ["archive"],
+                 writes=True, backs_up=True, main_thread=False, timeout=MAX_WAIT + 60),
+            Tool("fomod", "Drive the FOMOD installer window of an install started with install_mod. Without select/unselect/action it reads the current page. select / unselect: option names on the current page (case-insensitive; \"Group/Option\" when a name is in two groups); action: next, back, install (last page only) or cancel. NEVER choose an option the user didn't approve in chat. Comes back with the next page, or with the install's result after install.",
+                 {"install_id": {"type": "integer"}, "select": {"type": "array", "items": s},
+                  "unselect": {"type": "array", "items": s}, "action": {"type": "string", "enum": ["next", "back", "install", "cancel"]}},
+                 self.fomod_step, ["install_id"], writes=True, on_fomod=True, main_thread=False, timeout=120),
+            Tool("wait_for_install", f"Wait (max {INSTALL_WAIT_MAX} s) for an install started with install_mod: its result, or its FOMOD page / open window.",
+                 {"install_id": {"type": "integer"}, "timeout_seconds": {"type": "integer"}},
+                 self.wait_for_install, ["install_id"], main_thread=False, timeout=MAX_WAIT + 60),
             Tool("download_mod", "Download a Nexus file into MO2's downloads folder through MO2's own Nexus login (needs Premium). ONLY after the user approved this exact file (mod name, file name, Nexus page) in chat. Get mod_id and file_id from the mod page's Files tab. Waits up to wait_seconds (default 300) and returns the archive name for install_mod.",
                  {"mod_id": {"type": "integer"}, "file_id": {"type": "integer"}, "wait_seconds": {"type": "integer"}},
                  self.download_mod, ["mod_id", "file_id"], writes=True, main_thread=False, timeout=MAX_WAIT + 70),

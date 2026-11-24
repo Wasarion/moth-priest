@@ -44,6 +44,10 @@ class MainThreadInvoker(QObject):
     def _run(self, job: _Job) -> None:
         job.run()
 
+    def post(self, fn: Callable[[], Any]) -> None:
+        """Run fn on the GUI thread later, without waiting for it (it must handle its own errors)."""
+        self._submit.emit(_Job(fn))
+
     def invoke(self, fn: Callable[[], Any], timeout: float = 60.0) -> Any:
         if threading.current_thread() is self._gui_thread:
             return fn()
