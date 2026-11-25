@@ -548,3 +548,64 @@ def make_skse_dll(path, exports=("SKSEPlugin_Version",), version_data=None):
     with open(path, "wb") as f:
         f.write(bytes(head) + bytes(sec))
     return path
+
+
+# Answers seen from https://api.nexusmods.com/v2/graphql on 25 Nov 2026 (Faster Objects, mod 196070), trimmed.
+NEXUS_MOD_196070 = {"modId": 196070, "name": "Faster Objects", "version": "1.0.4", "author": "Asciim0v",
+                    "summary": "Improves performance by adding runtime precombines to Skyrim",
+                    "status": "published", "updatedAt": "2026-11-19T14:09:55Z"}
+NEXUS_FILES_196070 = [
+    {"fileId": 823751, "name": "Faster Objects", "version": "1.0.0", "category": "ARCHIVED", "sizeInBytes": "1110841",
+     "date": 1792573710, "description": "Skyrim SE 1.5.97, AE 1.6.1170."},
+    {"fileId": 825451, "name": "Faster Objects", "version": "1.0.3", "category": "OLD_VERSION", "sizeInBytes": "1179083",
+     "date": 1792872444, "description": "Old."},
+    {"fileId": 841491, "name": "Faster Objects", "version": "1.0.4", "category": "MAIN", "sizeInBytes": "1201234",
+     "date": 1795097395, "description": "Skyrim SE 1.5.97, AE 1.6.640, AE 1.7.104. Requires SKSE."},
+]
+
+
+class FakeNexus:
+    """A local stand-in for Nexus's GraphQL API: records each request (with its parsed JSON body) and answers with
+    `status` and `reply` - a dict, or a callable taking the parsed body."""
+
+    def __init__(self):
+        import http.server
+        import threading
+        fake = self
+        self.requests: list[dict] = []
+        self.status = 200
+        self.reply = lambda body: {"data": {}}
+        self.truncate = False   # announce a longer body than is sent, then close: a cut-off answer
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n) or b"{}")
+                fake.requests.append({"path": self.path, "headers": dict(self.headers), "body": body})
+                answer = fake.reply(body) if callable(fake.reply) else fake.reply
+                out = json.dumps(answer).encode()
+                self.send_response(fake.status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out) + (100 if fake.truncate else 0)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def log_message(self, *a):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/v2/graphql"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def queries(self, word: str) -> int:
+        """How many recorded requests had `word` in their query."""
+        return sum(word in r["body"].get("query", "") for r in self.requests)
+
+    def standard(self, body: dict) -> dict:
+        """Answer game and lookup queries like the live API did for mod 196070; other mods are unknown."""
+        q, v = body.get("query", ""), body.get("variables") or {}
+        if "game(" in q:
+            return {"data": {"game": {"id": 1704}}}
+        if v.get("mod") == 196070:
+            return {"data": {"legacyMods": {"nodes": [NEXUS_MOD_196070]}, "modFiles": NEXUS_FILES_196070}}
+        return {"data": {"legacyMods": {"nodes": []}, "modFiles": []}}

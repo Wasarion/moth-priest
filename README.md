@@ -26,7 +26,7 @@ The assistant reads and changes MO2 through MO2's own plugin interface, so every
 
 No extra software is needed: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows.
 
-> Status: v0.38.1, a personal learning project. Every tool, including FOMOD installs, the automatic backup before changes and the status light, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. The Creation Kit tools (`check_seq`, `make_seq`, the `creationkit` log, `ck_settings`, `set_ck_setting`, `compile_papyrus`, `ck_changes`, `check_facegen`) ran live on 25 Nov 2026; `make_seq` and `set_ck_setting` as dry runs only. Feedback and pull requests welcome.
+> Status: v0.39.0, a personal learning project. Every tool, including FOMOD installs, the automatic backup before changes and the status light, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. The Creation Kit tools (`check_seq`, `make_seq`, the `creationkit` log, `ck_settings`, `set_ck_setting`, `compile_papyrus`, `ck_changes`, `check_facegen`) ran live on 25 Nov 2026; `make_seq` and `set_ck_setting` as dry runs only. Feedback and pull requests welcome.
 
 ## How it works
 
@@ -104,6 +104,7 @@ Click it to show or hide the **Claude** tab next to MO2's Log tab: one line per 
 | `install_mod` | Install an archive — **only after the user confirms a Yes/No dialog in MO2**. Comes back as soon as MO2's FOMOD installer opens, with its first page |
 | `fomod` | Read the FOMOD installer's current page, tick or untick options and press Next, Back, Install or Cancel — **only options the user approved in chat** |
 | `wait_for_install` | Wait for an install started with `install_mod` to finish |
+| `nexus_files` | A Nexus mod's details and its files with the file IDs `download_mod` needs (main, update and optional first; old versions with `all`), plus which installed mods come from that Nexus page and their version and file IDs. Uses Nexus's public GraphQL API: no API key, no account |
 | `download_mod` / `wait_for_download` | Download a Nexus file into MO2's downloads folder through MO2's own Nexus login (needs Nexus Premium), and wait for it |
 
 Read-only tools are marked `readOnlyHint` so clients can auto-approve them.
@@ -146,6 +147,7 @@ Requirements: Windows, Mod Organizer 2 **2.5.x** (with its Python plugin support
 - A name that fits more than one thing is refused with the exact names to use: a mod and a separator with the same name (the separator is then `<name>_separator`, and `list_mods` says so), two MO2 programs whose titles differ only in case, more than one LOOT when `loot_sort` isn't told which, or a mesh `source` that has the file in more than one archive. An exact, full name always works.
 - Changes are also refused while a modal window is open in MO2: MO2 blocks your own input to the mod list then, but such a window still runs the plugin's queued calls, so without this check a change could slip in underneath (found 24 Nov). The error names the window. Reading tools keep working.
 - `download_mod` uses MO2's own Nexus login (`IDownloadManager.startDownloadNexusFile`). The plugin never reads, stores or returns your Nexus API key. It shows no dialog in MO2, so the AI is told to download only files you approved in chat; the download only lands in MO2's downloads folder, and installing it still goes through `install_mod`'s dialog.
+- `nexus_files` sends only the Nexus mod ID and game to Nexus's public API, with no key or login, and is marked as reaching the internet. It never downloads anything.
 - `share_load_order` is the only tool that uploads your files (`download_mod` only fetches from Nexus). It is marked as reaching the internet (not read-only), its description tells the AI to ask you first, it sends only the backup's lists and INIs, it refuses files with personal paths, and your `lol_token` is used only in the request's `Authorization` header.
 - `connection.json` and `tools.json` are machine-specific and must never be committed (see `.gitignore`).
 - Anything that can read your user profile can read the token — the same trust boundary as MO2 itself. See [SECURITY.md](SECURITY.md).

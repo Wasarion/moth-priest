@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.39.0
+
+- New tool **`nexus_files`** (57 tools): a Nexus mod's details (name, version, author, last update, page link) and its files with the `file_id` that `download_mod` needs. Main, update and optional files come first, newest first within each; old and archived files are counted, and listed only with `all`. It also lists the installed MO2 mods from that Nexus page, with their version, whether they are enabled, and the file IDs from `meta.ini` (one per archive installed into the mod). It changes nothing, but it reaches nexusmods.com, so it is marked as reaching the internet and not as read-only.
+- It asks Nexus's public GraphQL API (`api.nexusmods.com/v2/graphql`) with no API key and no account. MO2's own Nexus bridge can't be used for this: Python can't receive its file list (a spike on 25 Nov got "C++ type 'QList<ModRepositoryFileInfo*>' is not supported as a signal argument type").
+- `download_mod`'s description now points to `nexus_files` for the file ID.
+- New module `nexus.py`.
+
 ## 0.38.1
 
 - `check_facegen`: a head in a mod's BSA is now judged against the other plugins of that mod when the plugin that loads the archive doesn't hold the NPC. Before, it fell back to Bethesda's plugin. Found on the live test build: Default Face NPCs Fixed.bsa holds the heads for the Creation Club NPCs that `DFNF - CC FULL.esp` changes, so 27 NPCs were wrongly reported as head mismatches, plus 3 as old looks. When none of the mod's plugins holds the NPC, Bethesda's plugin still counts, as before (USSEP's archive holds 17 such heads).

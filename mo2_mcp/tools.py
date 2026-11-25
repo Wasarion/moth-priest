@@ -7,6 +7,7 @@ approach of Antiarc123's "MCP - MO2" plugin (Nexus Mods site mod 2549, GPL-3.0-o
 from __future__ import annotations
 
 import collections
+import configparser
 import datetime
 import json
 import fnmatch
@@ -27,7 +28,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, archives, assets, backups, cksession, cksettings, crashlog, dialogs, facegen, fomod, installs, dds, interface, lol, loot, modcompare, nif, outputs, papyrus, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
+from . import animations, archives, assets, backups, cksession, cksettings, crashlog, dialogs, facegen, fomod, installs, dds, interface, lol, loot, modcompare, nexus, nif, outputs, papyrus, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -47,6 +48,29 @@ REFRESH_WAIT = 120  # seconds to wait for MO2 to finish a refresh
 BAD_NAME = re.compile(r'[\\/:*?"<>|]')
 OFFICIAL = re.compile(r"^(skyrim|update|dawnguard|hearthfires|dragonborn)\.esm$|^cc.*\.es[ml]$|^_resourcepack\.esl$",
                       re.IGNORECASE)
+
+
+def _installed_file_ids(mod_path: str) -> list[int]:
+    """The Nexus file ids MO2 noted in a mod's meta.ini, one per archive installed into the mod
+    ([installedFiles] 1\\fileid, 2\\fileid, ... size=N). Zero or unreadable entries are left out."""
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        cp.read(os.path.join(mod_path, "meta.ini"), encoding="utf-8")
+        if not cp.has_section("installedFiles"):
+            return []
+        sec = cp["installedFiles"]
+        count = int(sec.get("size", "0") or 0)
+    except (configparser.Error, OSError, ValueError, UnicodeDecodeError):
+        return []
+    out: list[int] = []
+    for i in range(1, count + 1):
+        try:
+            fid = int(sec.get(f"{i}\\fileid", "0") or 0)
+        except ValueError:
+            continue
+        if fid > 0 and fid not in out:
+            out.append(fid)
+    return out
 
 
 def _flag(state: Any, flag: Any) -> bool:
@@ -158,6 +182,7 @@ class Mo2Tools:
         # Downloads started by download_mod, keyed by our own id: (mod_id, file_id, start time, downloads folder).
         # MO2's own download ids are not stable (its list is re-sorted), so finished archives are found by their .meta.
         self._dl_lock = threading.Lock()
+        self._nexus_games: dict[str, int] = {}  # Nexus game id by domain, looked up once per MO2 session
         self._downloads: dict[int, tuple[int, int, float, str]] = {}
         self.run_process = self._run_process  # runs a console program and returns its output (tests swap it)
 
@@ -3812,6 +3837,36 @@ class Mo2Tools:
         log.info(f"Claude MCP: download {dl_id} started for Nexus mod {mod_id}, file {file_id}")
         return {"mod_id": mod_id, "file_id": file_id} | self._download_result(dl_id, timeout)
 
+    def nexus_files(self, args: dict[str, Any]) -> Any:
+        """A Nexus mod's details and files from Nexus's public API (no key), and the installed mods from it."""
+        from .plugin import VERSION
+        mod_id = int(args["mod_id"])
+        if mod_id <= 0:
+            raise ToolError("mod_id must be a positive Nexus mod id (the number in the mod page's address).")
+
+        def collect() -> tuple[str, list[tuple[str, str, bool, str]]]:
+            ml = self.org.modList()
+            found = []
+            for name in ml.allMods():
+                mod = ml.getMod(name)
+                if mod is None or mod.isSeparator() or mod.nexusId() != mod_id:
+                    continue
+                found.append((name, mod.version().displayString(), _flag(ml.state(name), mobase.ModState.ACTIVE),
+                              mod.absolutePath()))
+            return self.org.managedGame().gameNexusName(), found
+
+        domain, found = self.invoke(collect, 60)
+        installed = [{"name": n, "version": v, "enabled": on, "file_ids": _installed_file_ids(path)}
+                     for n, v, on, path in found]
+        try:
+            game = self._nexus_games.get(domain)
+            if game is None:
+                game = self._nexus_games[domain] = nexus.game_id(domain, VERSION)
+            node, files = nexus.lookup(game, mod_id, VERSION)
+            return nexus.shape(domain, mod_id, node, files, installed, bool(args.get("all")))
+        except nexus.NexusError as e:
+            raise ToolError(str(e)) from None
+
     def wait_for_download(self, args: dict[str, Any]) -> Any:
         dl_id = int(args["download_id"])
         with self._dl_lock:
@@ -4105,10 +4160,13 @@ class Mo2Tools:
             Tool("wait_for_install", f"Wait (max {INSTALL_WAIT_MAX} s) for an install started with install_mod: its result, or its FOMOD page / open window.",
                  {"install_id": {"type": "integer"}, "timeout_seconds": {"type": "integer"}},
                  self.wait_for_install, ["install_id"], main_thread=False, timeout=MAX_WAIT + 60),
-            Tool("download_mod", "Download a Nexus file into MO2's downloads folder through MO2's own Nexus login (needs Premium). ONLY after the user approved this exact file (mod name, file name, Nexus page) in chat. Get mod_id and file_id from the mod page's Files tab. Waits up to wait_seconds (default 300) and returns the archive name for install_mod.",
+            Tool("download_mod", "Download a Nexus file into MO2's downloads folder through MO2's own Nexus login (needs Premium). ONLY after the user approved this exact file (mod name, file name, Nexus page) in chat. Get mod_id and file_id with nexus_files. Waits up to wait_seconds (default 300) and returns the archive name for install_mod.",
                  {"mod_id": {"type": "integer"}, "file_id": {"type": "integer"}, "wait_seconds": {"type": "integer"}},
                  self.download_mod, ["mod_id", "file_id"], writes=True, main_thread=False, timeout=MAX_WAIT + 70),
             Tool("wait_for_download", f"Wait (max {MAX_WAIT} s per call) for a download started with download_mod to finish.",
                  {"download_id": {"type": "integer"}, "timeout_seconds": {"type": "integer"}},
                  self.wait_for_download, ["download_id"], main_thread=False, timeout=MAX_WAIT + 70),
+            Tool("nexus_files", "A Nexus mod's details (name, version, author, last update, page) and its files with the file_id that download_mod needs: main, update and optional files first, newest first; old and archived files only with all=true. Also which installed MO2 mods come from this Nexus page, with their version and installed file_ids, to spot an update. Reads only public Nexus data through Nexus's GraphQL API: no API key, no account. mod_id is the number in the mod page's address.",
+                 {"mod_id": {"type": "integer"}, "all": b}, self.nexus_files, ["mod_id"], main_thread=False,
+                 open_world=True, timeout=60),
         ]

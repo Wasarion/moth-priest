@@ -74,6 +74,7 @@ class PluginList:
 
 class Game:
     def gameName(s): return "Skyrim Special Edition"
+    def gameNexusName(s): return "skyrimspecialedition"
     def gameVersion(s): return "1.6.1170"
     def __init__(s, root="/tmp"): s.root = root
     def gameDirectory(s):
@@ -1534,6 +1535,84 @@ def status_ui_tests():
           and bare.findChild(QStatusBar) is None)
     ub.timer.stop()
 
+def nexus_pure():
+    """nexus_files: Nexus's public GraphQL API, shaping its answer, and its errors."""
+    from mo2_mcp import nexus as nx
+    from fixtures import FakeNexus, NEXUS_MOD_196070, NEXUS_FILES_196070
+    extra_ = NEXUS_FILES_196070 + [
+        {"fileId": 900001, "name": "Patch", "version": None, "category": "OPTIONAL", "sizeInBytes": None,
+         "date": 1795000000, "description": None},
+        {"fileId": 900002, "name": "Hotfix", "version": "1.0.5", "category": "UPDATE", "sizeInBytes": "2097152",
+         "date": 1795100000, "description": "x" * 250},
+        {"fileId": 900003, "name": "Odd", "version": "1", "category": "SOMETHING_NEW", "sizeInBytes": "1",
+         "date": 1795100001, "description": ""},
+        {"fileId": 900004, "name": "Main older", "version": "1.0.4a", "category": "MAIN", "sizeInBytes": "1",
+         "date": 1795000001, "description": ""},
+    ]
+    sh_ = nx.shape("skyrimspecialedition", 196070, NEXUS_MOD_196070, extra_, [], False)
+    ids_ = [f["file_id"] for f in sh_["files"]]
+    check("nexus: files ordered main, update, optional, then unknown categories; newest first within a category",
+          ids_ == [841491, 900004, 900002, 900001, 900003])
+    check("nexus: old and archived files are hidden and counted unless all",
+          sh_["hidden_old"] == 2 and nx.shape("skyrimspecialedition", 196070, NEXUS_MOD_196070, extra_, [], True)["hidden_old"] == 0
+          and len(nx.shape("skyrimspecialedition", 196070, NEXUS_MOD_196070, extra_, [], True)["files"]) == 7)
+    f0_ = sh_["files"][0]; upd_ = next(f for f in sh_["files"] if f["file_id"] == 900002)
+    opt_ = next(f for f in sh_["files"] if f["file_id"] == 900001)
+    check("nexus: a file shows id, name, version, category, size in MB, upload date and a cut description",
+          set(f0_) == {"file_id", "name", "version", "category", "size_mb", "uploaded", "description"}
+          and f0_["category"] == "MAIN" and f0_["uploaded"] == "2026-11-19" and upd_["size_mb"] == 2.0
+          and len(upd_["description"]) == 200 and upd_["description"].endswith("…")
+          and opt_["version"] is None and opt_["description"] is None and opt_["size_mb"] is None)
+    check("nexus: the mod's details and page link",
+          sh_["mod"]["name"] == "Faster Objects" and sh_["mod"]["version"] == "1.0.4" and sh_["mod"]["author"] == "Asciim0v"
+          and sh_["mod"]["url"] == "https://www.nexusmods.com/skyrimspecialedition/mods/196070" and sh_["installed"] == [])
+    try:
+        nx.shape("skyrimspecialedition", 999, None, [], [], False); unknown_ = ""
+    except nx.NexusError as e:
+        unknown_ = str(e)
+    check("nexus: a mod that doesn't exist is an error", "No Nexus mod 999 for skyrimspecialedition" in unknown_)
+    fk_ = FakeNexus(); api0_ = nx.API; nx.API = fk_.url
+    try:
+        fk_.reply = fk_.standard
+        gid_ = nx.game_id("skyrimspecialedition", "0.39.0")
+        h_ = {k.lower(): v for k, v in fk_.requests[-1]["headers"].items()}
+        check("nexus: the game id is looked up, sent with our user agent and no key",
+              gid_ == 1704 and h_.get("user-agent") == "mo2-mcp/0.39.0" and "apikey" not in h_ and "authorization" not in h_
+              and fk_.requests[-1]["body"]["variables"] == {"domain": "skyrimspecialedition"})
+        node_, files_ = nx.lookup(1704, 196070, "0.39.0")
+        check("nexus: one lookup gives the mod and its files",
+              node_ is not None and node_["name"] == "Faster Objects" and [f["fileId"] for f in files_] == [823751, 825451, 841491]
+              and fk_.requests[-1]["body"]["variables"] == {"game": 1704, "mod": 196070, "gameId": "1704", "modId": "196070"})
+        q_ = fk_.requests[-1]["body"]["query"]
+        check("nexus: the lookup uses the API's live types (legacyMods takes Int, modFiles takes ID)",
+              "$game: Int!" in q_ and "$mod: Int!" in q_ and "$gameId: ID!" in q_ and "$modId: ID!" in q_
+              and "modFiles(modId: $modId, gameId: $gameId)" in q_ and "{modId: $mod, gameId: $game}" in q_)
+        fk_.reply = {"data": {"game": {"id": "1704"}}}
+        check("nexus: a game id sent as text (GraphQL ID) still works", nx.game_id("skyrimspecialedition", "v") == 1704)
+        fk_.reply = fk_.standard
+        check("nexus: an unknown mod gives no node and no files", nx.lookup(1704, 999, "0.39.0") == (None, []))
+        def err_(msg):
+            try:
+                msg(); return ""
+            except nx.NexusError as e:
+                return str(e)
+        fk_.reply = {"data": {"game": None}}
+        check("nexus: an unknown game is an error", "skyrimspecialedition" in err_(lambda: nx.game_id("skyrimspecialedition", "v")))
+        fk_.reply = {"errors": [{"message": "bad id"}], "data": None}
+        check("nexus: GraphQL errors in a 200 answer become the error text", "bad id" in err_(lambda: nx.lookup(1, 2, "v")))
+        fk_.status = 500; fk_.reply = {"message": "oops"}
+        check("nexus: an HTTP error names its code", "HTTP 500" in err_(lambda: nx.lookup(1, 2, "v")))
+        fk_.status = 200; fk_.reply = {"data": {"legacyMods": None, "modFiles": None}}
+        check("nexus: null parts of the answer count as nothing found", nx.lookup(1, 2, "v") == (None, []))
+        fk_.reply = {"data": {"game": {"id": 1704}}}; fk_.truncate = True
+        check("nexus: a cut-off answer is a network error, not a crash", "network" in err_(lambda: nx.game_id("x", "v")).lower())
+        fk_.truncate = False
+        nx.API = "http://127.0.0.1:9/v2/graphql"
+        check("nexus: no network is an error that says so", "network" in err_(lambda: nx.lookup(1, 2, "v")).lower())
+    finally:
+        nx.API = api0_; fk_.server.shutdown()
+
+
 def client():
     try:
         pure_tests()
@@ -1548,6 +1627,7 @@ def client():
         papyrus_pure()
         cksession_pure()
         facegen_pure()
+        nexus_pure()
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
@@ -1564,7 +1644,9 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 56 tools", len(names)==56 and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        nxt_ = next((t_ for t_ in r["result"]["tools"] if t_["name"] == "nexus_files"), {}).get("annotations", {})
+        check("nexus_files reaches a website: open world, not read-only", nxt_.get("openWorldHint") is True and nxt_.get("readOnlyHint") is False)
+        check("tools/list has 57 tools", len(names)==57 and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -2112,6 +2194,36 @@ def client():
         check("wait_for_download still not finished", not e and json.loads(t)["status"]=="not finished")
         e,t = call("wait_for_download", {"download_id":99}); check("wait for unknown download refused", e and "Unknown" in t)
         e,t = call("download_mod", {"mod_id":0,"file_id":5}); check("bad mod id refused", e and "positive" in t)
+        # -- nexus_files --
+        from mo2_mcp import nexus as nx_
+        from fixtures import FakeNexus
+        fkn_ = FakeNexus(); fkn_.reply = fkn_.standard; nxapi0_ = nx_.API; nx_.API = fkn_.url
+        with open(os.path.join(org.ml.mods["SKSE"].absolutePath(), "meta.ini"), "w") as f_:
+            f_.write("[General]\nmodid=42\nversion=1.0\n\n[installedFiles]\n1\\modid=42\n1\\fileid=777\n2\\modid=42\n2\\fileid=778\n3\\modid=42\n3\\fileid=0\nsize=3\n")
+        with open(os.path.join(org.ml.mods["SSE Engine Fixes"].absolutePath(), "meta.ini"), "w") as f_:
+            f_.write("[General]\nmodid=42\nversion=1.0\n")
+        try:
+            e,t = call("nexus_files", {"mod_id": 196070}); d_ = json.loads(t) if not e else {}
+            check("nexus_files: the mod and its files, main file first with the id download_mod needs",
+                  not e and d_["mod"]["name"] == "Faster Objects" and d_["files"][0]["file_id"] == 841491
+                  and d_["files"][0]["category"] == "MAIN" and d_["hidden_old"] > 0 and d_["installed"] == [])
+            fkn_.reply = lambda b_: ({"data": {"game": {"id": 1704}}} if "game(" in b_["query"] else
+                                     {"data": {"legacyMods": {"nodes": [{"modId": 42, "name": "Forty-two", "version": "2.0"}]}, "modFiles": []}})
+            e,t = call("nexus_files", {"mod_id": 42}); d_ = json.loads(t) if not e else {}
+            inst_ = {m_["name"]: m_ for m_ in d_.get("installed", [])}
+            check("nexus_files: installed mods from this Nexus page, with version, enabled and every installed file id from meta.ini (0 ignored)",
+                  not e and set(inst_) == {n_ for n_ in org.ml.order if not n_.endswith("_separator")}
+                  and inst_["SKSE"] == {"name": "SKSE", "version": "1.0", "enabled": True, "file_ids": [777, 778]}
+                  and any(m_["enabled"] is False for m_ in inst_.values()) and inst_["Address Library"]["file_ids"] == []
+                  and inst_["SSE Engine Fixes"]["file_ids"] == [])
+            check("nexus_files: the game id is asked for once per session", fkn_.queries("game(") == 1)
+            e,t = call("nexus_files", {"mod_id": 0}); check("nexus_files: a bad mod id is refused", e and "positive" in t)
+            fkn_.reply = {"errors": [{"message": "Something broke"}]}
+            e,t = call("nexus_files", {"mod_id": 196070}); check("nexus_files: a Nexus error is a tool error with its text", e and "Something broke" in t)
+            fkn_.reply = {"data": {"legacyMods": {"nodes": []}, "modFiles": []}}
+            e,t = call("nexus_files", {"mod_id": 5}); check("nexus_files: an unknown mod is a tool error", e and "No Nexus mod 5" in t)
+        finally:
+            nx_.API = nxapi0_; fkn_.server.shutdown()
         # -- SKSE plugins --
         from mo2_mcp.skse import parse_skse_log
         sample = parse_skse_log("SKSE64 runtime: initialize (version = 2.3.1 01070680 01DD, os = 6.2 (9200))\n"
@@ -3553,7 +3665,7 @@ def client():
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             for pn_ in ("CmpBase.esm", "CmpOld.esp", "CmpPatch.esp"):
                 org.pl.order.remove(pn_); del org.pl.st[pn_]; del org.plugin_files[pn_]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==56)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==57)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:
