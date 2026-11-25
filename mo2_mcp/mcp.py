@@ -46,7 +46,7 @@ class Tool:
     destructive: bool = False
     backs_up: bool = False        # back up the profile's lists and INIs first (see backups.py)
     on_fomod: bool = False        # may run while MO2's FOMOD window is open (it drives that window)
-    open_world: bool = False      # reaches outside this PC (a website): never read-only, ask the user first
+    open_world: bool = False      # reaches outside this PC (a website): never marked read-only; uploads ask the user first
 
     def schema(self) -> dict[str, Any]:
         return {

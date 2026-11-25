@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.39.1
+
+Small points left over from the `nexus_files` review:
+
+- A Nexus request now gets 20 s for the whole answer. Before, the limit counted per read, so a server that kept sending a byte now and then was never cut off.
+- An HTTP error shows Nexus's own message when it sends one, for example `HTTP 400: Field 'foo' doesn't exist`.
+- An error entry without a message shows the entry itself instead of "None".
+- A network error names its reason, for example `Connection refused` or a certificate problem.
+- A file category that isn't text no longer crashes the shaping.
+- The comment on `open_world` now says that only uploads ask the user first.
+- The tests remove the `meta.ini` files they write.
+
 ## 0.39.0
 
 - New tool **`nexus_files`** (57 tools): a Nexus mod's details (name, version, author, last update, page link) and its files with the `file_id` that `download_mod` needs. Main, update and optional files come first, newest first within each; old and archived files are counted, and listed only with `all`. It also lists the installed MO2 mods from that Nexus page, with their version, whether they are enabled, and the file IDs from `meta.ini` (one per archive installed into the mod). It changes nothing, but it reaches nexusmods.com, so it is marked as reaching the internet and not as read-only.

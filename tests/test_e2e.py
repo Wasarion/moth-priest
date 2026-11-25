@@ -1607,8 +1607,24 @@ def nexus_pure():
         fk_.reply = {"data": {"game": {"id": 1704}}}; fk_.truncate = True
         check("nexus: a cut-off answer is a network error, not a crash", "network" in err_(lambda: nx.game_id("x", "v")).lower())
         fk_.truncate = False
+        fk_.trickle = 0.25; t0_ = time.monotonic()
+        slow_ = err_(lambda: nx.post("query { x }", {}, "v", timeout=1.0)); took_ = time.monotonic() - t0_
+        fk_.trickle = 0.0
+        check("nexus: a server that keeps sending slowly is cut off at the time limit for the whole answer",
+              "didn't answer within" in slow_ and took_ < 3)
+        fk_.status = 400; fk_.reply = {"errors": [{"message": "Field 'foo' doesn't exist"}]}
+        e400_ = err_(lambda: nx.lookup(1, 2, "v"))
+        check("nexus: an HTTP error shows Nexus's own message when it sends one", "HTTP 400" in e400_ and "Field 'foo'" in e400_)
+        fk_.status = 200; fk_.reply = {"errors": [{"code": "boom", "path": ["x"]}]}
+        check("nexus: an error entry without a message shows the entry itself, not None",
+              "None" not in err_(lambda: nx.lookup(1, 2, "v")) and "boom" in err_(lambda: nx.lookup(1, 2, "v")))
+        odd_ = [{"fileId": 1, "name": "x", "version": "1", "category": ["MAIN"], "sizeInBytes": "1", "date": 1, "description": ""}]
+        check("nexus: a category that isn't text doesn't crash shaping",
+              nx.shape("d", 1, {"name": "m"}, odd_, [], False)["files"][0]["file_id"] == 1)
         nx.API = "http://127.0.0.1:9/v2/graphql"
-        check("nexus: no network is an error that says so", "network" in err_(lambda: nx.lookup(1, 2, "v")).lower())
+        down_ = err_(lambda: nx.lookup(1, 2, "v"))
+        check("nexus: no network is an error that says so, with the reason", "network" in down_.lower()
+              and not down_.rstrip().endswith("URLError"))
     finally:
         nx.API = api0_; fk_.server.shutdown()
 
@@ -2224,6 +2240,9 @@ def client():
             e,t = call("nexus_files", {"mod_id": 5}); check("nexus_files: an unknown mod is a tool error", e and "No Nexus mod 5" in t)
         finally:
             nx_.API = nxapi0_; fkn_.server.shutdown()
+            for mn_ in ("SKSE", "SSE Engine Fixes"):
+                mp_ = os.path.join(org.ml.mods[mn_].absolutePath(), "meta.ini")
+                if os.path.exists(mp_): os.remove(mp_)
         # -- SKSE plugins --
         from mo2_mcp.skse import parse_skse_log
         sample = parse_skse_log("SKSE64 runtime: initialize (version = 2.3.1 01070680 01DD, os = 6.2 (9200))\n"

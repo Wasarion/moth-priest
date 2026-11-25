@@ -576,6 +576,7 @@ class FakeNexus:
         self.status = 200
         self.reply = lambda body: {"data": {}}
         self.truncate = False   # announce a longer body than is sent, then close: a cut-off answer
+        self.trickle = 0.0      # seconds to wait before each byte of the answer: a server that sends slowly
 
         class H(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
@@ -588,7 +589,15 @@ class FakeNexus:
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(out) + (100 if fake.truncate else 0)))
                 self.end_headers()
-                self.wfile.write(out)
+                if fake.trickle:
+                    import time
+                    try:
+                        for i in range(len(out)):
+                            time.sleep(fake.trickle); self.wfile.write(out[i:i + 1]); self.wfile.flush()
+                    except OSError:
+                        pass  # the client gave up
+                else:
+                    self.wfile.write(out)
 
             def log_message(self, *a):
                 pass
