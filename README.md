@@ -26,7 +26,7 @@ The assistant reads and changes MO2 through MO2's own plugin interface, so every
 
 No extra software is needed: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows.
 
-> Status: v0.38.0, a personal learning project. Every tool, including FOMOD installs, the automatic backup before changes and the status light, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. `check_seq`, `make_seq` (0.33.0) `read_log`'s `creationkit` log (0.34.0), `ck_settings`, `set_ck_setting` (0.35.0) `compile_papyrus` (0.36.0) `ck_changes` (0.37.0) and `check_facegen` (0.38.0) have not run inside a live MO2 yet; their file reading was tried on the test build's 372 plugins outside MO2. Feedback and pull requests welcome.
+> Status: v0.38.1, a personal learning project. Every tool, including FOMOD installs, the automatic backup before changes and the status light, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. `check_seq`, `make_seq` (0.33.0) `read_log`'s `creationkit` log (0.34.0), `ck_settings`, `set_ck_setting` (0.35.0) `compile_papyrus` (0.36.0) `ck_changes` (0.37.0) and `check_facegen` (0.38.0) have not run inside a live MO2 yet; their file reading was tried on the test build's 372 plugins outside MO2. Feedback and pull requests welcome.
 
 ## How it works
 

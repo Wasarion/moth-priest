@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.38.1
+
+- `check_facegen`: a head in a mod's BSA is now judged against the other plugins of that mod when the plugin that loads the archive doesn't hold the NPC. Before, it fell back to Bethesda's plugin. Found on the live test build: Default Face NPCs Fixed.bsa holds the heads for the Creation Club NPCs that `DFNF - CC FULL.esp` changes, so 27 NPCs were wrongly reported as head mismatches, plus 3 as old looks. When none of the mod's plugins holds the NPC, Bethesda's plugin still counts, as before (USSEP's archive holds 17 such heads).
+
 ## 0.38.0
 
 - New tool **`check_facegen`** (56 tools): the dark-face check. An NPC's pre-built head (`facegeom\<plugin>\<id>.nif` and `facetint\<plugin>\<id>.dds`) is made by the Creation Kit from ONE plugin's version of the NPC record. The tool reads every version of every NPC in load order and, for each NPC that needs a head (its race has a FaceGen head, it isn't a character-creation preset, it doesn't take its looks from a template), finds the head file the game uses and the plugin it was built from: the last plugin with that NPC that belongs to whoever provides the file (a mod's loose file, a plugin's BSA, or the game's own archives for Bethesda's plugins). Read-only.

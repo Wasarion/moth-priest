@@ -1357,6 +1357,14 @@ def facegen_pure():
           and fg.provider_plugin(by_["Alice"], "mod", "Heads Only", srcs_, org_) is None
           and fg.provider_plugin(by_["Alice"], "overwrite", "Overwrite", srcs_, org_) is None
           and fg.provider_plugin(by_["Alice"], "bsa", "Skyrim - Meshes0.bsa", srcs_, org_) is None)
+    org2_ = dict(org_, **{"Default Faces.esp": "Looks Mod", "Heads Only.esp": "Heads Only"})
+    check("facegen: a mod's archive loaded by a plugin without the NPC counts the mod's other plugins, not Bethesda's",
+          fg.provider_plugin(by_["Alice"], "bsa", "Default Faces.esp", srcs_, org2_) == 1
+          and fg.provider_plugin(by_["Alice"], "bsa", "Heads Only.esp", srcs_, org2_) is None)
+    off_ = [rc.Source(s_.name, s_.path, s_.name == "FgBase.esm") for s_ in srcs_]
+    for s_ in off_: rc.probe(s_)
+    check("facegen: a mod's archive with heads for NPCs none of its plugins hold (USSEP's) still counts Bethesda's plugin",
+          fg.provider_plugin(by_["Alice"], "bsa", "Heads Only.esp", off_, org2_) == 0)
     check("facegen: other head parts than the winner's is a head mismatch; other tints only an old look; the same look a match",
           fg.judge(by_["Alice"], 1, srcs_) == ("head", ["PNAM"]) and fg.judge(by_["Bob"], 1, srcs_) == ("look", ["QNAM"])
           and fg.judge(by_["Erik"], 1, srcs_) == ("match", []) and fg.judge(by_["Alice"], 2, srcs_) == ("match", []))

@@ -119,10 +119,16 @@ def provider_plugin(npc: Npc, kind: str, owner: str, sources: list[records.Sourc
     NPC's chain that belongs to whoever provides the file. kind and owner as in vfs.Source: a mod's loose
     file, an archive loaded by a plugin (owner: the plugin) or the game's own archives and Data folder
     (Bethesda's plugins). None: the provider has no plugin with this NPC (a FaceGen-only mod), or the
-    file lies in Overwrite."""
+    file lies in Overwrite. An archive whose plugin doesn't hold the NPC counts the other plugins of the
+    mod it lies in (Default Face NPCs Fixed.bsa holds the heads for DFNF - CC FULL.esp), and Bethesda's
+    plugins when none of them does (USSEP's archive holds heads for NPCs USSEP's plugin doesn't change)."""
     names = [sources[i].name.lower() for i in npc.chain]
+    mod = origin.get(owner) if kind == "bsa" else None
+    same_mod = [i for i in npc.chain if origin.get(sources[i].name) == mod] if mod not in (None, "data") else []
     if kind == "bsa" and owner.lower() in names:
         mine = [i for i in npc.chain if sources[i].name.lower() == owner.lower()]
+    elif same_mod:
+        mine = same_mod
     elif kind in ("bsa", "data"):
         mine = [i for i in npc.chain if sources[i].official]
     elif kind == "mod":
