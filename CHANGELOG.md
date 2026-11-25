@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.35.0
+
+- New tool **`ck_settings`** (53 tools): the Creation Kit's settings, read from the folder of the MO2 executable whose file is `CreationKit.exe`. For the INI files it shows the value the Creation Kit uses: a setting in `CreationKitCustom.ini` wins over `CreationKit.ini`, and `overrides` shows the value it replaces. For Creation Kit Platform Extended it shows every setting of `CreationKitPlatformExtended.toml` with the comment that explains it. Without filters: what the custom INI sets, and CKPE's settings without the hotkeys. `find` (text in a setting's name), `section`, `file` (`ini`/`ckpe`).
+- New tool **`set_ck_setting`**: changes one setting. INI settings are always written to `CreationKitCustom.ini`, never to `CreationKit.ini` (Bethesda's updates and the Creation Kit itself rewrite that one); a setting `CreationKit.ini` doesn't know gets a spelling warning. A CKPE setting must exist already and keeps its kind (true/false, number, text) and its comment. Only the one line changes; line ends and bytes that aren't UTF-8 are kept. The file is first copied to `<profile>\mo2mcp_backups\creation kit\<date time> <file>`. `dry_run` shows old and new value.
+- The line patterns were checked against the test build's real files: 164 CKPE settings, 98 + 8 INI settings, every line recognised and reproduced unchanged.
+- New module `cksettings.py`.
+
 ## 0.34.0
 
 - **`read_log` reads the Creation Kit's log** (`log: "creationkit"`). The Creation Kit keeps no log of its own; Creation Kit Platform Extended (CKPE) writes two: its log window's text (`ckpe.log` beside CreationKit.exe, or the name set as `sOutputFile` in `CreationKitPlatformExtended.toml`) and a start-up log (`Logs\CKPE\CreationKitPlatformExtended.log`). The tool shows the first, with a summary on top: Creation Kit and CKPE version, how many archives were loaded and the last one, the Creation Kit's messages counted by kind (`MASTERFILE 12, MODEL 3`…), the CKPE fixes this Creation Kit version doesn't have, and CKPE's start-up errors. While the Creation Kit runs it keeps `ckpe.log` locked: the tool says so and shows the start-up log. The folder is found from the MO2 executable whose file is `CreationKit.exe`. `lines`, `contains` and `problems_only` work as for the other logs.

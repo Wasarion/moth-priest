@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, archives, assets, backups, crashlog, dialogs, fomod, installs, dds, interface, lol, loot, modcompare, nif, outputs, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
+from . import animations, archives, assets, backups, cksettings, crashlog, dialogs, fomod, installs, dds, interface, lol, loot, modcompare, nif, outputs, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -2303,6 +2303,88 @@ class Mo2Tools:
                               "the new file wins.")
         return result
 
+    def _creation_kit_folder(self) -> str:
+        """The folder of the MO2 executable whose file is CreationKit.exe."""
+        exes = self.invoke(lambda: self.list_executables({}), 30)
+        folders = toollogs.tool_folders([(str(e["title"]), str(e["binary"])) for e in exes], "creationkit")
+        if not folders:
+            raise ToolError("No Creation Kit executable (CreationKit.exe) is configured in MO2, so its folder is unknown.")
+        return folders[0]
+
+    @staticmethod
+    def _ck_text(folder: str, name: str) -> str | None:
+        """A settings file as text, bytes that aren't UTF-8 kept as they are; None if it isn't there."""
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8", errors="surrogateescape", newline="") as f:
+                return f.read()
+        except OSError:
+            return None
+
+    def ck_settings(self, args: dict[str, Any]) -> Any:
+        folder = self._creation_kit_folder()
+        needle = str(args.get("find") or "").lower()
+        section = str(args.get("section") or "").lower()
+        which = str(args.get("file") or "all")
+
+        def wanted(s_section: str, key: str) -> bool:
+            return (not section or s_section.lower() == section) and (not needle or needle in key.lower())
+
+        result: dict[str, Any] = {"folder": folder}
+        main, custom, ckpe = (self._ck_text(folder, n) for n in (cksettings.INI_MAIN, cksettings.INI_CUSTOM, cksettings.CKPE))
+        if which in ("all", "ini"):
+            rows = cksettings.effective(cksettings.read_ini(main or ""), cksettings.read_ini(custom or ""))
+            shown = [r for r in rows if wanted(r["section"], r["key"]) and (needle or section or r["from"] == cksettings.INI_CUSTOM)]
+            result["ini"] = {"files": {cksettings.INI_MAIN: main is not None, cksettings.INI_CUSTOM: custom is not None},
+                             "settings_in_use": len(rows), "settings": shown}
+        if which in ("all", "ckpe"):
+            rows2 = cksettings.read_ckpe(ckpe or "")
+            keep = [s for s in rows2 if wanted(s.section, s.key) and (needle or section or s.section.lower() != "hotkeys")]
+            result["ckpe"] = {"file": cksettings.CKPE, "found": ckpe is not None, "settings_in_file": len(rows2),
+                              "settings": [{"section": s.section, "key": s.key, "value": s.value}
+                                           | ({"about": s.comment} if s.comment else {}) for s in keep]}
+        result["note"] = ("ini: the values the Creation Kit uses; a setting in CreationKitCustom.ini wins over "
+                          "CreationKit.ini ('overrides' shows the value it replaces). Without find or section only "
+                          "the settings in CreationKitCustom.ini are listed, and CKPE's [Hotkeys] are left out. "
+                          "set_ck_setting changes one setting. Reads only.")
+        return result
+
+    def set_ck_setting(self, args: dict[str, Any]) -> Any:
+        folder = self._creation_kit_folder()
+        which, section, key, value = str(args["file"]), str(args["section"]), str(args["key"]), str(args["value"])
+        name = {"ini": cksettings.INI_CUSTOM, "ckpe": cksettings.CKPE}.get(which)
+        if name is None:
+            raise ToolError("file is 'ini' (written to CreationKitCustom.ini) or 'ckpe' (CreationKitPlatformExtended.toml).")
+        text = self._ck_text(folder, name)
+        if text is None and which == "ckpe":
+            raise ToolError(f"{name} was not found in {folder}: is Creation Kit Platform Extended installed?")
+        try:
+            new_text, old = (cksettings.set_ini if which == "ini" else cksettings.set_ckpe)(text or "", section, key, value)
+        except ValueError as e:
+            raise ToolError(f"{e} Nothing was changed.") from e
+        now = cksettings.find((cksettings.read_ini if which == "ini" else cksettings.read_ckpe)(new_text), section, key)
+        assert now is not None
+        result: dict[str, Any] = {"file": os.path.join(folder, name), "section": now.section, "key": now.key,
+                                  "old": old, "new": now.value}
+        if which == "ini" and old is None:
+            main = cksettings.find(cksettings.read_ini(self._ck_text(folder, cksettings.INI_MAIN) or ""), section, key)
+            result["overrides"] = main.value if main else None
+            if main is None:
+                result["warning"] = (f"{cksettings.INI_MAIN} has no [{section}] {key}: check the spelling, the Creation "
+                                     "Kit ignores settings it doesn't know.")
+        if old == now.value:
+            return result | {"note": "The setting already has this value. Nothing was changed."}
+        if args.get("dry_run"):
+            return result | {"dry_run": True, "note": "Nothing was changed."}
+        if text is not None:
+            keep = os.path.join(self.invoke(self.org.profilePath, 30), BACKUP_FOLDER, "creation kit")
+            os.makedirs(keep, exist_ok=True)
+            result["backup"] = os.path.join(keep, f"{time.strftime('%Y-%m-%d %H%M%S')} {name}")
+            shutil.copy2(os.path.join(folder, name), result["backup"])
+        with open(os.path.join(folder, name), "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
+            f.write(new_text)
+        log.info(f"set_ck_setting: [{now.section}] {now.key} = {now.value} in {name} (was {old})")
+        return result | {"note": "The Creation Kit reads its settings when it starts: restart it if it is running."}
+
     def _plugin_sources(self, ignore: set[str] | None = None) -> tuple[list[records.Source], dict[str, str], list[dict[str, str]]]:
         """Active plugins in load order as record sources, the mod each comes from, and those that can't be read."""
         def collect() -> list[tuple[str, str, str]]:
@@ -3587,6 +3669,19 @@ class Mo2Tools:
                  "(Bethesda's own files skipped), with a count of full plugin slots. candidates_only keeps those that can "
                  "be flagged light without changing FormIDs. Reads files only.",
                  {"names": names, "candidates_only": b}, self.plugin_header, main_thread=False, timeout=900),
+            Tool("ck_settings", "The Creation Kit's settings: the INI values it uses (CreationKitCustom.ini wins over "
+                 "CreationKit.ini) and the settings of Creation Kit Platform Extended (CKPE, with the comment that "
+                 "explains each). Without filters: what CreationKitCustom.ini sets, and CKPE's settings except hotkeys. "
+                 "find: text in a setting's name; section: one section; file: ini or ckpe. Reads only.",
+                 {"find": s, "section": s, "file": {"type": "string", "enum": ["all", "ini", "ckpe"]}},
+                 self.ck_settings, main_thread=False),
+            Tool("set_ck_setting", "Change one Creation Kit setting. file=ini writes it to CreationKitCustom.ini (never to "
+                 "CreationKit.ini, which Bethesda and the Creation Kit rewrite); file=ckpe changes an existing setting "
+                 "in CreationKitPlatformExtended.toml and keeps its comment. The file is copied to the profile's "
+                 "mo2mcp_backups\\creation kit folder first. dry_run=true shows old and new value only. Takes effect "
+                 "when the Creation Kit next starts.",
+                 {"file": {"type": "string", "enum": ["ini", "ckpe"]}, "section": s, "key": s, "value": s, "dry_run": b},
+                 self.set_ck_setting, ["file", "section", "key", "value"], writes=True, main_thread=False),
             Tool("check_seq", "SEQ files: does every plugin whose start-game-enabled quests have dialogue have an "
                  "up-to-date seq\\<plugin>.seq (loose or in a BSA)? Without it that dialogue is silent until a save "
                  "and reload. Lists plugins whose file is missing, lacks a quest with dialogue or can't be read; "

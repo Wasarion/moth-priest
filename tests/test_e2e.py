@@ -1157,6 +1157,47 @@ def seq_pure():
     check("seq: a file written when the plugin had another number of masters still counts (object IDs are compared)",
           sq.compare(mod_, [0x101, 0x06000800])[0] == "ok" and sq.compare(mod_, [0x101, 0x00000800])[0] == "ok")
 
+def cksettings_pure():
+    """Creation Kit settings files: reading, the value in use, and changing one line."""
+    from mo2_mcp import cksettings as cs
+    main_ = "[General]\r\nbUseVersionControl=0\r\nbCreate Maps Enable=0\r\n\r\n[Archive]\r\nsResourceArchiveList2=A.bsa, B.bsa\r\n"
+    cust_ = "[General]\r\nbAllowMultipleMasterLoads=1\r\n\r\n[Archive]\r\nSResourceArchiveList2=A.bsa\r\n"
+    eff_ = {(r["section"], r["key"].lower()): r for r in cs.effective(cs.read_ini(main_), cs.read_ini(cust_))}
+    check("cksettings: the custom file wins, any case; 'overrides' shows the replaced value; names may hold spaces",
+          eff_[("Archive", "sresourcearchivelist2")]["value"] == "A.bsa" and eff_[("Archive", "sresourcearchivelist2")]["overrides"] == "A.bsa, B.bsa"
+          and eff_[("General", "bcreate maps enable")]["from"] == cs.INI_MAIN and len(eff_) == 4)
+    new_, old_ = cs.set_ini(cust_, "archive", "sresourcearchivelist2", "A.bsa, C.bsa")
+    check("cksettings: changing an INI setting rewrites its line only, keeping the name as written and the line ends",
+          old_ == "A.bsa" and new_ == cust_.replace("SResourceArchiveList2=A.bsa", "SResourceArchiveList2=A.bsa, C.bsa"))
+    new_, old_ = cs.set_ini(cust_, "General", "bNew", "1")
+    check("cksettings: a new setting goes to the end of its section",
+          old_ is None and new_ == cust_.replace("bAllowMultipleMasterLoads=1\r\n", "bAllowMultipleMasterLoads=1\r\nbNew=1\r\n"))
+    new_, old_ = cs.set_ini(cust_, "Grass", "bAllowLoadGrass", "0")
+    check("cksettings: a new section is added at the end; an empty file works",
+          new_ == cust_ + "\r\n[Grass]\r\nbAllowLoadGrass=0\r\n" and cs.set_ini("", "A", "b", "1")[0] == "[A]\r\nb=1\r\n")
+    check("cksettings: bad names and multi-line values are refused",
+          raises(ValueError, cs.set_ini, cust_, "Gen]eral", "a", "1") and raises(ValueError, cs.set_ini, cust_, "General", "a=b", "1")
+          and raises(ValueError, cs.set_ini, cust_, "General", "a", "1\n[X]"))
+    toml_ = ("# SETTINGS\n[CreationKit]\nbAllowSaveESM=true\t\t\t# Allow saving master files & more.\nnCharset=1\n"
+             "[Graphics]\nfMipLODBias=-1.3\t# bias\n[Log]\nsOutputFile='ckpe.log'\t# Print # to a file\n[Hotkeys]\nHKFunc_Refresh='F5'   # Refresh\n")
+    rows_ = {(x.section, x.key): x for x in cs.read_ckpe(toml_)}
+    check("cksettings: CKPE settings are read with their comments; comment lines are not settings",
+          rows_[("CreationKit", "bAllowSaveESM")].value == "true" and rows_[("CreationKit", "bAllowSaveESM")].comment == "Allow saving master files & more."
+          and rows_[("Log", "sOutputFile")].value == "'ckpe.log'" and rows_[("Log", "sOutputFile")].comment == "Print # to a file"
+          and rows_[("CreationKit", "nCharset")].comment == "" and len(rows_) == 5)
+    new_, old_ = cs.set_ckpe(toml_, "creationkit", "ballowsaveesm", "False")
+    check("cksettings: changing a CKPE setting keeps the tabs and the comment",
+          old_ == "true" and new_ == toml_.replace("bAllowSaveESM=true\t\t\t#", "bAllowSaveESM=false\t\t\t#"))
+    check("cksettings: text is put in quotes, numbers stay numbers",
+          "sOutputFile='none'\t# Print # to a file" in cs.set_ckpe(toml_, "Log", "sOutputFile", "none")[0]
+          and "sOutputFile='x.log'\t#" in cs.set_ckpe(toml_, "Log", "sOutputFile", "'x.log'")[0]
+          and "fMipLODBias=-2\t# bias" in cs.set_ckpe(toml_, "Graphics", "fMipLODBias", "-2")[0])
+    check("cksettings: a value of another kind, an unknown setting and a quote in text are refused",
+          raises(ValueError, cs.set_ckpe, toml_, "CreationKit", "bAllowSaveESM", "1")
+          and raises(ValueError, cs.set_ckpe, toml_, "Graphics", "fMipLODBias", "low")
+          and raises(ValueError, cs.set_ckpe, toml_, "CreationKit", "bNope", "true")
+          and raises(ValueError, cs.set_ckpe, toml_, "Log", "sOutputFile", "it's.log"))
+
 def archives_pure():
     """check_archives: one BSA at a time, and which plugin loads it."""
     from mo2_mcp import archives as ar, bsa as bs
@@ -1332,6 +1373,7 @@ def client():
         modcompare_scripts_pure()
         archives_pure()
         seq_pure()
+        cksettings_pure()
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
@@ -1348,7 +1390,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 51 tools", len(names)==51 and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 53 tools", len(names)==53 and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -2326,6 +2368,50 @@ def client():
         put("CK/CreationKitPlatformExtended.toml", "[Log]\nsOutputFile='my.log'\n"); put("CK/my.log", "FORMS: one\n")
         e,t = call("read_log", {"log":"creationkit"})
         check("read_log creationkit: the file name comes from CKPE's settings", not e and "my.log (written" in t and "FORMS 1" in t)
+        # -- ck_settings / set_ck_setting --
+        ck_dir_ = os.path.join(tools_dir, "CK")
+        def ck_put_(name, text):
+            with open(os.path.join(ck_dir_, name), "w", newline="") as f: f.write(text)
+        def ck_get_(name): return open(os.path.join(ck_dir_, name), newline="").read()
+        ck_put_("CreationKit.ini", "[General]\r\nbUseVersionControl=0\r\nuGridsToLoad=5\r\n[Archive]\r\nsResourceArchiveList2=A.bsa, B.bsa\r\n")
+        ck_put_("CreationKitCustom.ini", "[General]\r\nbAllowMultipleMasterLoads=1\r\n[Archive]\r\nsResourceArchiveList2=A.bsa\r\n")
+        ck_toml_ = ("[CreationKit]\nbAllowSaveESM=true\t\t# Allow saving master files.\n[Log]\nsOutputFile='ckpe.log'\t# file\n"
+                    "[Hotkeys]\nHKFunc_Refresh='F5'   # Refresh\n")
+        ck_put_("CreationKitPlatformExtended.toml", ck_toml_)
+        e,t = call("ck_settings"); r = json.loads(t) if not e else {}
+        check("ck_settings: lists what the custom INI sets (with the value it overrides) and CKPE's settings without hotkeys",
+              not e and sorted(x["key"] for x in r["ini"]["settings"]) == ["bAllowMultipleMasterLoads", "sResourceArchiveList2"]
+              and [x.get("overrides") for x in r["ini"]["settings"] if x["key"] == "sResourceArchiveList2"] == ["A.bsa, B.bsa"]
+              and r["ini"]["settings_in_use"] == 4
+              and [x["key"] for x in r["ckpe"]["settings"]] == ["bAllowSaveESM", "sOutputFile"]
+              and r["ckpe"]["settings"][0]["about"] == "Allow saving master files.")
+        e,t = call("ck_settings", {"find": "grids", "file": "ini"}); r = json.loads(t) if not e else {}
+        check("ck_settings: find also shows settings only in CreationKit.ini; file=ini leaves CKPE out",
+              not e and r["ini"]["settings"] == [{"section": "General", "key": "uGridsToLoad", "value": "5", "from": "CreationKit.ini"}]
+              and "ckpe" not in r)
+        e,t = call("ck_settings", {"section": "hotkeys"}); r = json.loads(t) if not e else {}
+        check("ck_settings: section=Hotkeys shows the hotkeys", not e and r["ckpe"]["settings"][0]["value"] == "'F5'" and r["ini"]["settings"] == [])
+        e,t = call("set_ck_setting", {"file": "ckpe", "section": "CreationKit", "key": "bAllowSaveESM", "value": "false", "dry_run": True})
+        check("set_ck_setting: dry run changes nothing", not e and json.loads(t)["new"] == "false" and ck_get_("CreationKitPlatformExtended.toml") == ck_toml_)
+        e,t = call("set_ck_setting", {"file": "ckpe", "section": "CreationKit", "key": "bAllowSaveESM", "value": "false"}); r = json.loads(t) if not e else {}
+        check("set_ck_setting: a CKPE setting is changed in place, comment kept, the old file backed up in the profile",
+              not e and r["old"] == "true" and r["new"] == "false"
+              and ck_get_("CreationKitPlatformExtended.toml") == ck_toml_.replace("=true", "=false")
+              and open(r["backup"], newline="").read() == ck_toml_ and os.path.join("mo2mcp_backups", "creation kit") in r["backup"]
+              and r["backup"].startswith(org.profilePath()))
+        e,t = call("set_ck_setting", {"file": "ckpe", "section": "CreationKit", "key": "bAllowSaveESM", "value": "false"})
+        check("set_ck_setting: the same value again changes nothing and makes no backup", not e and "already" in json.loads(t)["note"] and "backup" not in json.loads(t))
+        e,t = call("set_ck_setting", {"file": "ckpe", "section": "CreationKit", "key": "bNope", "value": "true"})
+        check("set_ck_setting: an unknown CKPE setting is refused", e and "only existing settings" in t)
+        e,t = call("set_ck_setting", {"file": "ini", "section": "General", "key": "uGridsToLoad", "value": "3"}); r = json.loads(t) if not e else {}
+        check("set_ck_setting: an INI setting goes to CreationKitCustom.ini; CreationKit.ini is never written",
+              not e and r["old"] is None and r["overrides"] == "5" and "warning" not in r
+              and "bAllowMultipleMasterLoads=1\r\nuGridsToLoad=3\r\n" in ck_get_("CreationKitCustom.ini")
+              and "uGridsToLoad=5" in ck_get_("CreationKit.ini") and r["file"].endswith("CreationKitCustom.ini"))
+        e,t = call("set_ck_setting", {"file": "ini", "section": "General", "key": "bTypo", "value": "1", "dry_run": True})
+        check("set_ck_setting: a setting CreationKit.ini doesn't have gets a spelling warning", not e and "check the spelling" in json.loads(t)["warning"])
+        e,t = call("set_ck_setting", {"file": "ini", "section": "Gen]", "key": "a", "value": "1"})
+        check("set_ck_setting: a bad section name is refused", e and "Nothing was changed" in t)
         e,t = call("read_log", {"log":"pandora"}); check("read_log pandora Engine.log from the output mod", not e and "Engine.log" in t and t.rstrip().endswith("ok"))
         e,t = call("read_log", {"log":"skse"}); r=json.loads(t)
         check("read_log skse lists logs", "CommunityShaders" in r["skse_logs"] and "skse64" in r["skse_logs"])
@@ -3127,7 +3213,7 @@ def client():
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             for pn_ in ("CmpBase.esm", "CmpOld.esp", "CmpPatch.esp"):
                 org.pl.order.remove(pn_); del org.pl.st[pn_]; del org.plugin_files[pn_]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==51)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==53)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:
