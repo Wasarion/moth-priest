@@ -2764,6 +2764,31 @@ class Mo2Tools:
     def list_runs(self, args: dict[str, Any]) -> Any:
         return [r.describe() for r in self.runs.all()] or "Nothing has been started through this plugin yet."
 
+    @staticmethod
+    def _creation_kit_log(folder: str, extra: list[str]) -> str:
+        """The Creation Kit log to show, with what stands out added to extra (CKPE writes the logs)."""
+        session_log, startup_log = toollogs.ck_log_paths(folder)
+
+        def text(p: str | None) -> list[str] | None:  # None: no such file, or the Creation Kit has it locked
+            try:
+                with open(p or "", encoding="utf-8", errors="replace") as f:
+                    return f.read().splitlines()
+            except OSError:
+                return None
+
+        session, startup = text(session_log), text(startup_log)
+        if session is None and startup is None:
+            raise ToolError(f"No Creation Kit log found in {folder}. CKPE (Creation Kit Platform Extended) writes "
+                            "them; without it the Creation Kit keeps no log.")
+        extra += toollogs.ck_summary(session or [], startup or [])
+        if session is None and session_log and os.path.isfile(session_log):
+            extra.append(f"# {os.path.basename(session_log)} can't be read while the Creation Kit is running (it "
+                         "keeps the file locked); showing CKPE's start-up log. Close the Creation Kit for the full log.")
+        elif session is None:
+            extra.append("# CKPE writes no log-window file (sOutputFile is 'none' or the file is missing); "
+                         "showing its start-up log.")
+        return session_log if session is not None and session_log else startup_log
+
     def read_log(self, args: dict[str, Any]) -> Any:
         which = args.get("log", "mo")
         base, docs, mod_paths = self.invoke(lambda: (
@@ -2793,19 +2818,23 @@ class Mo2Tools:
             folders = toollogs.tool_folders(executables, which)
             if not folders:
                 raise ToolError(f"No {which} executable is configured in MO2, so its folder is unknown.")
-            found_log = toollogs.find_tool_log(folders, which)
-            if found_log is None:
-                raise ToolError(f"No {which} log found in {', '.join(folders)} (or their Logs folder).")
-            path = found_log
-            if which == "dyndolod":
-                summary = toollogs.dyndolod_summary(folders)
-                if summary:
-                    extra.append(f"# DynDOLOD's summary of log messages: {summary[0]}")
-                    extra.append("# Topics: " + (", ".join(summary[1]) if summary[1] else "none"))
-            report = toollogs.bugreport(folders)
-            if report:
-                extra.append(f"# bugreport.txt found (written after a crash or error): {report} "
-                             f"({time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(report)))})")
+            if which == "creationkit":
+                path = self._creation_kit_log(folders[0], extra)
+                sessions = False
+            else:
+                found_log = toollogs.find_tool_log(folders, which)
+                if found_log is None:
+                    raise ToolError(f"No {which} log found in {', '.join(folders)} (or their Logs folder).")
+                path = found_log
+                if which == "dyndolod":
+                    summary = toollogs.dyndolod_summary(folders)
+                    if summary:
+                        extra.append(f"# DynDOLOD's summary of log messages: {summary[0]}")
+                        extra.append("# Topics: " + (", ".join(summary[1]) if summary[1] else "none"))
+                report = toollogs.bugreport(folders)
+                if report:
+                    extra.append(f"# bugreport.txt found (written after a crash or error): {report} "
+                                 f"({time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(report)))})")
         elif which == "pandora":
             pandora = [p for n, p in mod_paths if "output" in n.lower() and outputs.detect_kind(p) == "pandora"]
             candidates = [os.path.join(p, "Engine.log") for p in pandora]
@@ -3511,11 +3540,13 @@ class Mo2Tools:
                  {"name": s, "examples": {"type": "integer"}}, self.get_mod_conflicts, ["name"], timeout=180),
             Tool("read_log", "Read a log: MO2's own ('mo', default) or newest usvfs log, or the log of a tool run through MO2: "
                  "'dyndolod', 'texgen', 'xlodgen', 'xedit' (last session; for xEdit also what Quick Auto Clean "
-                 "removed and saved; DynDOLOD also points to its summary), 'pandora' (Engine.log), 'loot', or 'skse' "
+                 "removed and saved; DynDOLOD also points to its summary), 'creationkit' (needs CKPE: versions, archives "
+                 "loaded, its messages counted by kind, CKPE fixes missing for this version; the file is locked "
+                 "while the Creation Kit runs), 'pandora' (Engine.log), 'loot', or 'skse' "
                  "with name = an SKSE plugin's log (without name: lists them). Options: lines, contains, "
                  "problems_only (warnings and errors), session=false for every session in the file.",
-                 {"log": {"type": "string", "enum": ["mo", "usvfs", "dyndolod", "texgen", "xlodgen", "xedit", "pandora",
-                                                     "loot", "skse"]},
+                 {"log": {"type": "string", "enum": ["mo", "usvfs", "dyndolod", "texgen", "xlodgen", "xedit", "creationkit",
+                                                     "pandora", "loot", "skse"]},
                   "name": s, "lines": {"type": "integer"}, "contains": s, "problems_only": b, "session": b},
                  self.read_log, main_thread=False),
             Tool("check_archives", "Every BSA archive in the enabled mods and the game's Data folder: can it be read, is it an "

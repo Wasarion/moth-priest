@@ -2290,6 +2290,42 @@ def client():
         check("read_log xedit: Quick Auto Clean highlights",
               not e and "What was cleaned and saved" in t and "Removed Records: 15" in t and "Saving: Some.esp" in t and "itm: 15" in t)
         e,t = call("read_log", {"log":"texgen"}); check("read_log texgen without executable", e and "No texgen executable" in t)
+        e,t = call("read_log", {"log":"creationkit"}); check("read_log creationkit without executable", e and "No creationkit executable" in t)
+        put("CK/CreationKit.exe", "")
+        cfg = open(os.path.join(tmp, "ModOrganizer.ini")).read()
+        cfg = cfg.replace("size=4", "size=5") + f"5\\title=Creation Kit\n5\\binary={tools_dir}/CK/CreationKit.exe\n"
+        with open(os.path.join(tmp, "ModOrganizer.ini"), "w") as f: f.write(cfg)
+        e,t = call("read_log", {"log":"creationkit"}); check("read_log creationkit: no CKPE, no log", e and "CKPE" in t)
+        ck_start_ = ("CKPE Runtime:\n\t0.6 build 267\n\nLoad game library: \"CKPE.SkyrimSE.dll\"\n\tLaunch: Skyrim Special Edition [v1.7.99.0]\n"
+                     "[SSE]\tThe \"Allow Save ESM\" patch has been initialized\n"
+                     "[WARNING] [SSE]\tThe \"LipGen\" patch can't be installed for this version of the editor\n"
+                     "[WARNING] [SSE]\tThe \"New Format 1.71\" patch can't be installed for this version of the editor\n"
+                     "[SSE]\tThe \"Unicode\" patch can't be installed, it is disabled by the option\n"
+                     "[ERROR] FindFirstFileW returned failed: \"X:\\CKPEPlugins\\\" \n\tThe path was not found.\n")
+        put("CK/Logs/CKPE/CreationKitPlatformExtended.log", ck_start_)
+        e,t = call("read_log", {"log":"creationkit"})
+        check("read_log creationkit: only the start-up log - version, fixes missing for this version, errors",
+              not e and "# Creation Kit 1.7.99.0, CKPE 0.6 build 267" in t and "not available for this Creation Kit version (2): LipGen, New Format 1.71" in t
+              and "start-up errors (1)" in t and "(The path was not found.)" in t and "Unicode" not in t.split("\n# ")[2]
+              and "writes no log-window file" in t and "CreationKitPlatformExtended.log" in t)
+        put("CK/ckpe.log", "Hi, I'm CKPE!\nCKPE Runtime: 0.6 build 267 rev:0\nCreation Kit Skyrim Special Edition [v1.7.99.0]\n"
+            "DEFAULT: Setting key 'a' already used in list.\nDEFAULT: Setting key 'b' already used in list.\n"
+            "Load an archive file \"Skyrim - Misc.bsa\" (16.841 MByte)...\nLoad an archive file \"_ResourcePack.bsa\" (874 MByte)...\n"
+            "[MASTERFILE] ===========================================================\n"
+            "MASTERFILE: NavMesh 0x1 in cell X has an error\nMODEL: Could not find model 'x.nif'\n")
+        e,t = call("read_log", {"log":"creationkit"})
+        check("read_log creationkit: the log window's file - archives, messages by kind (dividers not counted)",
+              not e and "# Archives loaded: 2 (last: _ResourcePack.bsa)" in t and "# Messages by kind: DEFAULT 2, MASTERFILE 1, MODEL 1" in t
+              and "# Creation Kit 1.7.99.0, CKPE 0.6 build 267 rev:0" in t and "ckpe.log (written" in t
+              and t.rstrip().endswith("Could not find model 'x.nif'") and "LipGen" in t)
+        e,t = call("read_log", {"log":"creationkit", "contains":"masterfile:"})
+        check("read_log creationkit: contains filter", not e and "last 1 of 1" in t)
+        put("CK/CreationKitPlatformExtended.toml", "[Log]\nsOutputFile='none'\t\t# off\n")
+        e,t = call("read_log", {"log":"creationkit"})
+        check("read_log creationkit: sOutputFile='none' falls back to the start-up log", not e and "writes no log-window file" in t)
+        put("CK/CreationKitPlatformExtended.toml", "[Log]\nsOutputFile='my.log'\n"); put("CK/my.log", "FORMS: one\n")
+        e,t = call("read_log", {"log":"creationkit"})
+        check("read_log creationkit: the file name comes from CKPE's settings", not e and "my.log (written" in t and "FORMS 1" in t)
         e,t = call("read_log", {"log":"pandora"}); check("read_log pandora Engine.log from the output mod", not e and "Engine.log" in t and t.rstrip().endswith("ok"))
         e,t = call("read_log", {"log":"skse"}); r=json.loads(t)
         check("read_log skse lists logs", "CommunityShaders" in r["skse_logs"] and "skse64" in r["skse_logs"])

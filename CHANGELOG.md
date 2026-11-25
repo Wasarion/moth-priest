@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.34.0
+
+- **`read_log` reads the Creation Kit's log** (`log: "creationkit"`). The Creation Kit keeps no log of its own; Creation Kit Platform Extended (CKPE) writes two: its log window's text (`ckpe.log` beside CreationKit.exe, or the name set as `sOutputFile` in `CreationKitPlatformExtended.toml`) and a start-up log (`Logs\CKPE\CreationKitPlatformExtended.log`). The tool shows the first, with a summary on top: Creation Kit and CKPE version, how many archives were loaded and the last one, the Creation Kit's messages counted by kind (`MASTERFILE 12, MODEL 3`…), the CKPE fixes this Creation Kit version doesn't have, and CKPE's start-up errors. While the Creation Kit runs it keeps `ckpe.log` locked: the tool says so and shows the start-up log. The folder is found from the MO2 executable whose file is `CreationKit.exe`. `lines`, `contains` and `problems_only` work as for the other logs.
+- Tried on the test build's real logs (Creation Kit 1.7.99.0, CKPE 0.6): 18 archives, 5 CKPE fixes not available for this version (LipGen among them), 1 start-up error (no `CKPEPlugins` folder: harmless).
+
 ## 0.33.0
 
 First of the Creation Kit helpers: things the Creation Kit does (or forgets) that can be checked without opening it.

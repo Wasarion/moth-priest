@@ -1,4 +1,5 @@
-"""Find and trim the logs of tools run through MO2: DynDOLOD, TexGen, xLODGen, xEdit, Pandora, LOOT, SKSE plugins.
+"""Find and trim the logs of tools run through MO2: DynDOLOD, TexGen, xLODGen, xEdit, the Creation Kit, Pandora, LOOT,
+SKSE plugins.
 
 No MO2 dependency, so it can be tested outside Mod Organizer.
 """
@@ -13,6 +14,7 @@ TOOL_EXE = {
     "dyndolod": re.compile(r"^dyndolod(x64)?\.exe$"),
     "texgen": re.compile(r"^texgen(x64)?\.exe$"),
     "xlodgen": re.compile(r"^xlodgen(x64)?\.exe$"),
+    "creationkit": re.compile(r"^creationkit\.exe$"),
     "xedit": re.compile(r"^(x|tes4|tes5|tes5vr|sse|fo3|fnv|fo4|fo4vr|sf1|enderal|enderalse)edit(64)?(quickautoclean)?\.exe$"),
 }
 # Log file names per tool (lower case); debug logs are left out on purpose: they are huge and rarely needed.
@@ -95,3 +97,63 @@ def bugreport(folders: list[str]) -> str | None:
     """bugreport.txt, which DynDOLOD/TexGen/xEdit write next to themselves after a crash or error."""
     found = [os.path.join(f, "bugreport.txt") for f in folders if os.path.isfile(os.path.join(f, "bugreport.txt"))]
     return max(found, key=os.path.getmtime) if found else None
+
+
+# -- Creation Kit (with Creation Kit Platform Extended, CKPE) --------------------------------------------------
+# CKPE writes two logs: its log window's text (ckpe.log beside CreationKit.exe, the name is a CKPE setting) with
+# the Creation Kit's own messages, and its start-up log (Logs/CKPE/CreationKitPlatformExtended.log).
+CK_SESSION_LOG = "ckpe.log"
+CK_STARTUP_LOG = os.path.join("Logs", "CKPE", "CreationKitPlatformExtended.log")
+CK_OUTPUT_SETTING = re.compile(r"^\s*sOutputFile\s*=\s*'([^']*)'", re.MULTILINE)
+CK_KIND = re.compile(r"^(?:\[([A-Z][A-Z0-9_]{2,23})\] |([A-Z][A-Z0-9_]{2,23}): )")  # "[MASTERFILE] ...", "DEFAULT: ..."
+CK_NOT_FOR_VERSION = re.compile(r'The "(.+)" patch can\'t be installed for this version of the editor')
+
+
+def ck_log_paths(folder: str) -> tuple[str | None, str]:
+    """(the log window's file or None when CKPE is set not to write one, CKPE's start-up log) for a Creation Kit
+    folder. The first name comes from CreationKitPlatformExtended.toml (sOutputFile; 'none' turns it off)."""
+    name = CK_SESSION_LOG
+    try:
+        with open(os.path.join(folder, "CreationKitPlatformExtended.toml"), encoding="utf-8", errors="replace") as f:
+            m = CK_OUTPUT_SETTING.search(f.read())
+        if m:
+            name = m.group(1).strip()
+    except OSError:
+        pass
+    session = None if not name or name.lower() == "none" else os.path.join(folder, name)
+    return session, os.path.join(folder, CK_STARTUP_LOG)
+
+
+def ck_summary(session: list[str], startup: list[str]) -> list[str]:
+    """What stands out in the Creation Kit's logs, as '# ' lines: versions, archives loaded, the Creation Kit's
+    messages counted by kind, CKPE fixes this Creation Kit version doesn't have, and CKPE's errors."""
+    out: list[str] = []
+    version = next((m.group(1) for ln in session + startup if (m := re.search(r"\[v(\d+(?:\.\d+){2,3})\]", ln))), None)
+    ckpe = next((m.group(1) for ln in session if (m := re.match(r"CKPE Runtime: (.+)", ln))), None)
+    if ckpe is None:
+        i = next((k for k, ln in enumerate(startup) if ln.startswith("CKPE Runtime:")), None)
+        ckpe = startup[i + 1].strip() if i is not None and i + 1 < len(startup) else None
+    if version or ckpe:
+        out.append("# Creation Kit " + (version or "?") + (f", CKPE {ckpe}" if ckpe else ""))
+    archives = [m.group(1) for ln in session if (m := re.match(r'Load an archive file "([^"]+)"', ln))]
+    if archives:
+        out.append(f"# Archives loaded: {len(archives)} (last: {archives[-1]})")
+    kinds: dict[str, int] = {}
+    for ln in session:
+        m = CK_KIND.match(ln)
+        if m and not set(ln[m.end():].strip()) <= {"="}:  # "[MASTERFILE] =====" is a divider, not a message
+            kind = m.group(1) or m.group(2)
+            kinds[kind] = kinds.get(kind, 0) + 1
+    if kinds:
+        out.append("# Messages by kind: " + ", ".join(f"{k} {n}" for k, n in sorted(kinds.items(), key=lambda x: (-x[1], x[0]))))
+    missing = [m.group(1) for ln in startup if (m := CK_NOT_FOR_VERSION.search(ln))]
+    if missing:
+        out.append(f"# CKPE fixes not available for this Creation Kit version ({len(missing)}): " + ", ".join(missing))
+    errors = []
+    for i, ln in enumerate(startup):
+        if ln.startswith("[ERROR]"):
+            more = startup[i + 1].strip() if i + 1 < len(startup) and startup[i + 1][:1] in ("\t", " ") else ""
+            errors.append(ln.strip() + (f" ({more})" if more else ""))
+    if errors:
+        out.append(f"# CKPE start-up errors ({len(errors)}):\n" + "\n".join("#   " + e for e in errors[:10]))
+    return out
