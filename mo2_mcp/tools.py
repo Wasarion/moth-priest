@@ -27,7 +27,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, archives, assets, backups, cksession, cksettings, crashlog, dialogs, fomod, installs, dds, interface, lol, loot, modcompare, nif, outputs, papyrus, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
+from . import animations, archives, assets, backups, cksession, cksettings, crashlog, dialogs, facegen, fomod, installs, dds, interface, lol, loot, modcompare, nif, outputs, papyrus, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -2571,6 +2571,80 @@ class Mo2Tools:
                           "to the same places in that time are listed too. Reads only.")
         return result
 
+    def check_facegen(self, args: dict[str, Any]) -> Any:
+        focus = self._plugin_names_lower(args.get("plugins"))
+        include_official = bool(args.get("include_official"))
+        max_groups = max(1, int(args.get("max_groups") or 20))
+        n_examples = max(1, int(args.get("examples") or 5))
+        sources, origin, unreadable = self._plugin_sources()
+        inp = self.invoke(self._vfs_input, 60)
+        index = vfs.build(inp)
+        generated = {name for name, folder in inp.mods if outputs.detect_kind(folder)}  # e.g. PGPatcher re-saves heads
+        npcs, _ = facegen.read(sources)
+        counts = collections.Counter()
+        none: dict[str, list[str]] = {}
+        groups: dict[tuple[str, str, str, str], list[dict[str, Any]]] = {}
+        no_plugin: collections.Counter[str] = collections.Counter()
+        for npc in npcs:
+            if focus and not any(sources[i].name.lower() in focus for i in npc.chain):
+                continue
+            counts["npcs"] += 1
+            if not npc.needs:
+                continue
+            counts["need_facegen"] += 1
+            nif, dds = facegen.paths(npc.master, npc.object_id)
+            found = [s for s in index.files.get(nif, []) if s.owner not in generated]
+            winner = sources[npc.chain[-1]]
+            if not found:
+                counts["no_facegen"] += 1
+                if include_official or focus or not sources[npc.chain[0]].official:
+                    none.setdefault(winner.name, []).append(npc.label)
+                continue
+            if dds not in index.files:
+                counts["tint_missing"] += 1
+            src = found[0]
+            shown = os.path.basename(src.archive) if src.archive else src.owner
+            built = facegen.provider_plugin(npc, src.kind, src.owner, sources, origin)
+            if built is None:
+                counts["facegen_without_plugin"] += 1
+                no_plugin[shown] += 1
+                continue
+            verdict, fields = facegen.judge(npc, built, sources)
+            counts[{"match": "match", "head": "head_mismatch", "look": "old_look"}[verdict]] += 1
+            if verdict != "match":
+                key = (verdict, shown, sources[built].name, sources[npc.looks_by].name)
+                groups.setdefault(key, []).append({"npc": npc.label, "differs": fields})
+
+        def rows(verdict: str) -> list[dict[str, Any]]:
+            picked = sorted(((k, v) for k, v in groups.items() if k[0] == verdict), key=lambda x: (-len(x[1]), x[0]))
+            return [{"facegen_from": k[1], "built_for": k[2], "look_changed_by": k[3], "npcs": len(v),
+                     "examples": v[:n_examples]} for k, v in picked[:max_groups]]
+
+        result: dict[str, Any] = {"plugins_read": len(sources), **{k: counts[k] for k in (
+            "npcs", "need_facegen", "match", "head_mismatch", "old_look", "no_facegen", "tint_missing",
+            "facegen_without_plugin")}}
+        result["head_mismatches"] = rows("head")
+        result["old_looks"] = rows("look")
+        if none:
+            result["no_facegen_by_winning_plugin"] = [
+                {"plugin": p, "mod": origin.get(p), "npcs": len(v), "examples": v[:n_examples]}
+                for p, v in sorted(none.items(), key=lambda x: (-len(x[1]), x[0]))[:max_groups]]
+        if no_plugin:
+            result["facegen_without_plugin_by_provider"] = dict(no_plugin.most_common(max_groups))
+        if unreadable:
+            result["unreadable"] = unreadable
+        result["note"] = ("FaceGen = an NPC's pre-built head (mesh and tint), made by the Creation Kit from ONE plugin's "
+                          "version of the NPC. head_mismatch: the head was built for other head parts, race or sex than "
+                          "the winning record has - a dark face in game; fix by letting the head's plugin win those "
+                          "fields (a patch), or by exporting new FaceGen for the winning record in the Creation Kit "
+                          "(select the NPCs, Ctrl+F4). old_look: only tints, morphs, hair colour or face texture "
+                          "differ - no dark face, the game shows the head's older look. no_facegen: the game builds "
+                          "the head itself (slower, and Bethesda's dummy NPCs have none on purpose). "
+                          "facegen_without_plugin: the head comes from a mod with no plugin for that NPC (a head "
+                          "replacer): it can't be judged. built_for: the provider's last plugin holding the NPC. "
+                          "Heads re-saved by generated output (PGPatcher) are skipped. Reads only.")
+        return result
+
     def _plugin_sources(self, ignore: set[str] | None = None) -> tuple[list[records.Source], dict[str, str], list[dict[str, str]]]:
         """Active plugins in load order as record sources, the mod each comes from, and those that can't be read."""
         def collect() -> list[tuple[str, str, str]]:
@@ -3885,6 +3959,15 @@ class Mo2Tools:
                  "every Creation Kit session, before the plugin is used. Reads only.",
                  {"minutes": {"type": "number"}, "examples": {"type": "integer"}}, self.ck_changes,
                  main_thread=False, timeout=600),
+            Tool("check_facegen", "FaceGen check (dark faces): for every NPC that needs a pre-built head, is the head file "
+                 "there, and was it built from the look that wins in game? head_mismatch (other head parts, race or sex "
+                 "than the winning record: a dark face) and old_look (only tints, morphs, hair colour or face texture "
+                 "differ) are grouped by where the head comes from, the plugin it was built for and the plugin that "
+                 "changed the look, with example NPCs and the differing fields; also NPCs without FaceGen, and heads "
+                 "from mods with no plugin for the NPC. plugins: only NPCs these plugins hold (e.g. a plugin just saved "
+                 "in the Creation Kit, to see which NPCs need Ctrl+F4). Reads only; about 15 s on a big build.",
+                 {"plugins": names, "include_official": b, "max_groups": {"type": "integer"},
+                  "examples": {"type": "integer"}}, self.check_facegen, main_thread=False, timeout=900),
             Tool("check_seq", "SEQ files: does every plugin whose start-game-enabled quests have dialogue have an "
                  "up-to-date seq\\<plugin>.seq (loose or in a BSA)? Without it that dialogue is silent until a save "
                  "and reload. Lists plugins whose file is missing, lacks a quest with dialogue or can't be read; "

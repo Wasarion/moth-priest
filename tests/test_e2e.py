@@ -1306,6 +1306,61 @@ def cksession_pure():
     open(P_("Text.esp"), "w").write("not a plugin at all, just some text")
     check("cksession: a file that isn't a plugin is a ValueError", raises(ValueError, ck.read_plugin, P_("Text.esp"), srcs_))
 
+def fg_plugins_(folder):
+    """Plugins for the FaceGen tests: a base with races and NPCs, a looks mod and a later plugin."""
+    from fixtures import make_plugin
+    z_ = lambda t: t.encode() + b"\0"
+    def race_(edid, flags): return [("EDID", z_(edid)), ("DATA", b"\0" * 32 + struct.pack("<I", flags))]
+    def npc_(edid, race=0x10, flags=0, template=0, **look):
+        f_ = [("EDID", z_(edid)), ("ACBS", struct.pack("<IHHHHHHHHHH", flags, 0, 0, 1, 1, 1, 100, 0, template, 0, 0)),
+              ("RNAM", struct.pack("<I", race))]
+        if template: f_.append(("TPLT", struct.pack("<I", 0x100)))
+        return f_ + [(k, v) for k, v in look.items()]
+    P_ = lambda n: os.path.join(folder, n)
+    make_plugin(P_("FgBase.esm"), [], [
+        ("RACE", 0x10, race_("NordRace", 0x3), 0), ("RACE", 0x11, race_("WolfRace", 0x0), 0),
+        ("NPC_", 0x100, npc_("Alice", PNAM=b"\x50\0\0\0"), 0), ("NPC_", 0x101, npc_("Wolf", race=0x11), 0),
+        ("NPC_", 0x102, npc_("Preset", flags=0x4), 0), ("NPC_", 0x103, npc_("Templated", template=1), 0),
+        ("NPC_", 0x104, npc_("Bob", PNAM=b"\x50\0\0\0", QNAM=b"\x01" * 12), 0), ("NPC_", 0x105, npc_("Carl"), 0),
+        ("NPC_", 0x106, npc_("Dana"), 0), ("NPC_", 0x107, npc_("Erik", PNAM=b"\x50\0\0\0"), 0)])
+    make_plugin(P_("FgLooks.esp"), ["FgBase.esm"], [
+        ("NPC_", 0x100, npc_("Alice", PNAM=b"\x51\0\0\0"), 0), ("NPC_", 0x104, npc_("Bob", PNAM=b"\x50\0\0\0", QNAM=b"\x02" * 12), 0),
+        ("NPC_", 0x107, npc_("Erik", PNAM=b"\x51\0\0\0"), 0)])
+    make_plugin(P_("FgLate.esp"), ["FgBase.esm"], [
+        ("NPC_", 0x100, npc_("Alice", PNAM=b"\x52\0\0\0"), 0), ("NPC_", 0x104, npc_("Bob", PNAM=b"\x50\0\0\0", QNAM=b"\x03" * 12), 0),
+        ("NPC_", 0x107, npc_("Erik", PNAM=b"\x51\0\0\0", flags=0x10), 0),   # another change, the look is kept
+        ("NPC_", 0x01000800, npc_("Newcomer"), 0)])
+    return [P_("FgBase.esm"), P_("FgLooks.esp"), P_("FgLate.esp")]
+
+def facegen_pure():
+    """check_facegen: who needs a head, who last changed the look, and judging a head against the winner."""
+    from mo2_mcp import facegen as fg, records as rc
+    d_ = tempfile.mkdtemp()
+    srcs_ = [rc.Source(os.path.basename(p_), p_) for p_ in fg_plugins_(d_)]
+    for s_ in srcs_: rc.probe(s_)
+    npcs_, _ = fg.read(srcs_)
+    by_ = {n.edid: n for n in npcs_}
+    check("facegen: file names come from the defining plugin and the object ID, lower case",
+          fg.paths("FgBase.esm", 0x100) == ("meshes\\actors\\character\\facegendata\\facegeom\\fgbase.esm\\00000100.nif",
+                                            "textures\\actors\\character\\facegendata\\facetint\\fgbase.esm\\00000100.dds")
+          and by_["Newcomer"].master == "fglate.esp" and by_["Newcomer"].object_id == 0x800)
+    check("facegen: creatures, character-creation presets and NPCs that take their looks from a template need no head",
+          by_["Alice"].needs and by_["Carl"].needs and by_["Newcomer"].needs
+          and not by_["Wolf"].needs and not by_["Preset"].needs and not by_["Templated"].needs)
+    check("facegen: the last plugin that changed the look is found; a later plugin that keeps the look doesn't count",
+          srcs_[by_["Alice"].looks_by].name == "FgLate.esp" and srcs_[by_["Erik"].looks_by].name == "FgLooks.esp"
+          and srcs_[by_["Carl"].looks_by].name == "FgBase.esm" and by_["Alice"].chain == [0, 1, 2])
+    org_ = {"FgBase.esm": "data", "FgLooks.esp": "Looks Mod", "FgLate.esp": "Late Mod"}
+    check("facegen: the plugin a head was built from - a mod's loose file, a plugin's archive, the game's archives, a head-only mod",
+          fg.provider_plugin(by_["Alice"], "mod", "Looks Mod", srcs_, org_) == 1
+          and fg.provider_plugin(by_["Alice"], "bsa", "FgLate.esp", srcs_, org_) == 2
+          and fg.provider_plugin(by_["Alice"], "mod", "Heads Only", srcs_, org_) is None
+          and fg.provider_plugin(by_["Alice"], "overwrite", "Overwrite", srcs_, org_) is None
+          and fg.provider_plugin(by_["Alice"], "bsa", "Skyrim - Meshes0.bsa", srcs_, org_) is None)
+    check("facegen: other head parts than the winner's is a head mismatch; other tints only an old look; the same look a match",
+          fg.judge(by_["Alice"], 1, srcs_) == ("head", ["PNAM"]) and fg.judge(by_["Bob"], 1, srcs_) == ("look", ["QNAM"])
+          and fg.judge(by_["Erik"], 1, srcs_) == ("match", []) and fg.judge(by_["Alice"], 2, srcs_) == ("match", []))
+
 def archives_pure():
     """check_archives: one BSA at a time, and which plugin loads it."""
     from mo2_mcp import archives as ar, bsa as bs
@@ -1484,6 +1539,7 @@ def client():
         cksettings_pure()
         papyrus_pure()
         cksession_pure()
+        facegen_pure()
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
@@ -1500,7 +1556,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 55 tools", len(names)==55 and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 56 tools", len(names)==56 and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -3363,6 +3419,51 @@ def client():
             org.pl.order.remove("CkBase.esm"); del org.pl.st["CkBase.esm"]; del org.plugin_files["CkBase.esm"]
             if os.path.exists(os.path.join(org.profilePath(), "settings.ini")): os.remove(os.path.join(org.profilePath(), "settings.ini"))
             os.remove(os.path.join(org.overwritePath(), "scripts", "qf_ckmine.pex"))
+        # -- check_facegen --
+        fgroot_ = os.path.join(tmp, "mods")
+        fgmods_ = ["FG Base", "FG Looks", "FG Late", "FG Heads"]
+        for n_ in fgmods_:
+            os.makedirs(os.path.join(fgroot_, n_), exist_ok=True)
+            org.ml.order.append(n_); org.ml.mods[n_] = Mod(n_, os.path.join(fgroot_, n_)); org.ml.active.add(n_)
+        fgtmp_ = tempfile.mkdtemp(); fgwhere_ = {"FgBase.esm": "FG Base", "FgLooks.esp": "FG Looks", "FgLate.esp": "FG Late"}
+        for p_ in fg_plugins_(fgtmp_):
+            pn_ = os.path.basename(p_); dst_ = os.path.join(fgroot_, fgwhere_[pn_], pn_); shutil.move(p_, dst_)
+            org.plugin_files[pn_] = dst_; org.pl.order.append(pn_); org.pl.st[pn_] = mobase.PluginState.ACTIVE
+        fg_origin_ = org.pl.origin
+        org.pl.origin = lambda n: fgwhere_.get(n) or fg_origin_(n)
+        def fgfile_(mod, obj, tint=True):
+            for top_, sub_, ext_ in (("meshes", "facegeom", "nif"), ("textures", "facetint", "dds")):
+                if ext_ == "dds" and not tint: continue
+                d2_ = os.path.join(fgroot_, mod, top_, "actors", "character", "facegendata", sub_, "fgbase.esm"); os.makedirs(d2_, exist_ok=True)
+                open(os.path.join(d2_, f"{obj:08x}.{ext_}"), "w").close()
+        fgfile_("FG Looks", 0x100); fgfile_("FG Looks", 0x104, tint=False); fgfile_("FG Looks", 0x107); fgfile_("FG Heads", 0x106)
+        try:
+            e,t = call("check_facegen"); r = json.loads(t) if not e else {}
+            if e: print("check_facegen error:", t)
+            check("check_facegen: counts - who needs a head, matches, mismatches, missing heads and tints",
+                  not e and r["npcs"] >= 9 and r["need_facegen"] == 6 and r["match"] == 1 and r["head_mismatch"] == 1
+                  and r["old_look"] == 1 and r["no_facegen"] == 2 and r["tint_missing"] == 1 and r["facegen_without_plugin"] == 1)
+            check("check_facegen: a head built for other head parts than the winning plugin's is a head mismatch, with the provider and both plugins",
+                  r.get("head_mismatches") == [{"facegen_from": "FG Looks", "built_for": "FgLooks.esp", "look_changed_by": "FgLate.esp",
+                                                "npcs": 1, "examples": [{"npc": "Alice [fgbase.esm:000100]", "differs": ["PNAM"]}]}])
+            check("check_facegen: other tints only are an old look; a head-only mod can't be judged; NPCs without a head are listed by winning plugin",
+                  r["old_looks"][0]["examples"] == [{"npc": "Bob [fgbase.esm:000104]", "differs": ["QNAM"]}]
+                  and r["facegen_without_plugin_by_provider"] == {"FG Heads": 1}
+                  and {x["plugin"]: x["examples"] for x in r["no_facegen_by_winning_plugin"]}
+                  == {"FgBase.esm": ["Carl [fgbase.esm:000105]"], "FgLate.esp": ["Newcomer [fglate.esp:000800]"]})
+            e,t = call("check_facegen", {"plugins": ["fglate.esp"]}); r = json.loads(t) if not e else {}
+            check("check_facegen: plugins= keeps only the NPCs those plugins hold",
+                  not e and r["npcs"] == 4 and r["head_mismatch"] == 1 and r["no_facegen"] == 1
+                  and r["no_facegen_by_winning_plugin"][0]["examples"] == ["Newcomer [fglate.esp:000800]"])
+            org.ml.active.discard("FG Late"); org.pl.st["FgLate.esp"] = mobase.PluginState.INACTIVE
+            e,t = call("check_facegen"); r = json.loads(t) if not e else {}
+            check("check_facegen: with the later plugin off, the heads match again", not e and r["head_mismatch"] == 0 and r["old_look"] == 0 and r["match"] == 3)
+        finally:
+            org.pl.origin = fg_origin_
+            for n_ in fgmods_:
+                org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
+            for pn_ in fgwhere_:
+                org.pl.order.remove(pn_); del org.pl.st[pn_]; del org.plugin_files[pn_]
         # -- compare_mods --
         from fixtures import make_plugin as cmp_mp, make_pex as cmp_pex, make_bsa as cmp_bsa, make_skse_dll as cmp_dll, make_hkx as cmp_hkx
         from mo2_mcp import skseinfo as cmp_si
@@ -3444,7 +3545,7 @@ def client():
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             for pn_ in ("CmpBase.esm", "CmpOld.esp", "CmpPatch.esp"):
                 org.pl.order.remove(pn_); del org.pl.st[pn_]; del org.plugin_files[pn_]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==55)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==56)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

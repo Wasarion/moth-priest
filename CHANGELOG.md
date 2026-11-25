@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.38.0
+
+- New tool **`check_facegen`** (56 tools): the dark-face check. An NPC's pre-built head (`facegeom\<plugin>\<id>.nif` and `facetint\<plugin>\<id>.dds`) is made by the Creation Kit from ONE plugin's version of the NPC record. The tool reads every version of every NPC in load order and, for each NPC that needs a head (its race has a FaceGen head, it isn't a character-creation preset, it doesn't take its looks from a template), finds the head file the game uses and the plugin it was built from: the last plugin with that NPC that belongs to whoever provides the file (a mod's loose file, a plugin's BSA, or the game's own archives for Bethesda's plugins). Read-only.
+  - `head_mismatch`: the winning record has other head parts, race or sex than the head was built for: a dark face in game.
+  - `old_look`: only tints, morphs, hair colour or the face texture differ: no dark face, but the game shows the head's older look.
+  - Both are grouped by head provider, the plugin the head was built for and the plugin that last changed the look, with example NPCs and the fields that differ.
+  - `no_facegen` (the game builds the head itself; listed by winning plugin, Bethesda's own only counted unless `include_official`), `tint_missing`, and `facegen_without_plugin` (a head from a mod that has no plugin for that NPC: can't be judged).
+  - `plugins`: only NPCs these plugins hold, e.g. a plugin just saved in the Creation Kit, to see which NPCs need a FaceGen export (Ctrl+F4). Heads re-saved by generated output (PGPatcher) are skipped, as in `build_patch`.
+- Tried on the test build outside MO2 (372 plugins, 13 s): 7,273 NPCs, 3,712 need a head, 3,459 match, 38 have none (voice-type and other dummy NPCs), 164 show an older look (mostly Bethesda's heads for NPCs whose tints or morphs USSEP corrected), 48 come from a provider without a plugin for the NPC, and 3 are head mismatches: Gralnach (head from Simple Children, head parts now from AI Overhaul - USSEP Patch.esp), one Dawnguard vampire boss (USSEP) and one Creation Club vampire (USCCCP). Not checked in game yet.
+- New module `facegen.py`.
+
 ## 0.37.0
 
 - New tool **`ck_changes`** (55 tools): what a Creation Kit session left behind. The Creation Kit writes more than the plugin you meant to save, and a plugin it saves often holds records you never meant to change. Read-only.
