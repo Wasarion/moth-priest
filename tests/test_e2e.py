@@ -1119,6 +1119,44 @@ def modcompare_scripts_pure():
     check("save use: the examples are cut to the limit, the count is not",
           mc.save_use(["A_Script", "C_Gone"], ["a_script", "c_gone"], limit=1) == {"uses": 2, "examples": ["a_script"]})
 
+def seq_pure():
+    """SEQ files: which quests a plugin's .seq names, which of them have dialogue, and comparing with the file."""
+    from mo2_mcp import seq as sq, records as rc
+    from fixtures import make_plugin
+    d_ = tempfile.mkdtemp(); P_ = lambda n: os.path.join(d_, n)
+    def q_(edid, flags): return [("EDID", edid.encode() + b"\0"), ("DNAM", struct.pack("<HBBII", flags, 50, 0, 0, 0))]
+    def t_(quest): return [("EDID", b"Topic\0"), ("QNAM", struct.pack("<I", quest))]
+    make_plugin(P_("Base.esm"), [], [("QUST", 0x000100, q_("BaseOn", 1), 0), ("QUST", 0x000101, q_("BaseOff", 0), 0),
+                                     ("MISC", 0x000200, [("EDID", b"Coin\0")], 0)])
+    make_plugin(P_("Mod.esp"), ["Base.esm"], [("QUST", 0x000100, q_("BaseOn", 1), 0),     # override, was on: not listed
+                                              ("QUST", 0x000101, q_("BaseOff", 1), 0),    # override, switched on: listed
+                                              ("QUST", 0x01000800, q_("NewOn", 0x111), 0),  # new and on: listed
+                                              ("QUST", 0x01000801, q_("NewOff", 0x110), 0),
+                                              ("DIAL", 0x01000900, t_(0x01000800), 0)])    # NewOn has dialogue
+    srcs_ = [rc.Source("Base.esm", P_("Base.esm")), rc.Source("Mod.esp", P_("Mod.esp"))]
+    for s_ in srcs_: rc.probe(s_)
+    base_, mod_ = sq.needed(srcs_)
+    check("seq: a master's own start-game-enabled quest is listed; other records are ignored",
+          base_.form_ids == [0x000100] and base_.quests[0].edid == "BaseOn" and base_.quests[0].new)
+    check("seq: new enabled quests and overrides that switch a quest on are listed, an already-enabled override is not",
+          mod_.form_ids == [0x000101, 0x01000800] and [q.new for q in mod_.quests] == [False, True])
+    check("seq: a quest that dialogue topics belong to is marked, others are not",
+          [q.dialogue for q in mod_.quests] == [False, True] and not base_.quests[0].dialogue)
+    check("seq: file bytes are the FormIDs, 4 bytes each, and read back",
+          sq.write(mod_.form_ids) == struct.pack("<II", 0x101, 0x01000800) and sq.read(sq.write(mod_.form_ids)) == mod_.form_ids
+          and raises(ValueError, sq.read, b"\x01\x02\x03"))
+    check("seq: compare - ok, missing and outdated only for quests with dialogue",
+          sq.compare(mod_, [0x01000800, 0x101]) == ("ok", [], [])
+          and sq.compare(mod_, None) == ("missing", [0x101, 0x01000800], [])
+          and sq.compare(mod_, [0x101, 0x01000999]) == ("outdated", [0x01000800], [0x000999])
+          and sq.compare(mod_, [0x01000800]) == ("ok", [0x101], []))
+    check("seq: compare - optional (no file, no dialogue), none, not_needed",
+          sq.compare(base_, None) == ("optional", [0x100], [])
+          and sq.compare(sq.Needs("x"), None) == ("none", [], [])
+          and sq.compare(sq.Needs("x"), [0x01000800]) == ("not_needed", [], [0x000800]))
+    check("seq: a file written when the plugin had another number of masters still counts (object IDs are compared)",
+          sq.compare(mod_, [0x101, 0x06000800])[0] == "ok" and sq.compare(mod_, [0x101, 0x00000800])[0] == "ok")
+
 def archives_pure():
     """check_archives: one BSA at a time, and which plugin loads it."""
     from mo2_mcp import archives as ar, bsa as bs
@@ -1293,6 +1331,7 @@ def client():
         modcompare_records_pure()
         modcompare_scripts_pure()
         archives_pure()
+        seq_pure()
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
@@ -1309,7 +1348,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 49 tools", len(names)==49 and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 51 tools", len(names)==51 and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -2897,6 +2936,80 @@ def client():
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             for pn_ in ("ArcA.esp", "ArcLE.esp", "ArcOff.esp", "Dup.esp"):
                 org.pl.order.remove(pn_); del org.pl.st[pn_]
+        # -- check_seq / make_seq --
+        from fixtures import make_plugin as sq_mp, make_bsa as sq_bsa
+        sroot_ = os.path.join(tmp, "mods")
+        def sq_q(edid, flags): return [("EDID", edid.encode() + b"\0"), ("DNAM", struct.pack("<HBBII", flags, 50, 0, 0, 0))]
+        smods_ = ["Seq Good", "Seq None", "Seq Old", "Seq Bsa", "Seq Off"]
+        for n_ in smods_:
+            os.makedirs(os.path.join(sroot_, n_), exist_ok=True)
+            org.ml.order.append(n_); org.ml.mods[n_] = Mod(n_, os.path.join(sroot_, n_))
+            if n_ != "Seq Off": org.ml.active.add(n_)
+        splugs_ = {"seqgood.esp": "Seq Good", "seqnone.esp": "Seq None", "seqold.esp": "Seq Old", "seqbsa.esp": "Seq Bsa",
+                   "seqplain.esp": "Seq Good", "seqquiet.esp": "Seq Good"}
+        for pn_, m_ in splugs_.items():
+            recs_ = [("MISC", 0x00000800, [("EDID", b"Thing\0")], 0)] if pn_ == "seqplain.esp" else \
+                    [("QUST", 0x00000800, sq_q(pn_[:-4] + "quest", 1), 0), ("QUST", 0x00000801, sq_q("Second", 1), 0)] + \
+                    ([] if pn_ == "seqquiet.esp" else [("DIAL", 0x00000900, [("QNAM", struct.pack("<I", 0x801))], 0)])
+            org.plugin_files[pn_] = sq_mp(os.path.join(sroot_, m_, pn_), [], recs_)
+            org.pl.order.append(pn_); org.pl.st[pn_] = mobase.PluginState.ACTIVE
+        sq_origin_ = org.pl.origin
+        org.pl.origin = lambda n: splugs_.get(n) or sq_origin_(n)
+        os.makedirs(os.path.join(sroot_, "Seq Good", "seq")); os.makedirs(os.path.join(sroot_, "Seq Old", "seq"))
+        open(os.path.join(sroot_, "Seq Good", "seq", "seqgood.seq"), "wb").write(struct.pack("<II", 0x800, 0x801))
+        open(os.path.join(sroot_, "Seq Old", "seq", "seqold.seq"), "wb").write(struct.pack("<I", 0x800))
+        sq_bsa(os.path.join(sroot_, "Seq Bsa", "seqbsa.bsa"), {"seq\\seqbsa.seq": struct.pack("<II", 0x801, 0x800)})
+        try:
+            e,t = call("check_seq"); r = json.loads(t) if not e else {}
+            if e: print("check_seq error:", t)
+            by_ = {x["plugin"]: x for x in r.get("plugins", [])}
+            check("check_seq: a missing and an outdated .seq are listed; good ones (loose, in a BSA) and plugins without such quests are not",
+                  not e and set(by_) == {"seqnone.esp", "seqold.esp"} and by_["seqnone.esp"]["verdict"] == "missing"
+                  and by_["seqnone.esp"]["not_in_file"] == ["00000801 Second", "00000800 seqnonequest (no dialogue)"]
+                  and by_["seqnone.esp"]["with_dialogue"] == 1
+                  and by_["seqold.esp"]["verdict"] == "outdated" and by_["seqold.esp"]["not_in_file"] == ["00000801 Second"]
+                  and by_["seqold.esp"]["seq_from"] == "Seq Old" and r["verdicts"]["ok"] == 2 and r["verdicts"]["optional"] == 1)
+            e,t = call("check_seq", {"full": True, "plugins": ["SeqBsa.esp"]}); rf_ = json.loads(t) if not e else {}
+            check("check_seq: full shows good files and where they come from; plugins filter",
+                  not e and [x["plugin"] for x in rf_["plugins"]] == ["seqbsa.esp"] and rf_["plugins"][0]["verdict"] == "ok"
+                  and rf_["plugins"][0]["seq_from"] == "seqbsa.bsa")
+            e,t = call("make_seq", {"plugin": "seqplain.esp"})
+            check("make_seq: a plugin without start-game-enabled quests is refused", e and "needs no .seq" in t)
+            e,t = call("make_seq", {"plugin": "seqquiet.esp"})
+            check("make_seq: a plugin whose quests have no dialogue is refused without force=true",
+                  e and "no" in t.lower() and "dialogue" in t and "force=true" in t)
+            e,t = call("make_seq", {"plugin": "seqquiet.esp", "force": True, "dry_run": True})
+            check("make_seq: force=true allows it", not e and json.loads(t)["quests"] == ["00000800 seqquietquest", "00000801 Second"])
+            e,t = call("make_seq", {"plugin": "seqnone.esp", "dry_run": True})
+            snone_ = os.path.join(sroot_, "Seq None", "seq", "seqnone.seq")
+            check("make_seq: dry run writes nothing", not e and json.loads(t)["dry_run"] and not os.path.exists(snone_))
+            before_ = org.refreshed
+            e,t = call("make_seq", {"plugin": "SEQNONE.esp"}); rm_ = json.loads(t) if not e else {}
+            check("make_seq: writes the file into the plugin's own mod and refreshes MO2",
+                  not e and open(snone_, "rb").read() == struct.pack("<II", 0x800, 0x801) and rm_["mod"] == "Seq None"
+                  and rm_["refreshed"] and org.refreshed == before_ + 1)
+            e,t = call("make_seq", {"plugin": "seqold.esp"})
+            sold_ = os.path.join(sroot_, "Seq Old", "seq", "seqold.seq")
+            check("make_seq: an existing file is not replaced without replace=true",
+                  e and "already exists" in t and open(sold_, "rb").read() == struct.pack("<I", 0x800))
+            e,t = call("make_seq", {"plugin": "seqold.esp", "replace": True})
+            check("make_seq: replace=true rewrites it and keeps the old file as .bak",
+                  not e and open(sold_, "rb").read() == struct.pack("<II", 0x800, 0x801)
+                  and open(sold_ + ".bak", "rb").read() == struct.pack("<I", 0x800))
+            e,t = call("make_seq", {"plugin": "seqnone.esp", "mod": "Seq Off"})
+            check("make_seq: a disabled target mod is refused", e and "disabled" in t)
+            e,t = call("check_seq"); r = json.loads(t) if not e else {}
+            check("check_seq: nothing left to fix after make_seq", not e and r["plugins"] == [] and r["verdicts"]["ok"] == 4)
+            e,t = call("check_seq", {"full": True}); rf_ = json.loads(t) if not e else {}
+            check("check_seq: full also lists plugins whose file is optional, not those without such quests",
+                  not e and {"seqquiet.esp", "seqgood.esp"} <= {x["plugin"] for x in rf_["plugins"]}
+                  and "seqplain.esp" not in {x["plugin"] for x in rf_["plugins"]})
+        finally:
+            org.pl.origin = sq_origin_
+            for n_ in smods_:
+                org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
+            for pn_ in splugs_:
+                org.pl.order.remove(pn_); del org.pl.st[pn_]; del org.plugin_files[pn_]
         # -- compare_mods --
         from fixtures import make_plugin as cmp_mp, make_pex as cmp_pex, make_bsa as cmp_bsa, make_skse_dll as cmp_dll, make_hkx as cmp_hkx
         from mo2_mcp import skseinfo as cmp_si
@@ -2978,7 +3091,7 @@ def client():
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             for pn_ in ("CmpBase.esm", "CmpOld.esp", "CmpPatch.esp"):
                 org.pl.order.remove(pn_); del org.pl.st[pn_]; del org.plugin_files[pn_]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==49)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==51)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

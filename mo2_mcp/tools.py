@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, archives, assets, backups, crashlog, dialogs, fomod, installs, dds, interface, lol, loot, modcompare, nif, outputs, patches, pex, records, saves, scripts, skseinfo, snapshots, swf, toollogs, vfs
+from . import animations, archives, assets, backups, crashlog, dialogs, fomod, installs, dds, interface, lol, loot, modcompare, nif, outputs, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -2189,6 +2189,120 @@ class Mo2Tools:
                           "existing save. xEdit (-PseudoESL) and ESLifier also check facegen and INI references.")
         return result
 
+    def _seq_state(self, names: Any, include_official: bool) -> tuple[list[dict[str, Any]], list[dict[str, str]], vfs.VfsInput]:
+        """Every wanted plugin with the quests its .seq must name and the .seq the game sees now."""
+        focus = self._plugin_names_lower(names)
+        sources, origin, unreadable = self._plugin_sources()
+        inp = self.invoke(self._vfs_input, 60)
+        index = vfs.build(inp)
+        cache: dict[str, dict[str, Any]] = {}
+        rows: list[dict[str, Any]] = []
+        for src, need in zip(sources, seq.needed(sources)):
+            if (focus and src.name.lower() not in focus) or (src.official and not include_official and not focus):
+                continue
+            rel = f"seq\\{os.path.splitext(src.name)[0].lower()}.seq"
+            found = index.files.get(rel, [])
+            have: list[int] | None = None
+            error = ""
+            if found:
+                try:
+                    have = seq.read(vfs.read(inp, rel, found[0], cache))
+                except (OSError, ValueError, KeyError) as e:
+                    error = str(e)
+            verdict, lacking, extra = seq.compare(need, have)
+            if error:
+                verdict = "unreadable"
+            lack = set(lacking)
+            rows.append({"plugin": src.name, "mod": origin.get(src.name), "verdict": verdict, "path": rel,
+                         "seq_from": (os.path.basename(found[0].archive) if found[0].archive else found[0].owner) if found else None,
+                         "quests": [{"form_id": f"{q.form_id:08X}", "editor_id": q.edid, "new": q.new, "dialogue": q.dialogue,
+                                     "in_file": q.form_id not in lack and have is not None} for q in need.quests],
+                         "error": error})
+        return rows, unreadable, inp
+
+    def check_seq(self, args: dict[str, Any]) -> Any:
+        rows, unreadable, _ = self._seq_state(args.get("plugins"), bool(args.get("include_official")))
+        counts = collections.Counter(r["verdict"] for r in rows)
+        limit = max(1, int(args.get("max_quests") or 10))
+        full = bool(args.get("full"))
+
+        def label(q: dict[str, Any]) -> str:
+            return (f"{q['form_id']} {q['editor_id']}".strip() + ("" if q["new"] else " (override)")
+                    + ("" if q["dialogue"] else " (no dialogue)"))
+
+        def show(r: dict[str, Any]) -> dict[str, Any]:
+            out = {k: r[k] for k in ("plugin", "mod", "verdict", "seq_from") if r[k] is not None}
+            lacking = [q for q in r["quests"] if not q["in_file"]]
+            out["quests_for_seq"] = len(r["quests"])
+            out["with_dialogue"] = sum(q["dialogue"] for q in r["quests"])
+            if lacking:
+                first = sorted(lacking, key=lambda q: not q["dialogue"])  # the ones that matter first
+                out["not_in_file"] = [label(q) for q in first[:limit]]
+                if len(lacking) > limit:
+                    out["more_not_in_file"] = len(lacking) - limit
+            if r["error"]:
+                out["error"] = r["error"]
+            return out
+
+        problems = ("missing", "outdated", "unreadable")
+        result: dict[str, Any] = {
+            "plugins_checked": len(rows), "verdicts": dict(counts),
+            "plugins": [show(r) for r in rows if r["verdict"] in problems or (full and r["verdict"] != "none")],
+            "note": ("A start-game-enabled quest's dialogue stays silent until a save and reload unless seq\\<plugin "
+                     "name>.seq names the quest. missing: a quest with dialogue needs the file and there is none. "
+                     "outdated: the file lacks a quest with dialogue. optional: no file, and only quests without "
+                     "dialogue (MCM, setup quests) would be in it - they run fine. not_needed: a file with nothing to "
+                     "name. Dialogue = topics (DIAL records) for the quest in any enabled plugin. full: every plugin "
+                     "with such quests. make_seq writes the file. Reads only."),
+        }
+        if unreadable:
+            result["unreadable"] = unreadable
+        return result
+
+    def make_seq(self, args: dict[str, Any]) -> Any:
+        rows, _, inp = self._seq_state([args["plugin"]], True)
+        if not rows:
+            raise ToolError(f"'{args['plugin']}' could not be read as a plugin.")
+        row = rows[0]
+        if not row["quests"]:
+            raise ToolError(f"{row['plugin']} adds no start-game-enabled quest, so it needs no .seq file. Nothing was written.")
+        if not any(q["dialogue"] for q in row["quests"]) and not args.get("force"):
+            raise ToolError(f"None of {row['plugin']}'s start-game-enabled quests has dialogue, so it runs fine without a "
+                            ".seq file. Give force=true to write one anyway. Nothing was written.")
+        target = str(args.get("mod") or "").strip() or row["mod"]
+        folders = dict(inp.mods)
+        mod = self.invoke(lambda: self._mod_name(target), 30) if target and target != "data" else ""
+        if not mod or mod.endswith("_separator"):
+            raise ToolError(f"{row['plugin']} is in the game's Data folder, not in a mod: give 'mod', the mod to write the "
+                            "file into. Nothing was written.")
+        if mod not in folders:
+            raise ToolError(f"The mod '{mod}' is disabled, so the game would not see the file. Nothing was written.")
+        stem = os.path.splitext(row["plugin"])[0]
+        folder = os.path.join(folders[mod], "seq")
+        path = os.path.join(folder, stem + ".seq")
+        existing = next((os.path.join(folder, n) for n in (os.listdir(folder) if os.path.isdir(folder) else [])
+                         if n.lower() == (stem + ".seq").lower()), None)
+        result: dict[str, Any] = {"plugin": row["plugin"], "mod": mod, "file": existing or path,
+                                  "quests": [f"{q['form_id']} {q['editor_id']}".strip() for q in row["quests"]]}
+        if existing and not args.get("replace"):
+            raise ToolError(f"{existing} already exists (check_seq says: {row['verdict']}). Give replace=true to write it "
+                            "anew; the old file is kept beside it as .seq.bak. Nothing was written.")
+        if args.get("dry_run"):
+            return result | {"dry_run": True, "note": "Nothing was written."}
+        os.makedirs(folder, exist_ok=True)
+        if existing:
+            shutil.copy2(existing, existing + ".bak")
+            result["old_file_kept_as"] = existing + ".bak"
+            path = existing
+        with open(path, "wb") as f:
+            f.write(seq.write([int(q["form_id"], 16) for q in row["quests"]]))
+        log.info(f"make_seq wrote {path} ({len(row['quests'])} quests)")
+        result["refreshed"] = self._refresh_and_wait()
+        if row["seq_from"] and row["seq_from"] != mod and not existing:
+            result["note"] = (f"Another copy of this .seq comes from '{row['seq_from']}'; check with file_winner that "
+                              "the new file wins.")
+        return result
+
     def _plugin_sources(self, ignore: set[str] | None = None) -> tuple[list[records.Source], dict[str, str], list[dict[str, str]]]:
         """Active plugins in load order as record sources, the mod each comes from, and those that can't be read."""
         def collect() -> list[tuple[str, str, str]]:
@@ -3442,6 +3556,20 @@ class Mo2Tools:
                  "(Bethesda's own files skipped), with a count of full plugin slots. candidates_only keeps those that can "
                  "be flagged light without changing FormIDs. Reads files only.",
                  {"names": names, "candidates_only": b}, self.plugin_header, main_thread=False, timeout=900),
+            Tool("check_seq", "SEQ files: does every plugin whose start-game-enabled quests have dialogue have an "
+                 "up-to-date seq\\<plugin>.seq (loose or in a BSA)? Without it that dialogue is silent until a save "
+                 "and reload. Lists plugins whose file is missing, lacks a quest with dialogue or can't be read; "
+                 "full: every plugin with start-game-enabled quests (most need no file: no dialogue). Filters: "
+                 "plugins, include_official. Reads only.",
+                 {"plugins": names, "include_official": b, "full": b, "max_quests": {"type": "integer"}},
+                 self.check_seq, main_thread=False, timeout=600),
+            Tool("make_seq", "Write seq\\<plugin>.seq for one plugin (what the Creation Kit's File > Create SEQ File "
+                 "does): every start-game-enabled quest the plugin adds or switches on, with or without dialogue. Written into the plugin's own mod, "
+                 "or 'mod' (needed when the plugin is in the game's Data folder). An existing file is only replaced "
+                 "with replace=true and is kept as .seq.bak. Refused when no quest has dialogue (no file needed) unless "
+                 "force=true. dry_run=true shows what would be written.",
+                 {"plugin": s, "mod": s, "replace": b, "force": b, "dry_run": b}, self.make_seq, ["plugin"], writes=True,
+                 main_thread=False, timeout=REFRESH_WAIT + 200),
             Tool("missing_assets", "Meshes and textures that plugin records ask for and that nothing in the virtual Data "
                  "folder provides (loose files and BSAs both count). Only the winning version of each record is checked; "
                  "grouped by the plugin that wins it, with example records (FormID, type, EditorID) and paths. Paths "

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.33.0
+
+First of the Creation Kit helpers: things the Creation Kit does (or forgets) that can be checked without opening it.
+
+- New tool **`check_seq`** (51 tools): a quest flagged "Start Game Enabled" starts by itself, but its dialogue stays silent until a save and reload unless the plugin has `seq\<plugin>.seq` naming it. The tool reads every enabled plugin, finds the start-game-enabled quests it adds or switches on (what the Creation Kit's *Create SEQ File* lists), marks the ones that have dialogue (topics in any enabled plugin), and compares with the `.seq` the game sees, loose or in a BSA. Verdicts: `missing`, `outdated` (the file lacks a quest with dialogue), `unreadable`; and with `full` also `ok`, `optional` (no file, and no quest with dialogue: fine) and `not_needed`. Filters: `plugins`, `include_official`.
+- New tool **`make_seq`**: writes the file for one plugin into the plugin's own mod (or `mod`), then refreshes MO2. An existing file is only replaced with `replace: true` and is kept as `.seq.bak`; a plugin whose quests have no dialogue is refused unless `force: true`; `dry_run` writes nothing.
+- Tried on the test build outside MO2 (372 plugins, 12 s): 19 mod plugins have a good `.seq`, 43 need none (no dialogue: SkyUI, USSEP, Alternate Start...), 1 has an MCM quest with a dialogue topic and no file. Quests in a `.seq` are matched by object ID only: several shipped files, HearthFires.esm's own included, were written when the plugin had another number of masters.
+- `records.Scanner.keys` takes `only` (record types to keep). New module `seq.py`.
+
 ## 0.32.1
 
 - `check_archives`: `MarketplaceTextures.bsa` (in the game's Data folder) is loaded by the game engine itself, with no plugin and no INI entry; it was reported as "not loaded" on the first live run (183 archives, 33 GB, checked in 1.3 s). MO2's own archive list makes the same mistake.

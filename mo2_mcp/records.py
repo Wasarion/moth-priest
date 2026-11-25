@@ -120,16 +120,17 @@ class Scanner:
         """The key of a record named by its master plugin and object ID."""
         return self._owner(master.lower()) << 24 | (object_id & 0xFFFFFF)
 
-    def keys(self, i: int, wanted: set[int] | None = None, skip: set[bytes] | None = None) -> dict[int, int]:
+    def keys(self, i: int, wanted: set[int] | None = None, skip: set[bytes] | None = None,
+             only: set[bytes] | None = None) -> dict[int, int]:
         """key -> record offset for the records in source i (only those in wanted, if given; record types
-        in skip left out)."""
+        in skip left out; with only, just those record types)."""
         src, out = self.sources[i], {}
         with open(src.path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
             start = _header(data, src)
             owners = [self._owner(m) for m in src.masters]
             last = len(owners) - 1
             for pos, sig, form_id in _walk(data, start, len(data)):
-                if skip and sig in skip:
+                if (skip and sig in skip) or (only and sig not in only):
                     continue
                 key = owners[min(form_id >> 24, last)] << 24 | (form_id & 0xFFFFFF)
                 if wanted is None or key in wanted:
