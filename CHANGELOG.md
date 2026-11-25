@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.36.0
+
+- New tool **`compile_papyrus`** (54 tools): compiles Papyrus scripts without opening the Creation Kit. `mod` is the mod that holds the sources (`Source\Scripts`, or the old `Scripts\Source`); `scripts` names them (with or without `.psc`), or `all: true` takes every source in the mod. The `.pex` files are written to the mod's `Scripts` folder and MO2 is refreshed. Each script reports `compiled`, and the compiler's errors and warnings as `File.psc(line,column): message`.
+- The compiler (`<game>\Papyrus Compiler\PapyrusCompiler.exe`, installed with the Creation Kit) runs directly, not through MO2's virtual file system. It is told where the other scripts' sources are: the mod's own source folders first, then Overwrite, every enabled mod from highest to lowest priority, then the game's Data folder. That is the order in which MO2 lets files win, so SKSE's `Actor.psc` is used rather than the base game's.
+- Safety: a mod installed from a download (it has a Nexus id or an archive name in MO2) is refused unless `allow_downloaded: true`, so someone else's compiled scripts aren't replaced by accident. Nothing is compiled when the compiler or the base game's script sources (`TESV_Papyrus_Flags.flg`) are missing; a compiler that doesn't finish in `timeout_seconds` (default 120) is reported.
+- Tried on the test build outside MO2: 51 source folders in 472 enabled mods (a 6,000-character command line); SKSE64's `Actor.psc` compiled in 3 s. The error format was taken from a deliberately broken script.
+- New module `papyrus.py`. The plugin can now run a console program and read its output (`Mo2Tools.run_process`); the tests replace it with a stand-in compiler.
+
 ## 0.35.0
 
 - New tool **`ck_settings`** (53 tools): the Creation Kit's settings, read from the folder of the MO2 executable whose file is `CreationKit.exe`. For the INI files it shows the value the Creation Kit uses: a setting in `CreationKitCustom.ini` wins over `CreationKit.ini`, and `overrides` shows the value it replaces. For Creation Kit Platform Extended it shows every setting of `CreationKitPlatformExtended.toml` with the comment that explains it. Without filters: what the custom INI sets, and CKPE's settings without the hotkeys. `find` (text in a setting's name), `section`, `file` (`ini`/`ckpe`).

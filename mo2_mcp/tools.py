@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import threading
 import time
 from typing import Any, Callable
@@ -26,7 +27,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, archives, assets, backups, cksettings, crashlog, dialogs, fomod, installs, dds, interface, lol, loot, modcompare, nif, outputs, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
+from . import animations, archives, assets, backups, cksettings, crashlog, dialogs, fomod, installs, dds, interface, lol, loot, modcompare, nif, outputs, papyrus, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -158,6 +159,7 @@ class Mo2Tools:
         # MO2's own download ids are not stable (its list is re-sorted), so finished archives are found by their .meta.
         self._dl_lock = threading.Lock()
         self._downloads: dict[int, tuple[int, int, float, str]] = {}
+        self.run_process = self._run_process  # runs a console program and returns its output (tests swap it)
 
     # -- helpers ---------------------------------------------------------------
     def _mod_name(self, name: str) -> str:
@@ -2385,6 +2387,95 @@ class Mo2Tools:
         log.info(f"set_ck_setting: [{now.section}] {now.key} = {now.value} in {name} (was {old})")
         return result | {"note": "The Creation Kit reads its settings when it starts: restart it if it is running."}
 
+    @staticmethod
+    def _run_process(cmd: list[str], cwd: str, timeout: float) -> tuple[int, str]:
+        """Run a console program without a window; (exit code, everything it printed)."""
+        done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=timeout,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return done.returncode, (done.stdout or "") + "\n" + (done.stderr or "")
+
+    def compile_papyrus(self, args: dict[str, Any]) -> Any:
+        def facts() -> tuple[str, str, bool, str, vfs.VfsInput]:
+            name = self._mod_name(str(args["mod"]))
+            mod = self.org.modList().getMod(name)
+            downloaded = mod.nexusId() > 0 or bool(mod.installationFile())
+            return (name, mod.absolutePath(), downloaded, self.org.managedGame().gameDirectory().absolutePath(),
+                    self._vfs_input())
+
+        mod, folder, downloaded, game_dir, inp = self.invoke(facts, 60)
+        if mod.endswith("_separator"):
+            raise ToolError(f"'{mod}' is a separator, not a mod.")
+        if downloaded and not args.get("allow_downloaded"):
+            raise ToolError(f"'{mod}' was installed from a download, so it is someone else's mod: compiling into it would "
+                            "replace its scripts. Copy the sources into a mod of your own, or give allow_downloaded=true "
+                            "if this really is what the user asked for. Nothing was compiled.")
+        compiler = os.path.join(game_dir, papyrus.COMPILER)
+        if not os.path.isfile(compiler):
+            raise ToolError(f"The Papyrus compiler was not found at {compiler}. It is installed with the Creation Kit.")
+        wanted = [str(n) for n in args.get("scripts") or []]
+        if args.get("all"):
+            sources = papyrus.all_sources(folder)
+        else:
+            if not wanted:
+                raise ToolError("Give 'scripts' (names, with or without .psc) or all=true.")
+            sources = []
+            for name in wanted:
+                path = papyrus.find_source(folder, name)
+                if path is None:
+                    have = ", ".join(os.path.basename(p)[:-4] for p in papyrus.all_sources(folder)[:20]) or "none"
+                    raise ToolError(f"No source for '{name}' in '{mod}' (Source\\Scripts or Scripts\\Source). "
+                                    f"Sources there: {have}. Nothing was compiled.")
+                sources.append(path)
+        if not sources:
+            raise ToolError(f"'{mod}' has no script sources (.psc in Source\\Scripts or Scripts\\Source).")
+        imports = papyrus.import_folders(papyrus.source_folders(folder), inp.mods, inp.overwrite, inp.data_dir)
+        if not any(os.path.isfile(os.path.join(p, papyrus.FLAGS)) for p in imports):
+            raise ToolError(f"{papyrus.FLAGS} was not found in any script source folder: the base game's script sources "
+                            "are missing. Unpack the Creation Kit's Data\\Scripts.zip (the Creation Kit offers it at its "
+                            "first start). Nothing was compiled.")
+        out_dir = _child_dir(folder, "scripts") or os.path.join(folder, "Scripts")
+        os.makedirs(out_dir, exist_ok=True)
+        timeout = min(max(10.0, float(args.get("timeout_seconds") or 120)), MAX_WAIT)
+        results: list[dict[str, Any]] = []
+        for source in sources:
+            script = os.path.basename(source)[:-4]
+            pex_path = os.path.join(out_dir, script + ".pex")
+            before = os.path.getmtime(pex_path) if os.path.isfile(pex_path) else None
+            row: dict[str, Any] = {"script": script}
+            try:
+                cmd = papyrus.command(compiler, source, imports, out_dir, bool(args.get("optimize")))
+                code, text = self.run_process(cmd, os.path.dirname(compiler), timeout)
+            except ValueError as e:
+                raise ToolError(f"{e} Nothing was compiled.") from e
+            except subprocess.TimeoutExpired:
+                results.append(row | {"compiled": False, "error": f"The compiler did not finish in {int(timeout)} s."})
+                continue
+            except OSError as e:
+                raise ToolError(f"The Papyrus compiler could not be started: {e}") from e
+            issues, said_ok = papyrus.read_output(text)
+            written = os.path.isfile(pex_path) and os.path.getmtime(pex_path) != before
+            row["compiled"] = bool(said_ok and written)
+            errors = [f"{i.file}({i.line},{i.column}): {i.message}" for i in issues if not i.warning]
+            warnings = [f"{i.file}({i.line},{i.column}): {i.message}" for i in issues if i.warning]
+            if errors:
+                row["errors"] = errors
+            if warnings:
+                row["warnings"] = warnings
+            if row["compiled"]:
+                row["pex"] = pex_path
+            elif not errors:  # failed without a line the tool understands: show what the compiler said
+                row["output"] = [ln for ln in text.splitlines() if ln.strip()][-15:]
+            results.append(row)
+        ok = sum(r["compiled"] for r in results)
+        log.info(f"compile_papyrus: {ok} of {len(results)} script(s) compiled into {out_dir}")
+        result: dict[str, Any] = {"mod": mod, "compiled": ok, "failed": len(results) - ok, "output_folder": out_dir,
+                                  "source_folders_searched": len(imports), "scripts": results}
+        if ok:
+            result["refreshed"] = self._refresh_and_wait()
+            result["note"] = ("The game loads a compiled script only when it starts, and a script already running in a "
+                              "save keeps its old code: test on a new game or a save from before the script was used.")
+        return result
+
     def _plugin_sources(self, ignore: set[str] | None = None) -> tuple[list[records.Source], dict[str, str], list[dict[str, str]]]:
         """Active plugins in load order as record sources, the mod each comes from, and those that can't be read."""
         def collect() -> list[tuple[str, str, str]]:
@@ -3682,6 +3773,15 @@ class Mo2Tools:
                  "when the Creation Kit next starts.",
                  {"file": {"type": "string", "enum": ["ini", "ckpe"]}, "section": s, "key": s, "value": s, "dry_run": b},
                  self.set_ck_setting, ["file", "section", "key", "value"], writes=True, main_thread=False),
+            Tool("compile_papyrus", "Compile Papyrus scripts of one mod with the game's own compiler (installed with the "
+                 "Creation Kit) and return its errors by line. mod: the mod that holds the sources (Source\\Scripts or "
+                 "Scripts\\Source); the .pex files are written to its Scripts folder. scripts: names (with or without "
+                 ".psc), or all=true for every source in the mod. Other scripts' sources are found in the enabled mods "
+                 "by priority, Overwrite and the game's Data folder, as in MO2's virtual folder. A mod installed from a "
+                 "download is refused unless allow_downloaded=true. optimize: the compiler's -op.",
+                 {"mod": s, "scripts": names, "all": b, "optimize": b, "allow_downloaded": b,
+                  "timeout_seconds": {"type": "integer"}},
+                 self.compile_papyrus, ["mod"], writes=True, main_thread=False, timeout=MAX_WAIT + 200),
             Tool("check_seq", "SEQ files: does every plugin whose start-game-enabled quests have dialogue have an "
                  "up-to-date seq\\<plugin>.seq (loose or in a BSA)? Without it that dialogue is silent until a save "
                  "and reload. Lists plugins whose file is missing, lacks a quest with dialogue or can't be read; "

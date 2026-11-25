@@ -1,0 +1,109 @@
+"""Compile Papyrus scripts with the game's own compiler (PapyrusCompiler.exe, installed with the Creation Kit).
+
+The compiler needs to know where every script source (.psc) is that the script being compiled mentions.
+Inside the Creation Kit that is the virtual Data folder; here the same list is built from the enabled
+mods: every mod's Source\\Scripts (the Special Edition layout) and Scripts\\Source (the old layout, which
+SKSE64 still uses), highest priority first, so a mod's own version of a script wins exactly as it does
+in MO2. The compiler then runs directly, without MO2's virtual file system, and its messages are read
+from its output.
+
+Its messages look like this (checked with the compiler of Creation Kit 1.7.99 on 25 Nov 2026):
+    Compiling "MyScript"...
+    C:\\...\\MyScript.psc(12,6): type mismatch while assigning to a int (cast missing or types unrelated)
+    No output generated for C:\\...\\MyScript.psc, compilation failed.
+    Batch compile of 1 files finished. 0 succeeded, 1 failed.
+
+No MO2 dependency, so it can be tested outside Mod Organizer.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+
+COMPILER = os.path.join("Papyrus Compiler", "PapyrusCompiler.exe")  # relative to the game folder
+FLAGS = "TESV_Papyrus_Flags.flg"  # the flags file; it lies among the base game's script sources
+SOURCE_FOLDERS = (("Source", "Scripts"), ("Scripts", "Source"))
+MAX_COMMAND = 30000  # Windows allows about 32,000 characters for one command line
+
+_ISSUE = re.compile(r"^(.+?)\((\d+),(\d+)\):\s*(.*)$")
+_BATCH = re.compile(r"Batch compile of (\d+) files? finished\. (\d+) succeeded, (\d+) failed")
+
+
+@dataclass
+class Issue:
+    file: str      # the script's file name, without its folder
+    line: int
+    column: int
+    message: str
+    warning: bool = False
+
+
+def source_folders(folder: str) -> list[str]:
+    """The script source folders inside one mod (or the Data folder) that exist."""
+    out = []
+    for parts in SOURCE_FOLDERS:
+        path = os.path.join(folder, *parts)
+        if os.path.isdir(path):
+            out.append(path)
+    return out
+
+
+def import_folders(first: list[str], mods: list[tuple[str, str]], overwrite: str, data_dir: str) -> list[str]:
+    """Where the compiler looks for sources, in order: `first` (the folders of the scripts being compiled),
+    Overwrite, the enabled mods from highest to lowest priority, then the game's Data folder.
+    mods: (name, folder), lowest priority first, as MO2 lists them."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for path in first + source_folders(overwrite) + [p for _, folder in reversed(mods) for p in source_folders(folder)] \
+            + source_folders(data_dir):
+        key = os.path.normcase(os.path.normpath(path))
+        if key not in seen:
+            seen.add(key)
+            out.append(path)
+    return out
+
+
+def find_source(folder: str, script: str) -> str | None:
+    """The .psc of a script (name with or without .psc, any case) in a mod's source folders."""
+    wanted = (script[:-4] if script.lower().endswith(".psc") else script).lower() + ".psc"
+    for path in source_folders(folder):
+        for name in os.listdir(path):
+            if name.lower() == wanted:
+                return os.path.join(path, name)
+    return None
+
+
+def all_sources(folder: str) -> list[str]:
+    """Every .psc in a mod's source folders, by name."""
+    found = {}
+    for path in source_folders(folder):
+        for name in os.listdir(path):
+            if name.lower().endswith(".psc"):
+                found.setdefault(name.lower(), os.path.join(path, name))
+    return [found[k] for k in sorted(found)]
+
+
+def command(compiler: str, source: str, imports: list[str], output: str, optimize: bool = False) -> list[str]:
+    """The compiler's command line for one script."""
+    args = [compiler, source, f"-f={FLAGS}", f"-i={';'.join(imports)}", f"-o={output}"]
+    if optimize:
+        args.append("-op")
+    if sum(len(a) + 3 for a in args) > MAX_COMMAND:
+        raise ValueError(f"The list of source folders is too long for one command line ({len(imports)} folders).")
+    return args
+
+
+def read_output(text: str) -> tuple[list[Issue], bool]:
+    """The compiler's errors and warnings, and whether it said the script compiled."""
+    issues: list[Issue] = []
+    for line in text.splitlines():
+        m = _ISSUE.match(line.strip())
+        if m:
+            message = m.group(4)
+            issues.append(Issue(os.path.basename(m.group(1).replace("\\", "/")), int(m.group(2)), int(m.group(3)), message,
+                                message.lower().startswith("warning")))
+    batch = _BATCH.search(text)
+    ok = bool(batch) and int(batch.group(3)) == 0 and int(batch.group(2)) > 0
+    return issues, ok

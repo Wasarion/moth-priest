@@ -77,7 +77,7 @@ class Game:
     def gameVersion(s): return "1.6.1170"
     def __init__(s, root="/tmp"): s.root = root
     def gameDirectory(s):
-        from PyQt6.QtCore import QDir; return QDir("/game")
+        from PyQt6.QtCore import QDir; return QDir(os.path.join(s.root, "game"))
     def dataDirectory(s):
         from PyQt6.QtCore import QDir; return QDir(os.path.join(s.root, "gamedata"))
     def documentsDirectory(s):
@@ -1198,6 +1198,47 @@ def cksettings_pure():
           and raises(ValueError, cs.set_ckpe, toml_, "CreationKit", "bNope", "true")
           and raises(ValueError, cs.set_ckpe, toml_, "Log", "sOutputFile", "it's.log"))
 
+def papyrus_pure():
+    """compile_papyrus: where sources are looked for, the command line, and reading the compiler's output."""
+    from mo2_mcp import papyrus as pp
+    d_ = tempfile.mkdtemp(); P_ = lambda *n: os.path.join(d_, *n)
+    def mk_(*parts, files=()):
+        os.makedirs(P_(*parts), exist_ok=True)
+        for f_ in files: open(P_(*parts, f_), "w").close()
+    mk_("Low", "Source", "Scripts", files=("Actor.psc",)); mk_("High", "Scripts", "Source", files=("Actor.psc", "Mine.PSC"))
+    mk_("Both", "Source", "Scripts", files=("a.psc",)); mk_("Both", "Scripts", "Source", files=("A.psc", "b.psc"))
+    mk_("None"); mk_("ow", "Source", "Scripts"); mk_("data", "Source", "Scripts")
+    mods_ = [("Low", P_("Low")), ("None", P_("None")), ("High", P_("High"))]  # lowest priority first, as MO2 lists them
+    imp_ = pp.import_folders([P_("High", "Scripts", "Source")], mods_, P_("ow"), P_("data"))
+    check("compiler: sources are searched in the compiled mod first, then Overwrite, mods from high to low, then Data; no folder twice",
+          imp_ == [P_("High", "Scripts", "Source"), P_("ow", "Source", "Scripts"), P_("Low", "Source", "Scripts"), P_("data", "Source", "Scripts")])
+    check("compiler: a script's source is found in either layout, any case, with or without .psc",
+          pp.find_source(P_("High"), "mine") == P_("High", "Scripts", "Source", "Mine.PSC")
+          and pp.find_source(P_("High"), "ACTOR.psc") == P_("High", "Scripts", "Source", "Actor.psc")
+          and pp.find_source(P_("High"), "Nope") is None and pp.find_source(P_("None"), "Actor") is None)
+    check("compiler: all sources of a mod, the Source\\Scripts copy first when both layouts have one",
+          pp.all_sources(P_("Both")) == [P_("Both", "Source", "Scripts", "a.psc"), P_("Both", "Scripts", "Source", "b.psc")])
+    cmd_ = pp.command("C:\\G\\PapyrusCompiler.exe", "C:\\M\\X.psc", ["C:\\M", "C:\\D"], "C:\\M\\Scripts", optimize=True)
+    check("compiler: the command line", cmd_ == ["C:\\G\\PapyrusCompiler.exe", "C:\\M\\X.psc", "-f=TESV_Papyrus_Flags.flg",
+                                                 "-i=C:\\M;C:\\D", "-o=C:\\M\\Scripts", "-op"])
+    check("compiler: too many source folders for one command line is a ValueError",
+          raises(ValueError, pp.command, "c.exe", "x.psc", ["C:\\" + "f" * 100] * 400, "out"))
+    bad_ = ('Starting 1 compile threads for 1 files...\nCompiling "ClaudeBad"...\n'
+            'C:\\Users\\me\\ClaudeBad.psc(3,6): type mismatch while assigning to a int (cast missing or types unrelated)\n'
+            'C:\\Users\\me\\ClaudeBad.psc(4,2): Foo is not a function or does not exist\n'
+            'No output generated for C:\\Users\\me\\ClaudeBad.psc, compilation failed.\n\n'
+            'Batch compile of 1 files finished. 0 succeeded, 1 failed.\nFailed on C:\\Users\\me\\ClaudeBad.psc\n')
+    is_, ok_ = pp.read_output(bad_)
+    check("compiler: errors are read with file, line and column, without the folder; a failed batch is not ok",
+          not ok_ and [(i.file, i.line, i.column) for i in is_] == [("ClaudeBad.psc", 3, 6), ("ClaudeBad.psc", 4, 2)]
+          and is_[1].message == "Foo is not a function or does not exist" and not is_[0].warning)
+    good_ = ('Starting 1 compile threads for 1 files...\nCompiling "X"...\nStarting assembly of X\n0 error(s), 0 warning(s)\n'
+             'Assembly succeeded\n\nCompilation succeeded.\n\nBatch compile of 1 files finished. 1 succeeded, 0 failed.\n')
+    check("compiler: a clean run is ok with no issues; no batch line at all is not ok",
+          pp.read_output(good_) == ([], True) and pp.read_output("Unable to find flags file")[1] is False)
+    check("compiler: a line starting with 'warning' counts as a warning",
+          pp.read_output("C:\\x\\Y.psc(1,0): warning: something\nBatch compile of 1 files finished. 1 succeeded, 0 failed.")[0][0].warning)
+
 def archives_pure():
     """check_archives: one BSA at a time, and which plugin loads it."""
     from mo2_mcp import archives as ar, bsa as bs
@@ -1374,6 +1415,7 @@ def client():
         archives_pure()
         seq_pure()
         cksettings_pure()
+        papyrus_pure()
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
@@ -1390,7 +1432,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 53 tools", len(names)==53 and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 54 tools", len(names)==54 and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -3132,6 +3174,74 @@ def client():
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             for pn_ in splugs_:
                 org.pl.order.remove(pn_); del org.pl.st[pn_]; del org.plugin_files[pn_]
+        # -- compile_papyrus --
+        class OwnMod(Mod):
+            def nexusId(s): return 0
+            def installationFile(s): return ""
+        proot_ = os.path.join(tmp, "mods")
+        def pw_(mod, rel, text=""):
+            p_ = os.path.join(proot_, mod, *rel.split("/")); os.makedirs(os.path.dirname(p_), exist_ok=True)
+            with open(p_, "w") as f: f.write(text)
+        pw_("WIP Mine", "Source/Scripts/MineGood.psc"); pw_("WIP Mine", "Source/Scripts/MineBad.psc")
+        pw_("Pap Base", "Source/Scripts/TESV_Papyrus_Flags.flg"); pw_("Pap Downloaded", "Scripts/Source/Theirs.psc")
+        pw_("Pap Empty", "readme.txt")
+        for n_, cls_ in (("WIP Mine", OwnMod), ("Pap Base", Mod), ("Pap Downloaded", Mod), ("Pap Empty", OwnMod)):
+            org.ml.order.append(n_); org.ml.mods[n_] = cls_(n_, os.path.join(proot_, n_)); org.ml.active.add(n_)
+        pcalls_ = []
+        def fake_compiler_(cmd, cwd, timeout):
+            pcalls_.append(cmd)
+            name_ = os.path.basename(cmd[1])[:-4]; out_ = cmd[4][3:]
+            if name_ == "MineBad":
+                return 255, f'Compiling "{name_}"...\n{cmd[1]}(3,6): type mismatch\nNo output generated for {cmd[1]}, compilation failed.\n\nBatch compile of 1 files finished. 0 succeeded, 1 failed.\n'
+            with open(os.path.join(out_, name_ + ".pex"), "w") as f: f.write(str(time.time()))
+            return 0, f'Compiling "{name_}"...\nCompilation succeeded.\n\nBatch compile of 1 files finished. 1 succeeded, 0 failed.\n'
+        real_run_ = plug._tools.run_process; plug._tools.run_process = fake_compiler_
+        try:
+            e,t = call("compile_papyrus", {"mod": "WIP Mine", "scripts": ["MineGood"]})
+            check("compile_papyrus: without the Creation Kit's compiler it says where it should be", e and "PapyrusCompiler.exe" in t and "Creation Kit" in t)
+            os.makedirs(os.path.join(tmp, "game", "Papyrus Compiler"), exist_ok=True)
+            open(os.path.join(tmp, "game", "Papyrus Compiler", "PapyrusCompiler.exe"), "w").close()
+            org.ml.active.discard("Pap Base")
+            e,t = call("compile_papyrus", {"mod": "WIP Mine", "scripts": ["MineGood"]})
+            check("compile_papyrus: without the base game's sources (the flags file) nothing is compiled", e and "TESV_Papyrus_Flags.flg" in t and not pcalls_)
+            org.ml.active.add("Pap Base")
+            e,t = call("compile_papyrus", {"mod": "Pap Downloaded", "scripts": ["Theirs"]})
+            check("compile_papyrus: a mod installed from a download is refused", e and "someone else's mod" in t and not pcalls_)
+            e,t = call("compile_papyrus", {"mod": "WIP Mine", "scripts": ["Nope"]})
+            check("compile_papyrus: an unknown script is refused and the mod's sources are named", e and "MineBad, MineGood" in t)
+            e,t = call("compile_papyrus", {"mod": "WIP Mine"}); check("compile_papyrus: scripts or all is needed", e and "all=true" in t)
+            e,t = call("compile_papyrus", {"mod": "Pap Empty", "all": True}); check("compile_papyrus: a mod without sources is refused", e and "no script sources" in t)
+            before_ = org.refreshed
+            e,t = call("compile_papyrus", {"mod": "wip mine", "scripts": ["minegood.psc", "MineBad"]}); r = json.loads(t) if not e else {}
+            if e: print("compile_papyrus error:", t)
+            pex_ = os.path.join(proot_, "WIP Mine", "Scripts", "MineGood.pex")
+            by_ = {x["script"]: x for x in r.get("scripts", [])}
+            check("compile_papyrus: one script compiles into the mod's Scripts folder, the other reports its error by line",
+                  not e and r["compiled"] == 1 and r["failed"] == 1 and by_["MineGood"]["compiled"] and by_["MineGood"]["pex"] == pex_
+                  and os.path.isfile(pex_) and by_["MineBad"] == {"script": "MineBad", "compiled": False, "errors": ["MineBad.psc(3,6): type mismatch"]}
+                  and r["refreshed"] and org.refreshed == before_ + 1)
+            imp_ = pcalls_[0][3][3:].split(";")
+            check("compile_papyrus: the compiler gets the mod's own sources first and the other mods' source folders",
+                  len(pcalls_) == 2 and imp_[0] == os.path.join(proot_, "WIP Mine", "Source", "Scripts")
+                  and os.path.join(proot_, "Pap Base", "Source", "Scripts") in imp_
+                  and os.path.join(proot_, "Pap Downloaded", "Scripts", "Source") in imp_
+                  and pcalls_[0][2] == "-f=TESV_Papyrus_Flags.flg" and pcalls_[0][4] == "-o=" + os.path.join(proot_, "WIP Mine", "Scripts"))
+            e,t = call("compile_papyrus", {"mod": "WIP Mine", "all": True}); r = json.loads(t) if not e else {}
+            check("compile_papyrus: all=true compiles every source of the mod", not e and [x["script"] for x in r["scripts"]] == ["MineBad", "MineGood"])
+            def silent_(cmd, cwd, timeout): return 1, "Unable to find flags file: x\n"
+            plug._tools.run_process = silent_
+            e,t = call("compile_papyrus", {"mod": "WIP Mine", "scripts": ["MineGood"]}); r = json.loads(t) if not e else {}
+            check("compile_papyrus: a failure without a readable error line shows the compiler's own words",
+                  not e and r["compiled"] == 0 and r["scripts"][0]["output"] == ["Unable to find flags file: x"] and "refreshed" not in r)
+            import subprocess as sp_
+            def slow_(cmd, cwd, timeout): raise sp_.TimeoutExpired(cmd, timeout)
+            plug._tools.run_process = slow_
+            e,t = call("compile_papyrus", {"mod": "WIP Mine", "scripts": ["MineGood"]}); r = json.loads(t) if not e else {}
+            check("compile_papyrus: a compiler that hangs is reported, not waited for", not e and "did not finish" in r["scripts"][0]["error"])
+        finally:
+            plug._tools.run_process = real_run_
+            for n_ in ("WIP Mine", "Pap Base", "Pap Downloaded", "Pap Empty"):
+                org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
         # -- compare_mods --
         from fixtures import make_plugin as cmp_mp, make_pex as cmp_pex, make_bsa as cmp_bsa, make_skse_dll as cmp_dll, make_hkx as cmp_hkx
         from mo2_mcp import skseinfo as cmp_si
@@ -3213,7 +3323,7 @@ def client():
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             for pn_ in ("CmpBase.esm", "CmpOld.esp", "CmpPatch.esp"):
                 org.pl.order.remove(pn_); del org.pl.st[pn_]; del org.plugin_files[pn_]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==53)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==54)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:
