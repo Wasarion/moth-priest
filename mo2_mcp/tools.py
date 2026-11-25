@@ -27,7 +27,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, archives, assets, backups, cksettings, crashlog, dialogs, fomod, installs, dds, interface, lol, loot, modcompare, nif, outputs, papyrus, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
+from . import animations, archives, assets, backups, cksession, cksettings, crashlog, dialogs, fomod, installs, dds, interface, lol, loot, modcompare, nif, outputs, papyrus, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -2476,6 +2476,101 @@ class Mo2Tools:
                               "save keeps its old code: test on a new game or a save from before the script was used.")
         return result
 
+    def _ck_output_places(self) -> list[tuple[str, str]]:
+        """(name, folder) of where the Creation Kit's files land: the mod set as "create files in mod instead of
+        overwrite" for the Creation Kit executable in this profile (if any), then Overwrite."""
+        def collect() -> list[tuple[str, str]]:
+            titles = [str(e["title"]) for e in self.list_executables({})
+                      if os.path.basename(str(e["binary"])).lower() == "creationkit.exe"]
+            settings = QSettings(os.path.join(self.org.profilePath(), "settings.ini"), QSettings.Format.IniFormat)
+            out: list[tuple[str, str]] = []
+            for title in titles:
+                target = str(settings.value(f"custom_overwrites/{title}", "") or "")
+                mod = self.org.modList().getMod(target) if target else None
+                if mod is not None and (target, mod.absolutePath()) not in out:
+                    out.append((target, mod.absolutePath()))
+            return out + [("Overwrite", self.org.overwritePath())]
+
+        return self.invoke(collect, 30)
+
+    def ck_changes(self, args: dict[str, Any]) -> Any:
+        limit = max(1, int(args.get("examples") or 10))
+        if args.get("minutes") is not None:
+            since = time.time() - max(1.0, float(args["minutes"])) * 60
+            since_from = f"the last {args['minutes']} minutes"
+        else:
+            startup = os.path.join(self._creation_kit_folder(), toollogs.CK_STARTUP_LOG)
+            try:
+                with open(startup, encoding="utf-8", errors="replace") as f:
+                    found = cksession.started(f.read().splitlines())
+            except OSError:
+                found = None
+            if found is None:
+                raise ToolError("When the Creation Kit last started is unknown (no start-up log of Creation Kit Platform "
+                                "Extended). Give 'minutes': how far back to look.")
+            since, since_from = found, "the Creation Kit's last start (CKPE's start-up log)"
+        places = self._ck_output_places()
+        sources, _, _ = self._plugin_sources()
+        result: dict[str, Any] = {"since": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(since)), "since_from": since_from,
+                                  "places": [], "plugins": []}
+        for name, folder in places:
+            files = cksession.written_since(folder, since)
+            by_kind: dict[str, list[str]] = {}
+            for rel, _, _ in files:
+                by_kind.setdefault(cksession.kind(rel), []).append(rel)
+            row: dict[str, Any] = {"place": name, "files_written": len(files),
+                                   "by_kind": {k: len(v) for k, v in sorted(by_kind.items())}}
+            if files:
+                row["examples"] = {k: v[:limit] for k, v in sorted(by_kind.items())}
+            result["places"].append(row)
+            for rel in by_kind.get("plugin", []):
+                path = os.path.join(folder, rel)
+                others = [s for s in sources if s.name.lower() != rel.lower()]
+                try:
+                    rep = cksession.read_plugin(path, others, limit)
+                except (OSError, ValueError) as e:
+                    result["plugins"].append({"plugin": rel, "place": name, "error": str(e)})
+                    continue
+                entry: dict[str, Any] = {"plugin": rep.plugin, "place": name, "masters": rep.masters,
+                                         "new_records": dict(sorted(rep.new.items())),
+                                         "changed_records": dict(sorted(rep.changed.items()))}
+                if rep.changed_examples:
+                    entry["changed_examples"] = [{"record": r, "fields": f} for r, f in rep.changed_examples]
+                for key, items in (("identical_to_master", rep.identical), ("deleted", rep.deleted)):
+                    if items:
+                        entry[key] = {"count": len(items), "records": items[:limit]}
+                if rep.missing_masters:
+                    entry["masters_not_active"] = rep.missing_masters
+                if rep.unchecked:
+                    entry["overrides_not_checked"] = rep.unchecked
+                if rep.text_unchecked:
+                    entry["text_not_compared"] = rep.text_unchecked
+                if rep.parents:
+                    entry["unchanged_parents_of_changed_records"] = rep.parents
+                if rep.damaged:
+                    entry["damaged_records"] = rep.damaged
+                todo = []
+                if rep.identical or rep.deleted:
+                    todo.append(f"{len(rep.identical)} identical-to-master and {len(rep.deleted)} deleted record(s): "
+                                "run xEdit's Quick Auto Clean on it")
+                if rep.changed:
+                    todo.append("check that the changed records are the ones that were meant to change")
+                entry["verdict"] = "; ".join(todo) if todo else "only new records: nothing was overridden"
+                result["plugins"].append(entry)
+        if not any(p["files_written"] for p in result["places"]):
+            result["summary"] = "Nothing was written since then."
+        result["note"] = ("Files the Creation Kit wrote since it last started (or in the last 'minutes'), in its output mod "
+                          "and Overwrite, by kind. For each plugin among them: records it adds, records it changes (with "
+                          "the fields that differ from the plugin it overrides), records identical to the one they "
+                          "override (the Creation Kit copies records it merely touched; they can undo other mods' "
+                          "changes) and deleted records (a crash risk). Not counted as identical: an unchanged cell, worldspace "
+                          "or topic that holds changed records of the plugin, and records whose only possible "
+                          "difference is a name or text kept in a localized master's strings files "
+                          "(text_not_compared: look at those in xEdit). On Bethesda's own files this finds a few "
+                          "records more than xEdit removes; Quick Auto Clean decides. Other programs' files written "
+                          "to the same places in that time are listed too. Reads only.")
+        return result
+
     def _plugin_sources(self, ignore: set[str] | None = None) -> tuple[list[records.Source], dict[str, str], list[dict[str, str]]]:
         """Active plugins in load order as record sources, the mod each comes from, and those that can't be read."""
         def collect() -> list[tuple[str, str, str]]:
@@ -3782,6 +3877,14 @@ class Mo2Tools:
                  {"mod": s, "scripts": names, "all": b, "optimize": b, "allow_downloaded": b,
                   "timeout_seconds": {"type": "integer"}},
                  self.compile_papyrus, ["mod"], writes=True, main_thread=False, timeout=MAX_WAIT + 200),
+            Tool("ck_changes", "What the Creation Kit wrote: the files written since it last started (from CKPE's start-up "
+                 "log; or in the last 'minutes') in its output mod and Overwrite, by kind (plugins, FaceGen meshes and "
+                 "tints, voice and lip files, compiled scripts, SEQ files...). Each plugin among them is read against "
+                 "its masters: new records, changed records with the fields that differ, records identical to the one "
+                 "they override (accidental touches to clean away) and deleted records (a crash risk). Use it after "
+                 "every Creation Kit session, before the plugin is used. Reads only.",
+                 {"minutes": {"type": "number"}, "examples": {"type": "integer"}}, self.ck_changes,
+                 main_thread=False, timeout=600),
             Tool("check_seq", "SEQ files: does every plugin whose start-game-enabled quests have dialogue have an "
                  "up-to-date seq\\<plugin>.seq (loose or in a BSA)? Without it that dialogue is silent until a save "
                  "and reload. Lists plugins whose file is missing, lacks a quest with dialogue or can't be read; "

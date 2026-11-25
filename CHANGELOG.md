@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.37.0
+
+- New tool **`ck_changes`** (55 tools): what a Creation Kit session left behind. The Creation Kit writes more than the plugin you meant to save, and a plugin it saves often holds records you never meant to change. Read-only.
+  - **Files:** everything written since the Creation Kit last started (the time is in the first line of CKPE's start-up log), or in the last `minutes`. Two places are looked at: the mod set as "create files in mod instead of overwrite" for the Creation Kit executable in this profile (read from the profile's `settings.ini`), and Overwrite. Files are counted by kind: plugin, plugin backup, FaceGen mesh, FaceGen tint, voice and lip, compiled script, script source, SEQ, dialogue view, other.
+  - **Plugins:** each plugin among those files is read against its masters (the active plugins, in load order). `new_records` and `changed_records` by type, with examples naming the fields that differ ("record flags" when only the record's flags differ); `identical_to_master` (the Creation Kit copied a record because a window was opened or a cell was loaded; such a record can undo another mod's change); `deleted` (a crash risk when another plugin uses the record). The verdict says to run xEdit's Quick Auto Clean when there are identical or deleted records.
+  - Not counted as identical: an unchanged cell, worldspace or topic that holds changed records of the plugin (it must be there), and a record whose name or text can't be compared because the master is localized (`text_not_compared`; its texts are in strings files, which are not read).
+- Checked against Bethesda's DLC files as shipped and after Quick Auto Clean (identical / deleted): Dawnguard.esm 299 / 154 → 25 / 72, Update.esm 275 / 100 → 7 / 7, HearthFires.esm 92 / 16 → 14 / 5, Dragonborn.esm 35 / 12 → 3 / 4. So what it calls identical is nearly all what xEdit removes; a few records xEdit keeps are still listed (some idle animations, cells, text game settings), which is why the advice is "run Quick Auto Clean", not "delete these".
+- `records.Version` carries the record header's flags. New module `cksession.py`.
+
 ## 0.36.0
 
 - New tool **`compile_papyrus`** (54 tools): compiles Papyrus scripts without opening the Creation Kit. `mod` is the mod that holds the sources (`Source\Scripts`, or the old `Scripts\Source`); `scripts` names them (with or without `.psc`), or `all: true` takes every source in the mod. The `.pex` files are written to the mod's `Scripts` folder and MO2 is refreshed. Each script reports `compiled`, and the compiler's errors and warnings as `File.psc(line,column): message`.

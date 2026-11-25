@@ -1239,6 +1239,73 @@ def papyrus_pure():
     check("compiler: a line starting with 'warning' counts as a warning",
           pp.read_output("C:\\x\\Y.psc(1,0): warning: something\nBatch compile of 1 files finished. 1 succeeded, 0 failed.")[0][0].warning)
 
+def cksession_pure():
+    """ck_changes: kinds of files, when the Creation Kit started, and a saved plugin read against its masters."""
+    from mo2_mcp import cksession as ck, records as rc
+    from fixtures import make_plugin
+    check("cksession: kinds of files the Creation Kit writes",
+          [ck.kind(x) for x in ("My.esp", "meshes/actors/character/FaceGenData/FaceGeom/My.esp/00000801.nif",
+                                "Textures\\Actors\\Character\\FaceGenData\\FaceTint\\My.esp\\00000801.dds",
+                                "Sound/Voice/My.esp/MaleNord/x.lip", "Scripts/QF_x.pex", "Source/Scripts/QF_x.psc",
+                                "Seq/My.seq", "DialogueViews/0001.xml", "Backup/My.esp.0.bak", "meshes/My.esp")]
+          == ["plugin", "facegen mesh", "facegen tint", "voice and lip", "compiled script", "script source", "seq",
+              "dialogue view", "plugin backup", "other"])
+    st_ = ck.started(["### Create time: Wednesday 25 Nov 2026 06:05:54 AM Västeuropa, normaltid", "", "CKPE Runtime:"])
+    check("cksession: the Creation Kit's start time is read from CKPE's start-up log (AM/PM and 24 h)",
+          time.localtime(st_)[:6] == (2026, 11, 25, 6, 5, 54)
+          and time.localtime(ck.started(["### Create time: Sunday 22 Nov 2026 12:36:13 PM x"]))[3] == 12
+          and time.localtime(ck.started(["### Create time: Sunday 22 Nov 2026 12:36:13 AM x"]))[3] == 0
+          and time.localtime(ck.started(["### Create time: Sunday 22 Nov 2026 21:36:13"]))[3] == 21
+          and ck.started(["no date here"]) is None and ck.started([]) is None)
+    d_ = tempfile.mkdtemp(); P_ = lambda *n: os.path.join(d_, *n)
+    os.makedirs(P_("out", "meshes")); os.makedirs(P_("out", "old.mohidden"))
+    for rel_, age_ in (("New.esp", 0), ("meshes/a.nif", 0), ("Old.esp", 5000), ("meta.ini", 0), ("old.mohidden/x.nif", 0), ("y.esp.mohidden", 0)):
+        open(P_("out", *rel_.split("/")), "w").close(); tt_ = time.time() - age_; os.utime(P_("out", *rel_.split("/")), (tt_, tt_))
+    check("cksession: only files written since then are listed; meta.ini and hidden files are left out",
+          [x[0] for x in ck.written_since(P_("out"), time.time() - 100)] == ["New.esp", os.path.join("meshes", "a.nif")])
+    z_ = lambda t: t.encode() + b"\0"
+    make_plugin(P_("Base.esm"), [], [("MISC", 0x100, [("EDID", z_("Coin")), ("DATA", b"\x01\0\0\0")], 0),
+                                     ("MISC", 0x101, [("EDID", z_("Key")), ("DATA", b"\x02\0\0\0")], 0),
+                                     ("REFR", 0x102, [("NAME", b"\0\x01\0\0")], 0),
+                                     ("WRLD", 0x103, [("EDID", z_("World")), ("OFST", b"\x01\x02")], 0)])
+    make_plugin(P_("Mid.esp"), ["Base.esm"], [("MISC", 0x101, [("EDID", z_("Key")), ("DATA", b"\x09\0\0\0")], 0)])
+    make_plugin(P_("Saved.esp"), ["Base.esm", "Mid.esp", "Gone.esm"], [
+        ("MISC", 0x100, [("EDID", z_("Coin")), ("DATA", b"\x01\0\0\0")], 0),            # identical to Base.esm
+        ("MISC", 0x01000101 - 0x01000000, [("EDID", z_("Key")), ("DATA", b"\x02\0\0\0")], 0),  # differs from Mid.esp (same as Base)
+        ("REFR", 0x102, [], 0x20),                                                          # deleted
+        ("WRLD", 0x103, [("EDID", z_("World")), ("OFST", b"\x07\x08\x09")], 0),          # only the offset table differs
+        ("MISC", 0x02000999, [("EDID", z_("FromGone"))], 0),                                # overrides a master that isn't there
+        ("MISC", 0x03000800, [("EDID", z_("Mine"))], 0), ("QUST", 0x03000801, [("EDID", z_("MyQuest"))], 0)])
+    srcs_ = [rc.Source("Base.esm", P_("Base.esm")), rc.Source("Other.esp", P_("Mid.esp")), rc.Source("Mid.esp", P_("Mid.esp"))]
+    for s_ in srcs_: rc.probe(s_)
+    rep_ = ck.read_plugin(P_("Saved.esp"), srcs_)
+    check("cksession: new records are counted by type",
+          rep_.new == {"MISC": 1, "QUST": 1} and rep_.masters == ["base.esm", "mid.esp", "gone.esm"] and rep_.missing_masters == ["gone.esm"])
+    check("cksession: a record equal to the one it overrides is identical to master; an offset table alone doesn't count as a change",
+          rep_.identical == ["MISC Coin [base.esm:000100]", "WRLD World [base.esm:000103]"])
+    check("cksession: an override is compared with the last master that has the record, and the differing fields are named",
+          rep_.changed == {"MISC": 1} and rep_.changed_examples == [("MISC Key [base.esm:000101]", ["DATA"])])
+    check("cksession: deleted records are listed; overrides of a master that isn't there are counted as unchecked",
+          rep_.deleted == ["REFR [base.esm:000102]"] and rep_.unchecked == 1)
+    make_plugin(P_("Loc.esm"), [], [("MISC", 0x100, [("EDID", z_("Coin")), ("FULL", b"\x2a\0\0\0"), ("DATA", b"\x01\0\0\0")], 0),
+                                    ("MISC", 0x101, [("EDID", z_("Key")), ("DATA", b"\x01\0\0\0")], 0x400),
+                                    ("CELL", 0x200, [("EDID", z_("Room"))], 0), ("CELL", 0x201, [("EDID", z_("Hall"))], 0)], flags=0x80)
+    make_plugin(P_("Ren.esp"), ["Loc.esm"], [("MISC", 0x100, [("EDID", z_("Coin")), ("FULL", z_("Shiny coin")), ("DATA", b"\x01\0\0\0")], 0),
+                                             ("MISC", 0x101, [("EDID", z_("Key")), ("DATA", b"\x01\0\0\0")], 0),
+                                             ("CELL", 0x200, [("EDID", z_("Room"))], 0), ("CELL", 0x201, [("EDID", z_("Hall"))], 0)])
+    raw_ = open(P_("Ren.esp"), "rb").read()  # give cell 0x200 a group of children (group type 6, label = the cell's FormID)
+    open(P_("Ren.esp"), "wb").write(raw_ + b"GRUP" + struct.pack("<IIiHHHH", 24, 0x200, 6, 0, 0, 0, 0))
+    loc_ = [rc.Source("Loc.esm", P_("Loc.esm"))]; rc.probe(loc_[0])
+    ren_ = ck.read_plugin(P_("Ren.esp"), loc_)
+    check("cksession: a name that may differ from a localized master's is 'text not compared', never identical",
+          ren_.text_unchecked == 1 and "MISC Coin [loc.esm:000100]" not in ren_.identical)
+    check("cksession: a record that differs only in its record flags is changed",
+          ren_.changed_examples == [("MISC Key [loc.esm:000101]", ["record flags"])])
+    check("cksession: an unchanged cell with children in this plugin is a needed parent; one without is identical",
+          ren_.parents == 1 and ren_.identical == ["CELL Hall [loc.esm:000201]"])
+    open(P_("Text.esp"), "w").write("not a plugin at all, just some text")
+    check("cksession: a file that isn't a plugin is a ValueError", raises(ValueError, ck.read_plugin, P_("Text.esp"), srcs_))
+
 def archives_pure():
     """check_archives: one BSA at a time, and which plugin loads it."""
     from mo2_mcp import archives as ar, bsa as bs
@@ -1416,6 +1483,7 @@ def client():
         seq_pure()
         cksettings_pure()
         papyrus_pure()
+        cksession_pure()
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
@@ -1432,7 +1500,7 @@ def client():
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
-        check("tools/list has 54 tools", len(names)==54 and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 55 tools", len(names)==55 and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -3242,6 +3310,59 @@ def client():
             plug._tools.run_process = real_run_
             for n_ in ("WIP Mine", "Pap Base", "Pap Downloaded", "Pap Empty"):
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
+        # -- ck_changes --
+        from fixtures import make_plugin as ck_mp
+        ckz_ = lambda t: t.encode() + b"\0"
+        ckroot_ = os.path.join(tmp, "mods")
+        os.makedirs(os.path.join(ckroot_, "CK Out", "meshes", "actors", "character", "facegendata", "facegeom", "ckmine.esp"))
+        org.ml.order.append("CK Out"); org.ml.mods["CK Out"] = Mod("CK Out", os.path.join(ckroot_, "CK Out")); org.ml.active.add("CK Out")
+        org.plugin_files["CkBase.esm"] = ck_mp(os.path.join(ckroot_, "CK Out", "CkBase.esm"), [], [
+            ("MISC", 0x100, [("EDID", ckz_("Coin")), ("DATA", b"\x01\0\0\0")], 0), ("REFR", 0x102, [("NAME", b"\0\x01\0\0")], 0)])
+        org.pl.order.append("CkBase.esm"); org.pl.st["CkBase.esm"] = mobase.PluginState.ACTIVE
+        old_ = time.time() - 7200; os.utime(org.plugin_files["CkBase.esm"], (old_, old_))
+        ck_mp(os.path.join(ckroot_, "CK Out", "ckmine.esp"), ["CkBase.esm"], [
+            ("MISC", 0x100, [("EDID", ckz_("Coin")), ("DATA", b"\x01\0\0\0")], 0), ("REFR", 0x102, [], 0x20),
+            ("NPC_", 0x01000800, [("EDID", ckz_("MyNpc"))], 0)])
+        open(os.path.join(ckroot_, "CK Out", "meshes", "actors", "character", "facegendata", "facegeom", "ckmine.esp", "00000800.nif"), "w").close()
+        os.makedirs(os.path.join(org.overwritePath(), "scripts"), exist_ok=True)
+        open(os.path.join(org.overwritePath(), "scripts", "qf_ckmine.pex"), "w").close()
+        with open(os.path.join(org.profilePath(), "settings.ini"), "w") as f: f.write("[custom_overwrites]\nCreation%20Kit=CK Out\nSSEEdit=Nope\n")
+        def cklog_(text):
+            with open(os.path.join(tmp, "tools", "CK", "Logs", "CKPE", "CreationKitPlatformExtended.log"), "w") as f: f.write(text)
+        try:
+            cklog_("no date in this one\n")
+            e,t = call("ck_changes")
+            check("ck_changes: without a start time from CKPE's log it asks for minutes", e and "minutes" in t)
+            cklog_("### Create time: " + time.strftime("%A %d %b %Y %I:%M:%S %p", time.localtime(time.time() - 3600)) + " zone\n")
+            e,t = call("ck_changes"); r = json.loads(t) if not e else {}
+            if e: print("ck_changes error:", t)
+            pl_ = {x["place"]: x for x in r.get("places", [])}
+            check("ck_changes: files written since the Creation Kit started, in its output mod and in Overwrite, by kind",
+                  not e and list(pl_) == ["CK Out", "Overwrite"] and pl_["CK Out"]["by_kind"] == {"facegen mesh": 1, "plugin": 1}
+                  and pl_["Overwrite"]["by_kind"].get("compiled script") == 1 and "CkBase.esm" not in json.dumps(pl_["CK Out"]["examples"])
+                  and "Creation Kit's last start" in r["since_from"])
+            cp_ = r["plugins"][0] if r.get("plugins") else {}
+            check("ck_changes: the saved plugin is read against its masters - new, identical to master, deleted - with a verdict",
+                  len(r.get("plugins", [])) == 1 and cp_["plugin"] == "ckmine.esp" and cp_["place"] == "CK Out" and cp_["new_records"] == {"NPC_": 1}
+                  and cp_["identical_to_master"] == {"count": 1, "records": ["MISC Coin [ckbase.esm:000100]"]}
+                  and cp_["deleted"]["records"] == ["REFR [ckbase.esm:000102]"] and "Quick Auto Clean" in cp_["verdict"]
+                  and cp_["changed_records"] == {})
+            e,t = call("ck_changes", {"minutes": 180}); r = json.loads(t) if not e else {}
+            check("ck_changes: minutes looks further back", not e and {x["plugin"] for x in r["plugins"]} == {"CkBase.esm", "ckmine.esp"}
+                  and "180 minutes" in r["since_from"]
+                  and [x["verdict"] for x in r["plugins"] if x["plugin"] == "CkBase.esm"] == ["only new records: nothing was overridden"])
+            cklog_("### Create time: " + time.strftime("%A %d %b %Y %I:%M:%S %p", time.localtime(time.time() + 3600)) + " zone\n")
+            e,t = call("ck_changes"); r = json.loads(t) if not e else {}
+            check("ck_changes: nothing written since then", not e and r["summary"] == "Nothing was written since then." and r["plugins"] == [])
+            os.remove(os.path.join(org.profilePath(), "settings.ini"))
+            e,t = call("ck_changes", {"minutes": 30}); r = json.loads(t) if not e else {}
+            check("ck_changes: without an output mod set for the Creation Kit only Overwrite is looked at",
+                  not e and [x["place"] for x in r["places"]] == ["Overwrite"])
+        finally:
+            org.ml.order.remove("CK Out"); del org.ml.mods["CK Out"]; org.ml.active.discard("CK Out")
+            org.pl.order.remove("CkBase.esm"); del org.pl.st["CkBase.esm"]; del org.plugin_files["CkBase.esm"]
+            if os.path.exists(os.path.join(org.profilePath(), "settings.ini")): os.remove(os.path.join(org.profilePath(), "settings.ini"))
+            os.remove(os.path.join(org.overwritePath(), "scripts", "qf_ckmine.pex"))
         # -- compare_mods --
         from fixtures import make_plugin as cmp_mp, make_pex as cmp_pex, make_bsa as cmp_bsa, make_skse_dll as cmp_dll, make_hkx as cmp_hkx
         from mo2_mcp import skseinfo as cmp_si
@@ -3323,7 +3444,7 @@ def client():
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             for pn_ in ("CmpBase.esm", "CmpOld.esp", "CmpPatch.esp"):
                 org.pl.order.remove(pn_); del org.pl.st[pn_]; del org.plugin_files[pn_]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==54)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==55)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

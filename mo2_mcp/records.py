@@ -56,6 +56,7 @@ class Version:
     fields: dict[str, list[bytes]]        # subrecord type -> its values in order
     edid: str = ""
     deleted: bool = False                 # the record has the deleted flag (it has no fields)
+    flags: int = 0                        # the record header's flags (persistent, initially disabled, compressed...)
 
 
 def _header(data: mmap.mmap, src: Source) -> int:
@@ -164,7 +165,7 @@ class Scanner:
                     self.errors[src.name] = self.errors.get(src.name, 0) + 1
                     fields = {}  # damaged record: counted, read as empty
                 edid = fields.get("EDID", [b""])[0].split(b"\0", 1)[0].decode("cp1252", "replace")
-                out[key] = Version(i, sig, fields, edid, bool(flags & FLAG_DELETED))
+                out[key] = Version(i, sig, fields, edid, bool(flags & FLAG_DELETED), flags)
         return out
 
 
