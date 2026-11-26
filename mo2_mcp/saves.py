@@ -9,7 +9,8 @@ entry than its count says. No MO2 import.
 
 papyrus() reads the start of the Papyrus block (global data 1001): its version, string table, script
 definitions and script instances (SE layout, checked on 14 live saves: u32 string count and indexes, 20-byte
-instances with the script name's index at offset 8). The rest of the block is not read.
+instances with the script name's index at offset 8). script_data() reads on to the end of the instances'
+variables (used for the values MCM menus keep in the save); the rest of the block is not read.
 """
 
 from __future__ import annotations
@@ -294,3 +295,123 @@ def _papyrus(block: bytes) -> Papyrus:
         raise SaveError(f"{stray} of {n_inst} script instances name scripts the save doesn't define "
                         f"(e.g. {undefined[0]}): the Papyrus block was not read correctly")
     return Papyrus(version, n_strings, scripts, instances, undefined)
+
+
+
+
+@dataclass
+class ScriptData:
+    """Every script instance's variables from a save's Papyrus block."""
+    definitions: dict[str, tuple[str, list[tuple[str, str]]]]   # lower-case script -> (lower-case parent, [(member, type)])
+    instances: dict[int, str]                                    # instance id -> script name
+    values: dict[int, tuple[str, list]]                          # instance id -> (state, values in member order)
+
+    def members(self, script: str) -> list[tuple[str, str]]:
+        """A script's members with its parents' first, in the order a saved instance stores its values."""
+        chain: list[str] = []
+        cur = script.lower()
+        while cur and cur in self.definitions and cur not in chain:
+            chain.append(cur)
+            cur = self.definitions[cur][0]
+        out: list[tuple[str, str]] = []
+        for name in reversed(chain):
+            out += self.definitions[name][1]
+        return out
+
+
+def script_data(block: bytes) -> ScriptData:
+    """Read the Papyrus block up to the end of the script instances' data (SE layout, checked on a live
+    save with 56,980 instances: after the instances come the references (12 bytes each), the array table
+    (id, element type, a type name for object arrays, length), a u32, the active scripts (5 bytes each),
+    then one data record per instance: id, a flag byte (bit 2: one more u32), the state's name, a u32, and
+    the variables as type byte + value). A value is None, a bool, int, float or text, ("object", type,
+    handle) or ("array", type, id). SaveError for anything malformed."""
+    try:
+        return _script_data(block)
+    except SaveError:
+        raise
+    except (struct.error, IndexError) as e:
+        raise SaveError(f"damaged Papyrus block: {e}") from e
+
+
+def _script_data(block: bytes) -> ScriptData:
+    r = _R(block)
+    version = r.u("H")
+    if version != PAPYRUS_VERSION:
+        raise SaveError(f"Papyrus block version {version}: only version {PAPYRUS_VERSION} (SE) is read")
+    n_strings = r.u("I")
+    if n_strings * 2 > len(block) - r.p:
+        raise SaveError(f"the Papyrus string table claims {n_strings} strings, more than the block holds")
+    strings = [r.ws() for _ in range(n_strings)]
+
+    def name(i: int) -> str:
+        if i >= n_strings:
+            raise SaveError(f"a Papyrus name index ({i}) points past the string table ({n_strings} strings)")
+        return strings[i]
+
+    definitions: dict[str, tuple[str, list[tuple[str, str]]]] = {}
+    for _ in range(r.u("I")):
+        script, parent = name(r.u("I")), name(r.u("I"))
+        count = r.u("I")
+        if count * 8 > len(block) - r.p:
+            raise SaveError(f"script {script} claims {count} members, more than the block holds")
+        definitions[script.lower()] = (parent.lower(), [(name(r.u("I")), name(r.u("I"))) for _ in range(count)])
+    n_inst = r.u("I")
+    if n_inst * INSTANCE_SIZE > len(block) - r.p:
+        raise SaveError(f"the Papyrus block claims {n_inst} script instances, more than it holds")
+    instances: dict[int, str] = {}
+    for _ in range(n_inst):
+        ident = r.u("Q")
+        instances[ident] = name(r.u("I"))
+        r.p += 8
+    n_refs = r.u("I")
+    r.p += 12 * n_refs
+    for _ in range(r.u("I")):                       # array table
+        r.u("Q")
+        if r.u("B") in (1, 11):
+            r.u("I")
+        r.u("I")
+    r.u("I")
+    n_active = r.u("I")                             # active scripts, 5 bytes each (read the count first:
+    r.p += 5 * n_active                             # `r.p += 5 * r.u(...)` would add to the old position)
+    if r.p > len(block):
+        raise SaveError("the Papyrus tables run past the end of the block")
+    values: dict[int, tuple[str, list]] = {}
+    for _ in range(n_inst):
+        ident = r.u("Q")
+        if ident not in instances:
+            raise SaveError("script data for an instance the save doesn't list: the Papyrus block was not read correctly")
+        flag = r.u("B")
+        state = name(r.u("I"))
+        r.u("I")
+        if flag & 0x04:
+            r.u("I")
+        count = r.u("I")
+        if count * 5 > len(block) - r.p:
+            raise SaveError(f"an instance of {instances[ident]} claims {count} variables, more than the block holds")
+        vals: list = []
+        for _ in range(count):
+            t = r.u("B")
+            if t == 0:
+                r.u("I")
+                vals.append(None)
+            elif t == 1:
+                kind = name(r.u("I"))
+                vals.append(("object", kind, r.u("Q")))
+            elif t == 2:
+                vals.append(name(r.u("I")))
+            elif t == 3:
+                vals.append(r.u("i"))
+            elif t == 4:
+                vals.append(r.f())
+            elif t == 5:
+                vals.append(bool(r.u("I")))
+            elif t == 11:
+                kind = name(r.u("I"))
+                vals.append(("array", kind, r.u("Q")))
+            elif 12 <= t <= 15:
+                vals.append(("array", t, r.u("Q")))
+            else:
+                raise SaveError(f"unknown Papyrus value type {t} in {instances[ident]}")
+        values[ident] = (state, vals)
+    return ScriptData(definitions, instances, values)

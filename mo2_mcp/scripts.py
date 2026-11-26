@@ -37,12 +37,18 @@ def vmad_scripts(raw: bytes) -> list[tuple[str, list[str]]]:
 def vmad_strings(raw: bytes) -> list[tuple[str, dict[str, str]]]:
     """The scripts of a record's VMAD and the text properties (type 2) it sets on each: lower-case property
     name -> value. Other properties are left out."""
+    return [(name, {p.lower(): v for p, v in props if isinstance(v, str)}) for name, props in _vmad(raw)]
+
+
+def vmad_values(raw: bytes) -> list[tuple[str, dict[str, str | int | float | bool]]]:
+    """The scripts of a record's VMAD and the plain values (text, int, float, bool) it sets on each:
+    lower-case property name -> value. Objects and arrays are left out."""
     return [(name, {p.lower(): v for p, v in props if v is not None}) for name, props in _vmad(raw)]
 
 
-def _vmad(raw: bytes) -> list[tuple[str, list[tuple[str, str | None]]]]:
-    """Each script of a record's VMAD with its properties in order, as written: (name, text) for a string
-    property, (name, None) for any other type."""
+def _vmad(raw: bytes) -> list[tuple[str, list[tuple[str, str | int | float | bool | None]]]]:
+    """Each script of a record's VMAD with its properties in order, as written: (name, value) for a string,
+    int, float or bool property, (name, None) for an object or an array."""
     try:
         version, _fmt, count = struct.unpack_from("<hhH", raw, 0)
         pos, out = 6, []
@@ -52,13 +58,22 @@ def _vmad(raw: bytes) -> list[tuple[str, list[tuple[str, str | None]]]]:
                 pos += 1                                            # status
             (n_props,) = struct.unpack_from("<H", raw, pos)
             pos += 2
-            props: list[tuple[str, str | None]] = []
+            props: list[tuple[str, str | int | float | bool | None]] = []
             for _ in range(n_props):
                 pname, pos = _ws(raw, pos)
                 ptype = raw[pos]
                 pos += 2 if version >= 4 else 1                     # type (+ status)
-                value: str | None = None
-                if ptype in _FIXED:
+                value: str | int | float | bool | None = None
+                if ptype == 3:
+                    (value,) = struct.unpack_from("<i", raw, pos)
+                    pos += 4
+                elif ptype == 4:
+                    (value,) = struct.unpack_from("<f", raw, pos)
+                    pos += 4
+                elif ptype == 5:
+                    value = bool(raw[pos])
+                    pos += 1
+                elif ptype in _FIXED:
                     pos += _FIXED[ptype]
                 elif ptype == 2:
                     value, pos = _ws(raw, pos)

@@ -26,7 +26,7 @@ The assistant reads and changes MO2 through MO2's own plugin interface, so every
 
 No extra software is needed: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows.
 
-> Status: v0.42.0, a personal learning project. Every tool, including FOMOD installs, the automatic backup before changes and the status light, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. The Creation Kit tools (`check_seq`, `make_seq`, the `creationkit` log, `ck_settings`, `set_ck_setting`, `compile_papyrus`, `ck_changes`, `check_facegen`) ran live on 25 Nov 2026; `make_seq` and `set_ck_setting` as dry runs only. `check_menus` and the Menus tab are tested on made-up mods, and the menu finding ran read-only against a real Step build (32 MCMs, 5 other menus, 9 s, every name as shown in game); the Menus tab runs live in MO2 since 0.41.1. `check_hotkeys` ran read-only against the same build (2 real conflicts found); the Hotkeys tab has not yet run inside a live MO2. Feedback and pull requests welcome.
+> Status: v0.43.0, a personal learning project. Every tool, including FOMOD installs, the automatic backup before changes and the status light, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. The Creation Kit tools (`check_seq`, `make_seq`, the `creationkit` log, `ck_settings`, `set_ck_setting`, `compile_papyrus`, `ck_changes`, `check_facegen`) ran live on 25 Nov 2026; `make_seq` and `set_ck_setting` as dry runs only. `check_menus` and the Menus tab are tested on made-up mods, and the menu finding ran read-only against a real Step build (32 MCMs, 5 other menus, 9 s, every name as shown in game); the Menus tab runs live in MO2 since 0.41.1; the save values (0.43.0) were read read-only from a real save (12 s, all 56,980 script instances matched), not yet inside a live MO2. `check_hotkeys` ran read-only against the same build (2 real conflicts found); the Hotkeys tab has not yet run inside a live MO2. Feedback and pull requests welcome.
 
 ## How it works
 
@@ -61,7 +61,7 @@ A **Menus** tab sits in MO2's right-hand tab row, after Downloads (or, if that r
 | Won't show | the mod is enabled but the plugin with the menu's quest is switched off |
 | Saved automatically (MCM Helper) | every change goes to `MCM\Settings\<menu>.ini`, and every new character starts with it; the values you changed from the menu's defaults are listed under the menu, with the mod that holds the file |
 | Own save/load | the menu can save its settings to a file and load them again (PapyrusUtil, JContainers or FISS; read from its script, so a strong hint) |
-| Set by hand for each new character | the values live in the save only |
+| Set by hand for each new character | the values live in the save only; the values in your newest save that differ from the menu's starting values are listed under the menu, as a checklist for a new character (values kept in global variables are not read yet) |
 | Other menus (SKSE plugins) | Community Shaders, IED, OAR, Improved Camera, SKSE Menu Framework, Risa's All In One Menu: their settings files and the mod holding each |
 
 ![The Menus tab in MO2 on a Step SkyrimSE build: 32 MCMs and 5 other menus, grouped by how they keep their settings](docs/img/menus-tab.png)

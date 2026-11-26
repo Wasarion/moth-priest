@@ -1067,6 +1067,7 @@ class Mo2Tools:
                 for key in offs:
                     winner[key] = i
         found: list[dict[str, Any]] = []
+        quest_props: dict[str, dict[str, str | int | float | bool]] = {}  # menu key -> values the quest's VMAD sets
         seen_scripts: set[str] = set()
         helper_ids: set[str] = set()
         for i, src in enumerate(sources):
@@ -1080,7 +1081,7 @@ class Mo2Tools:
                 if not vm:
                     continue
                 try:
-                    attached = scripts.vmad_strings(vm[0])
+                    attached = scripts.vmad_values(vm[0])
                 except ValueError:
                     continue
                 for sname, props in attached:
@@ -1092,7 +1093,8 @@ class Mo2Tools:
                     stem = os.path.splitext(src.name)[0]
                     # the name in game: `ModName = "..."` in the script's code (it runs when the menu starts, after
                     # the quest's properties are set), else the quest's ModName property
-                    mod_name = self._code_mod_name(low, load) or props.get("modname", "")
+                    vmad_name = props.get("modname")
+                    mod_name = self._code_mod_name(low, load) or (vmad_name if isinstance(vmad_name, str) else "")
                     entry: dict[str, Any] = {"name": "", "type": kind, "saves": "", "mod": origin.get(src.name.lower()),
                                              "plugin": src.name, "quest": v.edid or f"{key & 0xFFFFFF:06X}",
                                              "script": sname, "status": "ok" if active[i] else "plugin_off"}
@@ -1115,6 +1117,7 @@ class Mo2Tools:
                     if entry["key"] in seen_scripts:
                         continue
                     seen_scripts.add(entry["key"])
+                    quest_props[entry["key"]] = props
                     found.append(entry)
 
         # MCM Helper menus whose config no quest above points to (e.g. a menu an SKSE plugin registers)
@@ -1128,6 +1131,8 @@ class Mo2Tools:
                                  "another way (for example from an SKSE plugin)."}
                 self._helper_menu(entry, parts[2], raw, holder, table, want_settings, max_settings)
                 found.append(entry)
+
+        save_note = self._menu_save_values(found, quest_props, load, max_settings) if want_settings else None
 
         others: list[dict[str, Any]] = []
         for dll, (name, prefixes) in menus.OVERLAYS.items():
@@ -1157,6 +1162,10 @@ class Mo2Tools:
             result["launcher"] = "Risa's All In One Menu: opens the other menus (and the MCM) from one hotkey."
         result["menus"] = found
         result["other_menus"] = others
+        if isinstance(save_note, dict):
+            result["save"] = save_note
+        elif save_note:
+            result["save"] = {"not_read": save_note}
         if remember:
             state_path = os.path.join(profile_dir, MENU_STATE)
             try:
@@ -1186,11 +1195,58 @@ class Mo2Tools:
             "it (settings_file, in = the mod holding it; changed = values that differ from the menu's defaults). "
             "type skyui, saves: presets = the menu can save and load a preset file itself (PapyrusUtil, JContainers "
             "or FISS, read from its script: a strong hint), presets_need = the framework it uses isn't installed, "
-            "save_only = the values live in the save only, so set them by hand for each new character. status "
+            "save_only = the values live in the save only, so set them by hand for each new character; "
+            "save_changed = the values in the newest save (save) that differ from the script's starting values (the "
+            "mod may have set some itself when it started; values kept in global variables are not read yet). status "
             "plugin_off: the mod is enabled but the plugin with the menu's quest is switched off, so the menu won't "
             "show. other_menus: overlay menus of SKSE plugins, with their settings files. since_last_check: menus "
             "new or gone since the last check (stored in the profile). Reads only, apart from that file.")
         return result
+
+    def _menu_save_values(self, found: list[dict[str, Any]], quest_props: dict[str, dict[str, str | int | float | bool]],
+                          load: Callable[[str], pex.Script | None], max_settings: int) -> dict[str, Any] | str:
+        """For plain SkyUI menus: the values in the newest save that differ from the script's defaults, added to
+        each menu as save_changed. Returns which save was read, or why none was."""
+        got = self._newest_save()
+        if isinstance(got, str):
+            return got
+        save_name, sv = got
+        if not sv.papyrus:
+            return f"{save_name}: no Papyrus block"
+        try:
+            data = saves.script_data(sv.papyrus)
+        except saves.SaveError as e:
+            return f"{save_name}: {e}"
+        by_script: dict[str, int] = {}
+        for ident, script in data.instances.items():
+            by_script.setdefault(script.lower(), ident)
+        skip = len(data.members(menus.SKYUI_BASE))
+        for m in found:
+            if m["type"] != "skyui" or m.get("status") != "ok" or not m.get("script"):
+                continue
+            ident = by_script.get(m["script"].lower())
+            if ident is None:
+                m["save_note"] = "not in the save (the menu hasn't started there yet)"
+                continue
+            # starting values: each script's own initial values, then what the quest's properties set
+            defaults: dict[str, object] = {}
+            cur, seen = m["script"].lower(), set()
+            while cur and cur not in seen and cur not in (menus.SKYUI_BASE, menus.HELPER_BASE):
+                seen.add(cur)
+                script = load(cur)
+                if script is None:
+                    break
+                for k, v in script.variables.items():
+                    defaults.setdefault(k, v)
+                cur = script.parent
+            for prop, value in quest_props.get(m["key"], {}).items():
+                defaults[f"::{prop}_var"] = value
+            _state, values = data.values[ident]
+            changed = menus.saved_changes(data.members(m["script"]), values, skip, defaults)
+            m["save_changed"] = changed[:max_settings]
+            if len(changed) > max_settings:
+                m["save_changed_more"] = len(changed) - max_settings
+        return {"save": save_name, "player": sv.header.player, "level": sv.header.level}
 
     @staticmethod
     def _code_mod_name(name: str, load: Callable[[str], pex.Script | None]) -> str:
@@ -4437,11 +4493,12 @@ class Mo2Tools:
             Tool("check_menus", "Every settings menu in the build and how it keeps its settings: MCMs by name as shown in "
                  "game, with the mod, plugin and quest - MCM Helper menus (saved to MCM\\Settings\\<id>.ini for every "
                  "new character; with the values changed from the menu's defaults), plain SkyUI menus that can save "
-                 "and load a preset file themselves, and those that keep their values in the save only - plus the "
+                 "and load a preset file themselves, and those that keep their values in the save only (with the "
+                 "values in the newest save that differ from the script's starting values) - plus the "
                  "overlay menus of SKSE plugins (Community Shaders, IED, OAR, Improved Camera...) with their settings "
                  "files. Also menus that won't show (the mod is on but its plugin is off) and menus new or gone since "
-                 "the last check. settings=false leaves out the values; remember=false doesn't update the last-check "
-                 "record. Reads only.",
+                 "the last check. settings=false leaves out the values (and doesn't read the save); remember=false "
+                 "doesn't update the last-check record. Reads only.",
                  {"settings": {"type": "boolean"}, "remember": {"type": "boolean"}, "max_settings": {"type": "integer"}},
                  self.check_menus, main_thread=False, timeout=600),
             Tool("check_scripts", "Check Papyrus scripts in three parts: overrides (a script more than one mod provides where "

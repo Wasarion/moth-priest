@@ -1820,6 +1820,34 @@ def hotkeys_pure():
           [(c["key"], sorted(b.mod for b in c["bindings"])) for c in found] ==
           [("E", ["Mod A", "Skyrim"]), ("Page Up", ["Mod C", "Risa"])])
 
+def save_values_pure():
+    """check_menus: values menus keep in a save (saves.script_data, menus.saved_changes)."""
+    from mo2_mcp import saves as S, menus as M
+    from fixtures import make_papyrus_data as mpd
+    defs = [("SKI_ConfigBase", "Quest", [("_x", "Int")]),
+            ("MyMCM", "SKI_ConfigBase", [("bOn", "Bool"), ("fScale", "Float"), ("sName", "String"), ("iKeyOID", "Int"),
+                                         ("::Count_var", "Int"), ("gRef", "GlobalVariable"), ("arr", "Int[]"), ("nothing", "Form")])]
+    vals = [(3, 5), (5, True), (4, 0.5), (2, "Hi"), (3, 42), (3, 9), (1, ("GlobalVariable", 0x1234)), (13, 0x8003), (0, None)]
+    block = mpd(defs, [(0x501, "MyMCM", "busy", 0x04, vals), (0x502, "SKI_ConfigBase", "", 0, [(3, 1)])])
+    d = S.script_data(block)
+    check("save values: script data read past references, arrays and active scripts; members parents first",
+          d.instances == {0x501: "MyMCM", 0x502: "SKI_ConfigBase"} and d.values[0x501][0] == "busy"
+          and d.values[0x501][1][:5] == [5, True, 0.5, "Hi", 42] and d.values[0x501][1][6] == ("object", "GlobalVariable", 0x1234)
+          and d.values[0x501][1][7] == ("array", 13, 0x8003) and d.values[0x501][1][8] is None
+          and [m for m, _ in d.members("mymcm")] == ["_x", "bOn", "fScale", "sName", "iKeyOID", "::Count_var", "gRef", "arr", "nothing"])
+    check("save values: an unknown value type or data for an unlisted instance is a SaveError",
+          raises(S.SaveError, S.script_data, mpd(defs, [(0x501, "MyMCM", "", 0, vals)], damage="unknown_type"))
+          and raises(S.SaveError, S.script_data, mpd(defs, [(0x501, "MyMCM", "", 0, vals)], damage="stray_id"))
+          and raises(S.SaveError, S.script_data, block[:200]))
+    ch = M.saved_changes(d.members("MyMCM"), d.values[0x501][1], 1,
+                         {"bon": None, "fscale": 0.5, "sname": "Hi", "ikeyoid": 0, "::count_var": 7, "grefs": None})
+    check("save values: changes against the starting values; no starting value means false/0/\"\"; option IDs, "
+          "objects, arrays and undeclared variables left out; ::Name_var shown as Name",
+          ch == [{"setting": "bOn", "type": "Bool", "value": True, "default": False},
+                 {"setting": "Count", "type": "Int", "value": 9, "default": 7}])
+    check("save values: option-ID names", M.is_option_id("_active_B", 256) and M.is_option_id("bid_bAllow", 3)
+          and M.is_option_id("keyID", 4) and not M.is_option_id("dodgekey", 56) and not M.is_option_id("_active_B", True))
+
 def client():
     try:
         pure_tests()
@@ -1838,6 +1866,7 @@ def client():
         dumps_pure()
         menus_pure()
         hotkeys_pure()
+        save_values_pure()
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
@@ -4009,6 +4038,14 @@ def client():
         mn_origin_ = org.pl.origin
         org.pl.origin = lambda n: {k.lower(): v for k, v in mn_plugins_.items()}.get(n.lower()) or mn_origin_(n)
         mstate_ = os.path.join(org.profilePath(), "mo2mcp_menus.json")
+        from fixtures import make_ess as mn_ess, make_papyrus_data as mn_pap
+        msave_dir_ = os.path.join(org.profilePath(), "saves"); os.makedirs(msave_dir_, exist_ok=True)
+        msave_ = os.path.join(msave_dir_, "zz_menu_values.ess")
+        with open(msave_, "wb") as f:
+            f.write(mn_ess(["Skyrim.esm"], papyrus_block=mn_pap(
+                [("SKI_ConfigBase", "Quest", [("_x", "Int")]), ("MyMCM", "SKI_ConfigBase", [("::count_var", "Int")])],
+                [(0x501, "MyMCM", "", 0, [(3, 1), (3, 9)])])))
+        os.utime(msave_, (time.time() + 3600, time.time() + 3600))
         try:
             e,t = call("check_menus"); r = json.loads(t) if not e else {}
             if e: print(t)
@@ -4017,6 +4054,12 @@ def client():
             check("check_menus: a SkyUI menu by its name in game, with its own presets (PapyrusUtil installed)",
                   not e and my_.get("type") == "skyui" and my_.get("saves") == "presets" and my_.get("framework") == "PapyrusUtil"
                   and my_.get("mod") == "Menu Mod" and my_.get("plugin") == "MenuMod.esp" and my_.get("quest") == "MyMenuQuest")
+            check("check_menus: a SkyUI menu's value in the newest save that differs from the script's starting value; "
+                  "a menu not yet in the save says so",
+                  my_.get("save_changed") == [{"setting": "count", "type": "Int", "value": 9, "default": 7}]
+                  and "not in the save" in by_.get("Named In Code", {}).get("save_note", "")
+                  and r.get("save", {}).get("save") == "zz_menu_values.ess" and r["save"].get("player") == "Tester"
+                  and "save_changed" not in hp_)
             check("check_menus: a SkyUI menu named in its script's code (wins over the quest's ModName, as in game; key "
                   "from another mod's translation file); an MCM Helper menu found by its plugin's name, once",
                   by_.get("Named In Code", {}).get("quest") == "CodeQuest" and "Short" not in by_ and "Helper Display" not in by_
@@ -4078,7 +4121,8 @@ def client():
                               "Set by hand for each new character (1)", "Other menus (SKSE plugins) (1)"]
                   and label_.startswith("Checked") and "4 MCMs" in label_ and "1 won't show" in label_)
             check("menus tab: an MCM Helper row says where its settings are and lists the changed value under it",
-                  ("Helper Menu", "saved for every new character · 1 changed · in Menu Output", 1) in helpers_)
+                  ("Helper Menu", "saved for every new character · 1 changed · in Menu Output", 1) in helpers_
+                  and "values from the newest save (Tester, level 3)" in label_)
             def stale_():
                 mu_.dock.hide(); app.processEvents(); mu_.mark_stale({"x": 1}); return mu_.stale, mu_.running, mu_.timer.isActive(), mu_.label.text()
             st_ = plug._invoker.invoke(stale_, 30)
@@ -4119,6 +4163,7 @@ def client():
         finally:
             for n_ in mn_mods_:
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
+            if os.path.exists(msave_): os.remove(msave_)
             for pn_ in mn_plugins_:
                 org.pl.order.remove(pn_); del org.pl.st[pn_]; del org.plugin_files[pn_]
             org.pl.origin = mn_origin_

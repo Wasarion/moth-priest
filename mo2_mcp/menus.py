@@ -265,3 +265,59 @@ class Files:
                         for k, v in read_translations(got[0]).items():
                             self.tables["*"].setdefault(k, v)
         return collections.ChainMap(self.tables[stem], self.tables["*"])
+
+
+# -- values a plain SkyUI menu keeps in the save ------------------------------------
+def option_name(member: str) -> str:
+    """A script variable's name as a setting: an auto property's hidden variable ::Name_var becomes Name."""
+    if member.startswith("::") and member.lower().endswith("_var"):
+        return member[2:-4]
+    return member
+
+
+def is_option_id(member: str, value: object) -> bool:
+    """SkyUI option IDs (which line of the menu an option is on), not settings: ints named ...OID..., ...ID,
+    bid_..., or _name_X with a one-letter type suffix (_B, _S, _M: iHUD, DynDOLOD)."""
+    if not isinstance(value, int) or isinstance(value, bool):
+        return False
+    low = option_name(member).lower()
+    return ("oid" in low or low.endswith("id") or low.startswith(("bid_", "id_"))
+            or (low.startswith("_") and len(low) > 3 and low[-2] == "_" and low[-1].isalpha()))
+
+
+TYPE_DEFAULTS: dict[str, object] = {"bool": False, "int": 0, "float": 0.0, "string": ""}
+
+
+def same_value(a: object, b: object) -> bool:
+    if isinstance(a, bool) or isinstance(b, bool):
+        return bool(a) == bool(b) if isinstance(a, (bool, int)) and isinstance(b, (bool, int)) else a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(float(a) - float(b)) < 1e-4
+    return a == b
+
+
+def saved_changes(members: list[tuple[str, str]], values: list, skip: int,
+                  defaults: Mapping[str, object]) -> list[dict]:
+    """The settings a menu script keeps in the save that differ from the script's defaults. members/values: the
+    instance's variables in order; skip: how many belong to SkyUI's own base scripts; defaults: lower-case
+    variable name -> its starting value (the script's initial value, or the value the quest's properties set;
+    None = declared without one, so false / 0 / 0.0 / "" by its type). Objects, arrays, option IDs and
+    variables the script doesn't declare are left out."""
+    out = []
+    for (member, kind), value in list(zip(members, values))[skip:]:
+        if value is None or isinstance(value, tuple) or is_option_id(member, value):
+            continue
+        low = member.lower()
+        if low not in defaults:
+            continue
+        default = defaults[low]
+        if default is None:                            # declared without a starting value: the type's own
+            default = TYPE_DEFAULTS.get(kind.lower())
+            if default is None:
+                continue
+        if same_value(value, default):
+            continue
+        shown = round(value, 4) if isinstance(value, float) else value
+        was = round(default, 4) if isinstance(default, float) else default
+        out.append({"setting": option_name(member), "type": kind, "value": shown, "default": was})
+    return out

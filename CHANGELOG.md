@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.43.0
+
+- **`check_menus` reads the values plain SkyUI menus keep in the save.** For each such menu it adds `save_changed`: the values in the newest save of the profile that differ from the script's starting values (`setting`, `type`, `value`, `default`). This is the checklist for a new character.
+  - Starting values come from the script's own variables (the initial value in the `.pex`, or the type's default when there is none: false, 0, 0.0, "") and from the values the menu's quest sets on its properties.
+  - Left out: SkyUI's own base variables, option IDs (names like `...OID...`, `...ID`, `bid_...`, `_name_B`), objects and arrays.
+  - Some lines are values the mod sets itself when it starts (e.g. patches it detects), so the tab says "differs", not "you changed".
+  - Values kept in global variables (some menus only point to `GlobalVariable` forms) are not read yet.
+  - A menu that hasn't started in the save says so (`save_note`); the result names the save, player and level.
+- `saves.script_data` reads the Papyrus block on to the end of the script instances' variables: the references, array and active-script tables are stepped over, then each instance's state and values. Checked on a real save (56,980 instances, all matched).
+- `pex.read` keeps each script's variables with their initial values; `scripts.vmad_values` reads the plain values a record's VMAD sets (int, float, bool, text).
+- The Menus tab shows these values under each menu ("3 differ in your save") and which save they come from.
+
 ## 0.42.0
 
 - New tool **`check_hotkeys`** (60 tools): every hotkey in the build and where two collide.

@@ -263,7 +263,7 @@ def make_swf(compression="none", version=15, exports=(), imports=(), fonts=(), a
 
 
 def make_ess(plugins, light=(), compression=2, papyrus=1000, change_forms=(("REFR", 2, 10), ("ACHR", 1, 300)),
-             player="Tester", version=12, ulen_override=None, damage=None, scripts=None):
+             player="Tester", version=12, ulen_override=None, damage=None, scripts=None, papyrus_block=None):
     """A small Skyrim SE save (.ess): header, 2x2 screenshot, then the body (none / zlib / an LZ4 block of
     literals only, so no compressor is needed) with plugin lists, location table, global data tables 1-3
     (table 3's stored count one short, as in real saves), change forms, form ID array, visited worldspaces and
@@ -275,7 +275,8 @@ def make_ess(plugins, light=(), compression=2, papyrus=1000, change_forms=(("REF
     with one member per name, 20-byte instances), zero-padded up to `papyrus` bytes; without it the block is
     `papyrus` zero bytes. Papyrus damage: "pap_index" (an instance naming a string past the table),
     "pap_count" (an instance count far bigger than the block), "pap_undef" (the first instance names "self",
-    a string but no defined script, as after a removed mod), "pap_misread" (every instance names "self")."""
+    a string but no defined script, as after a removed mod), "pap_misread" (every instance names "self").
+    papyrus_block: the Papyrus block's bytes as given (e.g. from make_papyrus_data)."""
     types = ["REFR", "ACHR", "PMIS", "PGRE", "PBEA", "PFLA", "CELL", "INFO", "QUST", "NPC_"]
 
     def ws(s):
@@ -319,6 +320,8 @@ def make_ess(plugins, light=(), compression=2, papyrus=1000, change_forms=(("REF
         return b + bytes(max(0, papyrus - len(b)))
 
     def gd3(t):
+        if t == 1001 and papyrus_block is not None:
+            return struct.pack("<II", t, len(papyrus_block)) + papyrus_block
         if t == 1001:
             return gd(t, papyrus) if scripts is None else struct.pack("<II", t, len(pb := pap_block())) + pb
         return gd(t, 6)
@@ -679,3 +682,63 @@ def make_minidump(path, modules, exception, stack_values, full=False, thread_id=
         st.pack_into("<III", out, 32 + 12 * i, s, size, rva)
     with open(path, "wb") as f:
         f.write(bytes(out))
+
+
+def make_papyrus_data(definitions, instances, refs=1, arrays=((1, "Form", 2), (13, None, 3)), active=1, damage=None):
+    """A Papyrus block (SE, version 6) down to the instances' variables, as saves.script_data reads it.
+    definitions: [(script, parent, [(member, type)])]; instances: [(id, script, state, flag, [(type code, value)])]
+    with type codes 0 none, 1 object (value: (type name, handle)), 2 text, 3 int, 4 float, 5 bool, 11 object
+    array (value: (type name, id)), 12-15 arrays (value: id). refs / arrays / active: tables to step over.
+    damage: "unknown_type" (a variable of type 9), "stray_id" (data for an id the instance table lacks)."""
+    strings: list[str] = []
+
+    def si(x):
+        if x not in strings:
+            strings.append(x)
+        return strings.index(x)
+
+    def ws(x):
+        b = x.encode("cp1252")
+        return struct.pack("<H", len(b)) + b
+
+    body = struct.pack("<I", len(definitions))
+    for script, parent, members in definitions:
+        body += struct.pack("<III", si(script), si(parent), len(members))
+        for m, t in members:
+            body += struct.pack("<II", si(m), si(t))
+    body += struct.pack("<I", len(instances))
+    for ident, script, *_ in instances:
+        body += struct.pack("<QIHhBBBB", ident, si(script), 0, 0, 1, 2, 3, 0)
+    body += struct.pack("<I", refs) + b"".join(struct.pack("<QI", 0x9000 + i, si("Form")) for i in range(refs))
+    body += struct.pack("<I", len(arrays))
+    for et, tname, length in arrays:
+        body += struct.pack("<QB", 0x8000 + length, et) + (struct.pack("<I", si(tname)) if et in (1, 11) else b"") + struct.pack("<I", length)
+    body += struct.pack("<I", 0) + struct.pack("<I", active) + bytes(5 * active)
+    for k, (ident, script, state, flag, values) in enumerate(instances):
+        body += struct.pack("<QBII", 0x7777 if damage == "stray_id" and k == 0 else ident, flag, si(state), 0)
+        if flag & 0x04:
+            body += struct.pack("<I", 0)
+        body += struct.pack("<I", len(values))
+        for t, v in values:
+            if damage == "unknown_type":
+                t = 9
+            body += struct.pack("<B", t)
+            if t == 0:
+                body += struct.pack("<I", 0)
+            elif t == 1:
+                body += struct.pack("<IQ", si(v[0]), v[1])
+            elif t == 2:
+                body += struct.pack("<I", si(v))
+            elif t == 3:
+                body += struct.pack("<i", v)
+            elif t == 4:
+                body += struct.pack("<f", v)
+            elif t == 5:
+                body += struct.pack("<I", int(v))
+            elif t == 11:
+                body += struct.pack("<IQ", si(v[0]), v[1])
+            elif 12 <= t <= 15:
+                body += struct.pack("<Q", v)
+            else:
+                body += struct.pack("<I", 0)
+    return struct.pack("<H", 6) + struct.pack("<I", len(strings)) + b"".join(ws(x) for x in strings) + body + bytes(16)

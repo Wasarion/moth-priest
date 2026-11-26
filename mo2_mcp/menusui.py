@@ -254,6 +254,9 @@ class MenusUi(CheckTab):
             text += f", {len(since['gone'])} gone"
         if s.get("wont_show"):
             text += f", {s['wont_show']} won't show"
+        save = result.get("save", {})
+        if save.get("save"):
+            text += f" · values from the newest save ({save.get('player', '?')}, level {save.get('level', '?')})"
         return text
 
     # -- drawing ---------------------------------------------------------------
@@ -290,6 +293,11 @@ class MenusUi(CheckTab):
                 settings += f" · in {m['in']}"
         elif m["type"] == "overlay":
             settings += f" ({len(m.get('settings_files', []))})"
+        elif "save_changed" in m:
+            n = len(m["save_changed"]) + int(m.get("save_changed_more", 0))
+            settings += f" · {n} differ in your save" if n else " · as the mod starts it"
+        elif m.get("save_note"):
+            settings += f" · {m['save_note']}"
         if m.get("status") == "plugin_off":
             settings = "plugin switched off"
         row = QTreeWidgetItem([name, m.get("mod") or "", m.get("plugin") or m.get("dll") or "", settings])
@@ -309,6 +317,14 @@ class MenusUi(CheckTab):
             row.addChild(child)
         if m.get("changed_more"):
             row.addChild(QTreeWidgetItem([f"… {m['changed_more']} more", "", "", ""]))
+        for c in m.get("save_changed", []) or []:
+            child = QTreeWidgetItem([c["setting"], "", c.get("type", ""), f"{c['value']}  (starts as {c['default']})"])
+            child.setForeground(2, QBrush(QColor(QUIET)))
+            child.setToolTip(3, "The value in your newest save; the script starts with the value in brackets. "
+                                "The mod itself may have set it when it started, so not every line is your choice.")
+            row.addChild(child)
+        if m.get("save_changed_more"):
+            row.addChild(QTreeWidgetItem([f"… {m['save_changed_more']} more", "", "", ""]))
         for f in m.get("settings_files", []) or []:
             child = QTreeWidgetItem([f["file"], f.get("in") or "", "", ""])
             child.setForeground(0, QBrush(QColor(QUIET)))

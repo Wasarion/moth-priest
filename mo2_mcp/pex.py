@@ -32,6 +32,7 @@ class Script:
     strings: list[str] = field(default_factory=list)  # the string table: every name and text the script uses
     text_sets: list[tuple[str, str]] = field(default_factory=list)  # (property, text) for `Property = "text"` in code
     # (a propset of the property, or an assign to its hidden variable ::Property_var)
+    variables: dict[str, int | float | bool | str | None] = field(default_factory=dict)  # lower-case name -> initial value
 
 
 class _Reader:
@@ -142,9 +143,19 @@ def read(data: bytes) -> Script:
         r.u("I")                                                    # object size
         parent = r.name().lower()
         r.skip("HIH")                                               # doc, user flags, auto state
-        for _ in range(r.u("H")):                                   # variables
-            r.skip("HHI")
-            r.value()
+        variables: dict[str, int | float | bool | str | None] = {}
+        for _ in range(r.u("H")):                                   # variables: name, type, user flags, initial value
+            vname = r.name()
+            r.skip("HI")
+            t, v = r.typed()
+            if t == 2 and isinstance(v, int) and v < len(r.strings):
+                variables[vname.lower()] = r.strings[v]
+            elif t == 5:
+                variables[vname.lower()] = bool(v)
+            elif t in (3, 4):
+                variables[vname.lower()] = v
+            else:
+                variables[vname.lower()] = None                     # none, or an object (identifier)
         props: list[str] = []
         for _ in range(r.u("H")):
             pname = r.name()
@@ -166,4 +177,4 @@ def read(data: bytes) -> Script:
                 r.function()
     except (struct.error, IndexError) as e:
         raise PexError(f"script cut short or damaged ({e})") from None
-    return Script(name, parent, props, states, r.strings, r.text_sets)
+    return Script(name, parent, props, states, r.strings, r.text_sets, variables)
