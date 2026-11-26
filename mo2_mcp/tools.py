@@ -20,7 +20,7 @@ import struct
 import subprocess
 import threading
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 import mobase
 from PyQt6.QtCore import QSettings, Qt, QTimer
@@ -29,7 +29,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, archives, assets, backups, cksession, cksettings, crashlog, dialogs, dumps, facegen, fomod, installs, dds, interface, lol, loot, modcompare, nexus, nif, outputs, papyrus, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
+from . import animations, archives, assets, backups, bsa, cksession, cksettings, crashlog, dialogs, dumps, facegen, fomod, installs, dds, interface, lol, loot, menus, modcompare, nexus, nif, outputs, papyrus, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -43,6 +43,7 @@ LOCK_PUMP_EVERY_MS = 50  # during installMod: every 50 ms MO2's thread...
 LOCK_PUMP_PAUSE = 0.005  # ...sleeps 5 ms, giving Python's lock to the plugin's server threads
 OTHER_WINDOW_GRACE = 3.0  # a non-FOMOD window open this long during an install is reported to the AI
 BACKUP_FOLDER = "mo2mcp_backups"
+MENU_STATE = "mo2mcp_menus.json"  # in the profile folder: the menus check_menus saw last time
 MAX_BACKUPS_LISTED = 50
 MAX_WAIT = 600  # seconds one wait_for_run or wait_for_download call may block
 DUMP_LOG_WINDOW = 300  # seconds: a Crash Logger log this close to a dump's time counts as written for the same crash
@@ -901,6 +902,294 @@ class Mo2Tools:
                           "Pandora's last run that another mod now wins or that are gone, mod behavior files its output "
                           "replaces, and whether USSEP's behavior fixes are lost (USSEP patch not ticked). Reads only.")
         return result
+
+    def check_menus(self, args: dict[str, Any]) -> Any:
+        want_settings = args.get("settings") is not False
+        remember = args.get("remember") is not False
+        max_settings = max(0, int(args["max_settings"])) if args.get("max_settings") is not None else 25
+        inp = self.invoke(self._vfs_input, 60)
+        index = vfs.build(inp)
+
+        def collect() -> tuple[list[tuple[str, str, str, bool]], str]:
+            pl = self.org.pluginList()
+            rows = []
+            for p in sorted(pl.pluginNames(), key=pl.priority):
+                state = pl.state(p)
+                if state == mobase.PluginState.MISSING:
+                    continue
+                rows.append((p, pl.origin(p), self.org.resolvePath(p), state == mobase.PluginState.ACTIVE))
+            return rows, self.org.profilePath()
+
+        rows, profile_dir = self.invoke(collect, 60)
+        sources: list[records.Source] = []
+        active: list[bool] = []
+        origin: dict[str, str] = {}
+        unreadable: list[dict[str, str]] = []
+        for name, mod, path, on in rows:
+            src = records.Source(name, path, bool(OFFICIAL.match(name)))
+            why = "File not found through MO2's virtual Data folder." if not path or not os.path.isfile(path) else records.probe(src)
+            if why:
+                if on:
+                    unreadable.append({"plugin": name, "error": why})
+                continue
+            sources.append(src)
+            active.append(on)
+            origin[name.lower()] = mod
+
+        # archives of plugins that are installed but switched off: not in the virtual folder, but their
+        # menu scripts are needed to tell that the plugin has a menu
+        off_archives: dict[str, tuple[str, bsa.BsaEntry]] = {}
+        for src, on in zip(sources, active):
+            if on:
+                continue
+            stem = os.path.splitext(src.path)[0]
+            for archive in (stem + ".bsa",):
+                if os.path.isfile(archive):
+                    try:
+                        for e in bsa.read_index(archive):
+                            if e.path.startswith("scripts\\"):
+                                off_archives.setdefault(e.path, (archive, e))
+                    except (OSError, ValueError):
+                        pass
+
+        cache: dict[str, dict[str, bsa.BsaEntry]] = {}
+        scripts_read: dict[str, pex.Script | None] = {}
+
+        def raw(path: str) -> tuple[bytes, vfs.Source] | None:
+            srcs = index.files.get(path)
+            if not srcs:
+                return None
+            try:
+                return vfs.read(inp, path, srcs[0], cache), srcs[0]
+            except (OSError, KeyError, ValueError):
+                return None
+
+        def load(name: str) -> pex.Script | None:
+            if name not in scripts_read:
+                path = f"scripts\\{name}.pex"
+                got = raw(path)
+                data = got[0] if got else None
+                if data is None and path in off_archives:
+                    archive, entry = off_archives[path]
+                    try:
+                        data = bsa.read_file(archive, entry)
+                    except (OSError, ValueError):
+                        data = None
+                try:
+                    scripts_read[name] = pex.read(data) if data is not None else None
+                except ValueError:
+                    scripts_read[name] = None
+            return scripts_read[name]
+
+        tables: dict[str, dict[str, str]] = {}
+
+        def table(stem: str) -> Mapping[str, str]:
+            """The translations of one mod's file, falling back to every English translation file: the game
+            loads them all, and a patch plugin often uses the keys of the file of the mod it patches."""
+            stem = stem.lower()
+            if stem not in tables:
+                got = raw(f"interface\\translations\\{stem}_english.txt")
+                tables[stem] = menus.read_translations(got[0]) if got else {}
+            if "*" not in tables:
+                tables["*"] = {}
+                for path in index.files:
+                    if path.startswith("interface\\translations\\") and path.endswith("_english.txt"):
+                        got = raw(path)
+                        if got:
+                            for k, v in menus.read_translations(got[0]).items():
+                                tables["*"].setdefault(k, v)
+            return collections.ChainMap(tables[stem], tables["*"])
+
+        def holder(path: str) -> str | None:
+            srcs = index.files.get(path)
+            if not srcs:
+                return None
+            return srcs[0].owner if srcs[0].kind != "bsa" else origin.get(srcs[0].owner.lower(), srcs[0].owner)
+
+        dlls = {p.rsplit("\\", 1)[-1] for p in index.files if p.startswith("skse\\plugins\\") and p.endswith(".dll")
+                and p.count("\\") == 2}
+
+        # every quest with a menu script: the winning version among active plugins, and the plugin's own
+        # quests in plugins that are switched off
+        scan = records.Scanner(sources)
+        offsets = [scan.keys(i, only={b"QUST"}) for i in range(len(sources))]
+        winner: dict[int, int] = {}
+        for i, offs in enumerate(offsets):
+            if active[i]:
+                for key in offs:
+                    winner[key] = i
+        found: list[dict[str, Any]] = []
+        seen_scripts: set[str] = set()
+        helper_ids: set[str] = set()
+        for i, src in enumerate(sources):
+            own = scan.owners.get(src.name.lower())
+            mine = {k: o for k, o in offsets[i].items()
+                    if (active[i] and winner.get(k) == i) or (not active[i] and k >> 24 == own and k not in winner)}
+            if not mine:
+                continue
+            for key, v in scan.versions(i, mine).items():
+                vm = v.fields.get("VMAD")
+                if not vm:
+                    continue
+                try:
+                    attached = scripts.vmad_strings(vm[0])
+                except ValueError:
+                    continue
+                for sname, props in attached:
+                    low = sname.lower()
+                    kind = menus.base_of(low, load) if low else None
+                    if kind is None:
+                        continue
+                    script = load(low)
+                    stem = os.path.splitext(src.name)[0]
+                    # the name in game: `ModName = "..."` in the script's code (it runs when the menu starts, after
+                    # the quest's properties are set), else the quest's ModName property
+                    mod_name = self._code_mod_name(low, load) or props.get("modname", "")
+                    entry: dict[str, Any] = {"name": "", "type": kind, "saves": "", "mod": origin.get(src.name.lower()),
+                                             "plugin": src.name, "quest": v.edid or f"{key & 0xFFFFFF:06X}",
+                                             "script": sname, "status": "ok" if active[i] else "plugin_off"}
+                    if kind == "mcm_helper":
+                        # MCM Helper's folders are named after the plugin (MCM\Config\<plugin>\config.json)
+                        ident = stem
+                        if f"mcm\\config\\{stem.lower()}\\config.json" not in index.files and mod_name and \
+                                f"mcm\\config\\{mod_name.lower()}\\config.json" in index.files:
+                            ident = mod_name
+                        helper_ids.add(ident.lower())
+                        self._helper_menu(entry, ident, raw, holder, table, want_settings, max_settings)
+                        entry["name"] = entry["name"] or menus.translate(mod_name, table(stem)) or sname
+                    else:
+                        entry["name"] = menus.translate(mod_name, table(stem)) if mod_name else sname
+                        how, framework = menus.saving(script.strings if script else [], dlls)
+                        entry["saves"] = how
+                        if framework:
+                            entry["framework"] = framework
+                    entry["key"] = f"mcm_helper:{entry['id'].lower()}" if kind == "mcm_helper" else f"skyui:{low}"
+                    if entry["key"] in seen_scripts:
+                        continue
+                    seen_scripts.add(entry["key"])
+                    found.append(entry)
+
+        # MCM Helper menus whose config no quest above points to (e.g. a menu an SKSE plugin registers)
+        for path in index.files:
+            parts = path.split("\\")
+            if len(parts) == 4 and parts[0] == "mcm" and parts[1] == "config" and parts[3] == "config.json" \
+                    and parts[2] not in helper_ids:
+                entry = {"name": "", "type": "mcm_helper", "saves": "", "mod": holder(path), "plugin": None,
+                         "quest": None, "script": None, "status": "ok", "key": f"mcm_helper:{parts[2]}",
+                         "note": "No quest of an active plugin names this menu; it shows if its mod registers it "
+                                 "another way (for example from an SKSE plugin)."}
+                self._helper_menu(entry, parts[2], raw, holder, table, want_settings, max_settings)
+                found.append(entry)
+
+        others: list[dict[str, Any]] = []
+        for dll, (name, prefixes) in menus.OVERLAYS.items():
+            path = f"skse\\plugins\\{dll}"
+            if path not in index.files:
+                continue
+            files = [{"file": f, "in": holder(f)} for f in menus.settings_files(prefixes, index.files)]
+            others.append({"name": name, "type": "overlay", "saves": "file", "mod": holder(path), "dll": dll,
+                           "settings_files": files, "key": f"overlay:{dll}"})
+
+        order = {"mcm_helper": 0, "presets": 1, "presets_need": 2, "save_only": 3}
+        found.sort(key=lambda m: (m["status"] != "ok", order.get(m["saves"] if m["type"] != "mcm_helper" else "mcm_helper", 9),
+                                  m["name"].lower()))
+        others.sort(key=lambda m: m["name"].lower())
+        result: dict[str, Any] = {}
+        shown = [m for m in found if m["status"] == "ok"]
+        result["summary"] = {
+            "menus": len(shown),
+            "saved_automatically": sum(1 for m in shown if m["type"] == "mcm_helper"),
+            "own_presets": sum(1 for m in shown if m["saves"] == "presets"),
+            "presets_framework_missing": sum(1 for m in shown if m["saves"] == "presets_need"),
+            "save_only": sum(1 for m in shown if m["saves"] == "save_only"),
+            "other_menus": len(others),
+            "wont_show": len(found) - len(shown),
+        }
+        if f"skse\\plugins\\{menus.LAUNCHER_DLL}" in index.files:
+            result["launcher"] = "Risa's All In One Menu: opens the other menus (and the MCM) from one hotkey."
+        result["menus"] = found
+        result["other_menus"] = others
+        if remember:
+            state_path = os.path.join(profile_dir, MENU_STATE)
+            try:
+                with open(state_path, encoding="utf-8") as f:
+                    old = json.load(f)
+            except (OSError, ValueError):
+                old = None
+            names = {m["key"]: m["name"] for m in found + others if m.get("status", "ok") == "ok"}
+            state, new, gone = menus.remember(old, names, time.strftime("%Y-%m-%d %H:%M"))
+            for m in found + others:
+                if m["key"] in new:
+                    m["new"] = True
+            result["since_last_check"] = {"last_check": old.get("checked") if isinstance(old, dict) else None,
+                                          "new": [names[k] for k in new], "gone": [state["gone"][k]["name"] for k in gone]}
+            try:
+                tmp = state_path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(state, f, indent=1)
+                os.replace(tmp, state_path)
+            except OSError as e:
+                result["since_last_check"]["not_saved"] = str(e)
+        if unreadable:
+            result["unreadable"] = unreadable[:20]
+        result["note"] = (
+            "Settings menus: MCMs (quests whose script extends SKI_ConfigBase) and the overlay menus of SKSE plugins. "
+            "type mcm_helper: MCM Helper writes every change to MCM\\Settings\\<id>.ini and new characters start with "
+            "it (settings_file, in = the mod holding it; changed = values that differ from the menu's defaults). "
+            "type skyui, saves: presets = the menu can save and load a preset file itself (PapyrusUtil, JContainers "
+            "or FISS, read from its script: a strong hint), presets_need = the framework it uses isn't installed, "
+            "save_only = the values live in the save only, so set them by hand for each new character. status "
+            "plugin_off: the mod is enabled but the plugin with the menu's quest is switched off, so the menu won't "
+            "show. other_menus: overlay menus of SKSE plugins, with their settings files. since_last_check: menus "
+            "new or gone since the last check (stored in the profile). Reads only, apart from that file.")
+        return result
+
+    @staticmethod
+    def _code_mod_name(name: str, load: Callable[[str], pex.Script | None]) -> str:
+        """`ModName = "..."` in the code of a menu script or one of its own parents (not SkyUI's base)."""
+        seen: set[str] = set()
+        cur = name
+        while cur and cur not in seen and cur not in (menus.SKYUI_BASE, menus.HELPER_BASE):
+            seen.add(cur)
+            script = load(cur)
+            if script is None:
+                break
+            for prop, text in script.text_sets:
+                if prop.lower() == "modname" and text:
+                    return text
+            cur = script.parent
+        return ""
+
+    def _helper_menu(self, entry: dict[str, Any], ident: str, raw: Callable[[str], tuple[bytes, vfs.Source] | None],
+                     holder: Callable[[str], str | None], table: Callable[[str], Mapping[str, str]],
+                     want_settings: bool, max_settings: int) -> None:
+        """Name, settings file and changed values of an MCM Helper menu (folder MCM\\Config\\<ident>)."""
+        low = ident.lower()
+        entry["saves"] = "automatic"
+        entry["id"] = ident
+        got = raw(f"mcm\\config\\{low}\\config.json")
+        cfg = menus.read_config(got[0]) if got else {}
+        tr = table(low)
+        name = cfg.get("displayName") or cfg.get("modName")
+        if isinstance(name, str) and name:
+            entry["name"] = menus.translate(name, tr)
+        if not got:
+            entry["note"] = f"No MCM\\Config\\{ident}\\config.json: MCM Helper can't build this menu."
+        user_path = f"mcm\\settings\\{low}.ini"
+        entry["settings_file"] = f"MCM\\Settings\\{ident}.ini"
+        entry["in"] = holder(user_path)
+        if not want_settings:
+            return
+        user = raw(user_path)
+        if not user:
+            entry["changed"] = []
+            return
+        defaults = raw(f"mcm\\config\\{low}\\settings.ini")
+        changed = menus.changed_settings(menus.read_ini(defaults[0]) if defaults else {}, menus.read_ini(user[0]),
+                                         menus.labels(cfg), tr)
+        entry["changed"] = changed[:max_settings]
+        if len(changed) > max_settings:
+            entry["changed_more"] = len(changed) - max_settings
 
     def check_interface(self, args: dict[str, Any]) -> Any:
         pattern = vfs.norm(str(args.get("path") or ""))
@@ -4089,6 +4378,16 @@ class Mo2Tools:
                  "that more than one mod provides. Filters (menus only): mod, path (* glob). Reads only.",
                  {"mod": s, "path": s, "max_groups": {"type": "integer"}, "examples": {"type": "integer"}},
                  self.check_interface, main_thread=False, timeout=600),
+            Tool("check_menus", "Every settings menu in the build and how it keeps its settings: MCMs by name as shown in "
+                 "game, with the mod, plugin and quest - MCM Helper menus (saved to MCM\\Settings\\<id>.ini for every "
+                 "new character; with the values changed from the menu's defaults), plain SkyUI menus that can save "
+                 "and load a preset file themselves, and those that keep their values in the save only - plus the "
+                 "overlay menus of SKSE plugins (Community Shaders, IED, OAR, Improved Camera...) with their settings "
+                 "files. Also menus that won't show (the mod is on but its plugin is off) and menus new or gone since "
+                 "the last check. settings=false leaves out the values; remember=false doesn't update the last-check "
+                 "record. Reads only.",
+                 {"settings": {"type": "boolean"}, "remember": {"type": "boolean"}, "max_settings": {"type": "integer"}},
+                 self.check_menus, main_thread=False, timeout=600),
             Tool("check_scripts", "Check Papyrus scripts in three parts: overrides (a script more than one mod provides where "
                  "the winning copy lacks properties, states or functions another mod's copy has), properties (script "
                  "properties plugin records set that the winning script doesn't declare - DynDOLOD's 'property not "

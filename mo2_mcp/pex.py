@@ -1,4 +1,5 @@
-"""Read compiled Papyrus scripts (.pex) for Skyrim: name, parent, properties, states and their functions.
+"""Read compiled Papyrus scripts (.pex) for Skyrim: name, parent, properties, states and their functions,
+and the string table.
 
 Layout from UESP's "Compiled Script File Format" (Skyrim: big-endian), checked on every script of a
 live Step build. Only names are kept; code is stepped over. No MO2 import.
@@ -7,13 +8,15 @@ live Step build. Only names are kept; code is stepped over. No MO2 import.
 from __future__ import annotations
 
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 MAGIC = 0xFA57C0DE
 # number of arguments for opcodes 0..35; callmethod (23), callparent (24) and callstatic (25) then have
 # an int argument count followed by that many more arguments
 ARGS = [0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 1, 2, 2, 3, 2, 3, 1, 3, 3, 3, 2, 2, 3, 3, 4, 4]
 VARARGS = (23, 24, 25)
+ASSIGN = 13   # assign destination source
+PROPSET = 29  # propset name object value: what `Property = value` compiles to
 
 
 class PexError(ValueError):
@@ -26,12 +29,16 @@ class Script:
     parent: str                      # lower case; "" for none
     properties: list[str]            # lower case
     states: dict[str, list[str]]     # lower-case state ("" = the empty state) -> lower-case function names
+    strings: list[str] = field(default_factory=list)  # the string table: every name and text the script uses
+    text_sets: list[tuple[str, str]] = field(default_factory=list)  # (property, text) for `Property = "text"` in code
+    # (a propset of the property, or an assign to its hidden variable ::Property_var)
 
 
 class _Reader:
     def __init__(self, data: bytes):
         self.data, self.pos = data, 0
         self.strings: list[str] = []
+        self.text_sets: list[tuple[str, str]] = []
 
     def u(self, fmt: str) -> int:
         (v,) = struct.unpack_from(">" + fmt, self.data, self.pos)
@@ -54,7 +61,13 @@ class _Reader:
         return self.strings[self.u("H")]
 
     def value(self) -> int | float | None:
+        return self.typed()[1]
+
+    def typed(self) -> tuple[int, int | float | None]:
         t = self.u("B")
+        return t, self._value(t)
+
+    def _value(self, t: int) -> int | float | None:
         if t == 0:
             return None
         if t in (1, 2):
@@ -67,6 +80,18 @@ class _Reader:
             return self.u("B")
         raise PexError(f"unknown value type {t}")
 
+    def _text_set(self, target: int | float | None, text: int | float | None, var: str) -> None:
+        """Note `Property = "text"`: a propset of the property (var ""), or an assign to its hidden
+        variable ::Property_var (var "::"), which is how some scripts set an inherited auto property."""
+        if not isinstance(target, int) or not isinstance(text, int) or max(target, text) >= len(self.strings):
+            return
+        name = self.strings[target]
+        if var:
+            if not (name.startswith("::") and name.lower().endswith("_var")):
+                return
+            name = name[2:-4]
+        self.text_sets.append((name, self.strings[text]))
+
     def function(self) -> None:
         self.skip("HHIB")                                           # return type, doc, user flags, flags
         for _ in range(self.u("H")):                                # parameters
@@ -77,8 +102,11 @@ class _Reader:
             op = self.u("B")
             if op >= len(ARGS):
                 raise PexError(f"unknown opcode {op}")
-            for _ in range(ARGS[op]):
-                self.value()
+            args = [self.typed() for _ in range(ARGS[op])]
+            if op == PROPSET and args[0][0] in (1, 2) and args[2][0] == 2:
+                self._text_set(args[0][1], args[2][1], "")
+            elif op == ASSIGN and args[0][0] == 1 and args[1][0] == 2:
+                self._text_set(args[0][1], args[1][1], "::")
             if op in VARARGS:
                 extra = self.value()
                 if not isinstance(extra, int) or extra < 0:
@@ -138,4 +166,4 @@ def read(data: bytes) -> Script:
                 r.function()
     except (struct.error, IndexError) as e:
         raise PexError(f"script cut short or damaged ({e})") from None
-    return Script(name, parent, props, states)
+    return Script(name, parent, props, states, r.strings, r.text_sets)

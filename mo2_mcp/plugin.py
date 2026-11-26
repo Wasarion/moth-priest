@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import QMainWindow, QMessageBox
 
 from .activity import Activity
 from .invoker import MainThreadInvoker
-from . import dialogs, fomod, statusui
+from . import dialogs, fomod, menusui, statusui
 from .mcp import McpServer, Tool, ToolError
 from .procs import RunTracker
 from .tools import Mo2Tools, PLUGIN_NAME
@@ -27,7 +27,7 @@ from .tools import Mo2Tools, PLUGIN_NAME
 # MO2's log handler prints the raw message without %-formatting, so log with f-strings.
 log = logging.getLogger("mo2_mcp")
 
-VERSION = "0.40.0"
+VERSION = "0.41.0"
 HERE = Path(__file__).resolve().parent
 CONNECTION_FILE = HERE / "connection.json"   # port + token, read by bridge.ps1
 TOOLS_CACHE = HERE / "tools.json"            # tool list for the bridge while MO2 is closed
@@ -75,6 +75,7 @@ class McpPlugin(mobase.IPlugin):
         self._tools: Mo2Tools | None = None
         self._activity = Activity()  # every tool call, for the status light and the Claude tab
         self._status: statusui.StatusUi | None = None
+        self._menus: menusui.MenusUi | None = None
 
     # -- IPlugin -----------------------------------------------------------------
     def name(self) -> str:
@@ -117,6 +118,26 @@ class McpPlugin(mobase.IPlugin):
             self._status = statusui.StatusUi(window, self._activity, self._waits, VERSION, self._port())
         except Exception as e:  # noqa: BLE001 — the light is a nicety; the tools must keep working
             log.error(f"Claude MCP: status light not shown: {e}")
+        try:
+            assert self._organizer is not None and self._invoker is not None
+            menus_tab = menusui.MenusUi(window, self._scan_menus, self._invoker.post,
+                                        self._status.dock if self._status is not None else None)
+            self._menus = menus_tab
+            mods, plugins = self._organizer.modList(), self._organizer.pluginList()
+            mods.onModStateChanged(menus_tab.mark_stale)
+            mods.onModInstalled(menus_tab.mark_stale)
+            mods.onModRemoved(menus_tab.mark_stale)
+            plugins.onPluginStateChanged(menus_tab.mark_stale)
+            plugins.onRefreshed(menus_tab.mark_stale)
+            self._organizer.onProfileChanged(menus_tab.mark_stale)
+        except Exception as e:  # noqa: BLE001 — the tab is a nicety too
+            log.error(f"Claude MCP: Menus tab not shown: {e}")
+
+    def _scan_menus(self) -> dict[str, Any]:
+        """The Menus tab's check (worker thread): check_menus, not counted as a tool call."""
+        if self._tools is None:
+            raise RuntimeError("the Claude MCP server isn't running (see MO2's log)")
+        return self._tools.check_menus({})
 
     def _waits(self) -> tuple[str, str]:
         """For the light: (what waits for the user, what Claude has running). GUI thread."""

@@ -136,9 +136,13 @@ def make_dds(width, height, fmt, mips=1, cubemap=False, dx10=None, bits=32, arra
     return out
 
 
-def make_pex(name, parent="", props=(), states=None, debug=True, user_flags=False, little_endian=False):
+def make_pex(name, parent="", props=(), states=None, debug=True, user_flags=False, little_endian=False, extra_strings=(),
+             text_sets=()):
     """A compiled Papyrus script (Skyrim, big-endian) with one object. props: (name, kind) with kind "auto",
     "read" (a read function) or "full" (read and write functions). states: state name -> function names.
+    extra_strings: more entries for the string table (names the code would use).
+    text_sets: (property, text) pairs set in the first state function's code (`Property = "text"`, a propset;
+    a property named "::X_var" is an assign to that variable instead).
     Every function has an assign and a callmethod with two extra arguments (the varargs rule)."""
     e = "<" if little_endian else ">"
     strings: list[str] = []
@@ -155,12 +159,17 @@ def make_pex(name, parent="", props=(), states=None, debug=True, user_flags=Fals
     def ident(s):
         return b"\x01" + si(s)
 
-    def func():
+    def func(sets=()):
         code = b"\x0d" + ident("::temp0") + b"\x03" + struct.pack(e + "i", 1)           # assign
         code += b"\x17" + ident("Foo") + ident("self") + ident("::nonevar") + b"\x03" + struct.pack(e + "i", 2)
         code += b"\x03" + struct.pack(e + "i", 5) + b"\x02" + si("text")               # callmethod + 2 varargs
+        for prop, text in sets:
+            if prop.startswith("::"):
+                code += b"\x0d" + ident(prop) + b"\x02" + si(text)                    # assign to the hidden variable
+            else:
+                code += b"\x1d" + ident(prop) + ident("self") + b"\x02" + si(text)      # propset
         return (si("None") + si("") + struct.pack(e + "IB", 0, 0) + struct.pack(e + "H", 1) + si("a") + si("Int")
-                + struct.pack(e + "H", 0) + struct.pack(e + "H", 2) + code)
+                + struct.pack(e + "H", 0) + struct.pack(e + "H", 2 + len(sets)) + code)
 
     states = {"": ["OnInit"]} if states is None else states
     body = si(parent) + si("") + struct.pack(e + "I", 0) + si("")
@@ -175,11 +184,15 @@ def make_pex(name, parent="", props=(), states=None, debug=True, user_flags=Fals
         else:
             body += b"\x03" + func() + func()
     body += struct.pack(e + "H", len(states))
+    first = True
     for sname, funcs in states.items():
         body += si(sname) + struct.pack(e + "H", len(funcs))
         for fn in funcs:
-            body += si(fn) + func()
+            body += si(fn) + func(text_sets if first else ())
+            first = False
     obj = si(name) + struct.pack(e + "I", len(body) + 4) + body
+    for x in extra_strings:
+        si(x)
     dbg = b"\x00"
     if debug:
         dbg = b"\x01" + struct.pack(e + "Q", 0) + struct.pack(e + "H", 1) + si(name) + si("") + si("OnInit") + b"\x00" + struct.pack(e + "HHH", 2, 3, 4)

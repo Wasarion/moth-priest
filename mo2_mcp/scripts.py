@@ -31,6 +31,18 @@ def _ws(data: bytes, pos: int) -> tuple[str, int]:
 
 def vmad_scripts(raw: bytes) -> list[tuple[str, list[str]]]:
     """The scripts of a record's VMAD and the names of the properties it sets on each (as written)."""
+    return [(name, [p for p, _ in props]) for name, props in _vmad(raw)]
+
+
+def vmad_strings(raw: bytes) -> list[tuple[str, dict[str, str]]]:
+    """The scripts of a record's VMAD and the text properties (type 2) it sets on each: lower-case property
+    name -> value. Other properties are left out."""
+    return [(name, {p.lower(): v for p, v in props if v is not None}) for name, props in _vmad(raw)]
+
+
+def _vmad(raw: bytes) -> list[tuple[str, list[tuple[str, str | None]]]]:
+    """Each script of a record's VMAD with its properties in order, as written: (name, text) for a string
+    property, (name, None) for any other type."""
     try:
         version, _fmt, count = struct.unpack_from("<hhH", raw, 0)
         pos, out = 6, []
@@ -40,15 +52,16 @@ def vmad_scripts(raw: bytes) -> list[tuple[str, list[str]]]:
                 pos += 1                                            # status
             (n_props,) = struct.unpack_from("<H", raw, pos)
             pos += 2
-            props: list[str] = []
+            props: list[tuple[str, str | None]] = []
             for _ in range(n_props):
                 pname, pos = _ws(raw, pos)
                 ptype = raw[pos]
                 pos += 2 if version >= 4 else 1                     # type (+ status)
+                value: str | None = None
                 if ptype in _FIXED:
                     pos += _FIXED[ptype]
                 elif ptype == 2:
-                    _, pos = _ws(raw, pos)
+                    value, pos = _ws(raw, pos)
                 elif 11 <= ptype <= 15:
                     (items,) = struct.unpack_from("<I", raw, pos)
                     pos += 4
@@ -61,7 +74,7 @@ def vmad_scripts(raw: bytes) -> list[tuple[str, list[str]]]:
                     raise ValueError(f"unknown VMAD property type {ptype}")
                 if pos > len(raw):
                     raise ValueError("VMAD cut short")
-                props.append(pname)
+                props.append((pname, value))
             out.append((name, props))
     except (struct.error, IndexError) as e:
         raise ValueError(f"VMAD cut short or damaged ({e})") from None

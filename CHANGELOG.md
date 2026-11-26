@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.41.0
+
+- New tool **`check_menus`** (59 tools): every settings menu in the build and how it keeps its settings.
+  - MCMs are quests whose script extends SkyUI's `SKI_ConfigBase` (MCM Helper menus through `MCM_ConfigBase`). Plugins that are switched off are read too, with their own BSA, so a menu that won't show is found.
+  - The name is the one shown in game: `ModName = "..."` in the script's code (also written to `::ModName_var`) wins over the quest's `ModName` property, as in game; `$keys` are looked up in the mod's translation file, then in every English translation file.
+  - MCM Helper menus: found by the plugin's name (`MCM\Config\<plugin>`), with the settings file, the mod holding it and the values that differ from the menu's `settings.ini`, labelled with the option's text from `config.json`.
+  - Plain SkyUI menus: "own save/load" when the script uses PapyrusUtil (JsonUtil), JContainers or FISS together with a save/load word, flagged when that framework isn't installed; otherwise the values live in the save only.
+  - Overlay menus of known SKSE plugins (Community Shaders, IED, OAR, Improved Camera, SKSE Menu Framework, Risa's All In One Menu) with their settings files.
+  - Menus new or gone since the last check, kept in `<profile>\mo2mcp_menus.json` (`remember: false` leaves it alone).
+- New **Menus tab** next to the Claude tab with the same list, grouped, with the changed MCM Helper values under each menu. MO2's mod, plugin and profile change signals mark it out of date; it checks again on a worker thread when it's in view.
+- `pex.py` keeps a script's string table and the `Property = "text"` assignments in its code.
+- `scripts.vmad_strings`: the text properties a record's VMAD sets.
+
 ## 0.40.0
 
 - New tool **`read_crash_dump`** (58 tools): reads a Windows crash dump (`.dmp`) of the game or the Creation Kit. Windows writes one when Crash Logger writes nothing: on shutdown, on the way back to the main menu, or when Crash Logger itself goes down. It shows:

@@ -1,0 +1,254 @@
+"""The "Menus" tab next to the Claude tab: every settings menu in the build, grouped by how it keeps its
+settings (the check_menus tool).
+
+The list goes out of date when mods or plugins are added, removed or switched on or off; it is checked
+again a few seconds later if the tab is in view, otherwise as soon as it comes into view. The check runs
+on a worker thread (it reads scripts, plugins and archives); its result is drawn on MO2's GUI thread.
+Nothing here calls mobase.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from typing import Any, Callable
+
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QBrush, QColor, QFont
+from PyQt6.QtWidgets import (QDockWidget, QHBoxLayout, QHeaderView, QLabel, QMainWindow, QPushButton, QTreeWidget,
+                             QTreeWidgetItem, QVBoxLayout, QWidget)
+
+log = logging.getLogger("mo2_mcp")
+
+COLUMNS = ["Menu", "Mod", "Plugin", "Settings"]
+SETTLE_MS = 3000  # wait this long after the last change before checking again
+NEW = "#3fb950"
+PROBLEM = "#f85149"
+QUIET = "#8a8f98"
+SAVES_TEXT = {
+    "automatic": "saved for every new character",
+    "presets": "own save/load ({framework})",
+    "presets_need": "save/load needs {framework} (not installed)",
+    "save_only": "kept in the save only",
+    "file": "settings files",
+}
+GROUPS = [  # (title, test, tooltip)
+    ("Won't show", lambda m: m.get("status", "ok") != "ok",
+     "The mod is enabled, but the plugin with the menu's quest is switched off."),
+    ("Saved automatically (MCM Helper)", lambda m: m.get("status", "ok") == "ok" and m["type"] == "mcm_helper",
+     "MCM Helper writes every change to MCM\\Settings\\<menu>.ini, and every new character starts with it."),
+    ("Own save/load", lambda m: m.get("status", "ok") == "ok" and m["saves"] in ("presets", "presets_need"),
+     "The menu can save its settings to a file and load them on a new character (look for a preset or "
+     "export/import page in the menu)."),
+    ("Set by hand for each new character", lambda m: m.get("status", "ok") == "ok" and m["saves"] == "save_only",
+     "These menus keep their values in the save only."),
+    ("Other menus (SKSE plugins)", lambda m: m["type"] == "overlay",
+     "Menus drawn by SKSE plugins. Their settings are files, shared by every save."),
+]
+
+
+class MenusUi:
+    def __init__(self, win: QMainWindow, scan: Callable[[], dict[str, Any]], post: Callable[[Callable[[], None]], None],
+                 beside: QDockWidget | None = None) -> None:
+        self.win = win
+        self.scan = scan
+        self.post = post
+        self.stale = True
+        self.running = False
+        self.again = False
+        self.result: dict[str, Any] | None = None
+        self.error = ""
+        self.checked_at = ""
+
+        self.dock = QDockWidget("Menus", win)
+        self.dock.setObjectName("mo2mcpMenusDock")
+        body = QWidget(self.dock)
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(2, 2, 2, 2)
+        top = QHBoxLayout()
+        self.button = QPushButton("Check now", body)
+        self.button.setObjectName("mo2mcpMenusCheck")
+        self.button.clicked.connect(self.check)
+        self.label = QLabel("Not checked yet.", body)
+        self.label.setObjectName("mo2mcpMenusStatus")
+        top.addWidget(self.button)
+        top.addWidget(self.label, 1)
+        layout.addLayout(top)
+        self.tree = QTreeWidget(body)
+        self.tree.setObjectName("mo2mcpMenusTree")
+        self.tree.setColumnCount(len(COLUMNS))
+        self.tree.setHeaderLabels(COLUMNS)
+        self.tree.setAlternatingRowColors(True)
+        header = self.tree.header()
+        if header is not None:
+            header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+            header.setStretchLastSection(True)
+        layout.addWidget(self.tree, 1)
+        self.dock.setWidget(body)
+        self._place(beside)
+
+        self.timer = QTimer(self.dock)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(SETTLE_MS)
+        self.timer.timeout.connect(self._settled)
+        self.dock.visibilityChanged.connect(self._shown)
+
+    def _place(self, beside: QDockWidget | None) -> None:
+        if self.win.restoreDockWidget(self.dock):
+            return
+        area = self.win.dockWidgetArea(beside) if beside is not None else Qt.DockWidgetArea.BottomDockWidgetArea
+        if area == Qt.DockWidgetArea.NoDockWidgetArea:
+            area = Qt.DockWidgetArea.BottomDockWidgetArea
+        self.win.addDockWidget(area, self.dock)
+        if beside is not None:
+            self.win.tabifyDockWidget(beside, self.dock)
+            beside.raise_()  # don't take the front tab from MO2's log or the Claude tab
+
+    def visible(self) -> bool:
+        return not self.dock.isHidden() and not self.dock.visibleRegion().isEmpty()
+
+    # -- going out of date ---------------------------------------------------
+    def mark_stale(self, *_: Any) -> None:
+        """Mods or plugins changed (MO2 calls this on its GUI thread)."""
+        try:
+            self.stale = True
+            self._status()
+            if self.visible():
+                self.timer.start()
+        except Exception as e:  # noqa: BLE001 — never let the tab disturb MO2
+            log.error(f"Claude MCP: Menus tab: {e}")
+
+    def _shown(self, visible: bool) -> None:
+        if visible and self.stale and not self.running:
+            self.timer.start(300)
+
+    def _settled(self) -> None:
+        if self.stale and self.visible():
+            self.check()
+
+    # -- checking --------------------------------------------------------------
+    def check(self) -> None:
+        if self.running:
+            self.again = True
+            return
+        self.timer.stop()
+        self.running = True
+        self.stale = False
+        self._status()
+        threading.Thread(target=self._work, name="mo2mcp-menus", daemon=True).start()
+
+    def _work(self) -> None:
+        try:
+            result: dict[str, Any] | None = self.scan()
+            error = ""
+        except Exception as e:  # noqa: BLE001 — shown in the tab
+            result, error = None, str(e) or e.__class__.__name__
+        self.post(lambda: self._done(result, error))
+
+    def _done(self, result: dict[str, Any] | None, error: str) -> None:
+        try:
+            self.running = False
+            self.error = error
+            if result is not None:
+                self.result = result
+                self.checked_at = time.strftime("%H:%M")
+                self._draw()
+            self._status()
+            if self.again:
+                self.again = False
+                self.check()
+        except Exception as e:  # noqa: BLE001
+            log.error(f"Claude MCP: Menus tab not drawn: {e}")
+
+    def _status(self) -> None:
+        if self.running:
+            text = "Checking the menus…"
+        elif self.error:
+            text = f"Check failed: {self.error}"
+        elif self.result is None:
+            text = "Not checked yet." if not self.stale else "Not checked yet: opens with the tab, or press Check now."
+        else:
+            s = self.result.get("summary", {})
+            since = self.result.get("since_last_check", {})
+            text = (f"Checked {self.checked_at}: {s.get('menus', 0)} MCMs, {s.get('other_menus', 0)} other menus")
+            if since.get("new"):
+                text += f", {len(since['new'])} new"
+            if since.get("gone"):
+                text += f", {len(since['gone'])} gone"
+            if s.get("wont_show"):
+                text += f", {s['wont_show']} won't show"
+            if self.stale:
+                text += " · mods changed since: out of date"
+        self.label.setText(text)
+        self.button.setEnabled(not self.running)
+
+    # -- drawing ---------------------------------------------------------------
+    def _draw(self) -> None:
+        assert self.result is not None
+        self.tree.clear()
+        items = list(self.result.get("menus", [])) + list(self.result.get("other_menus", []))
+        bold = QFont()
+        bold.setBold(True)
+        for title, test, tip in GROUPS:
+            mine = [m for m in items if test(m)]
+            if not mine:
+                continue
+            group = QTreeWidgetItem([f"{title} ({len(mine)})", "", "", ""])
+            group.setFont(0, bold)
+            group.setToolTip(0, tip)
+            if title == "Won't show":
+                group.setForeground(0, QBrush(QColor(PROBLEM)))
+            self.tree.addTopLevelItem(group)
+            for m in mine:
+                group.addChild(self._row(m))
+            group.setExpanded(True)
+        gone = self.result.get("since_last_check", {}).get("gone") or []
+        if gone:
+            group = QTreeWidgetItem([f"Gone since the last check ({len(gone)})", "", "", ""])
+            group.setFont(0, bold)
+            group.setForeground(0, QBrush(QColor(QUIET)))
+            for name in gone:
+                group.addChild(QTreeWidgetItem([name, "", "", ""]))
+            self.tree.addTopLevelItem(group)
+            group.setExpanded(True)
+        for col in range(len(COLUMNS) - 1):
+            self.tree.resizeColumnToContents(col)
+
+    def _row(self, m: dict[str, Any]) -> QTreeWidgetItem:
+        name = m.get("name") or m.get("script") or "?"
+        if m.get("new"):
+            name += "  ★ new"
+        settings = SAVES_TEXT.get(m.get("saves", ""), "").format(framework=m.get("framework", ""))
+        if m["type"] == "mcm_helper":
+            changed = m.get("changed")
+            if changed:
+                settings += f" · {len(changed) + int(m.get('changed_more', 0))} changed"
+            if m.get("in"):
+                settings += f" · in {m['in']}"
+        elif m["type"] == "overlay":
+            settings += f" ({len(m.get('settings_files', []))})"
+        if m.get("status") == "plugin_off":
+            settings = "plugin switched off"
+        row = QTreeWidgetItem([name, m.get("mod") or "", m.get("plugin") or m.get("dll") or "", settings])
+        tip = [f"{k}: {m[k]}" for k in ("quest", "script", "id", "settings_file", "note") if m.get(k)]
+        if tip:
+            row.setToolTip(0, "\n".join(tip))
+        if m.get("new"):
+            row.setForeground(0, QBrush(QColor(NEW)))
+        if m.get("status", "ok") != "ok":
+            row.setForeground(3, QBrush(QColor(PROBLEM)))
+        for c in m.get("changed", []) or []:
+            label = c.get("label") or c["setting"]
+            default = c.get("default")
+            text = f"{c['value']}" + (f"  (default {default})" if default is not None else "  (no default)")
+            child = QTreeWidgetItem([label, "", c["setting"], text])
+            child.setForeground(2, QBrush(QColor(QUIET)))
+            row.addChild(child)
+        if m.get("changed_more"):
+            row.addChild(QTreeWidgetItem([f"… {m['changed_more']} more", "", "", ""]))
+        for f in m.get("settings_files", []) or []:
+            child = QTreeWidgetItem([f["file"], f.get("in") or "", "", ""])
+            child.setForeground(0, QBrush(QColor(QUIET)))
+            row.addChild(child)
+        return row

@@ -26,7 +26,7 @@ The assistant reads and changes MO2 through MO2's own plugin interface, so every
 
 No extra software is needed: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows.
 
-> Status: v0.40.0, a personal learning project. Every tool, including FOMOD installs, the automatic backup before changes and the status light, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. The Creation Kit tools (`check_seq`, `make_seq`, the `creationkit` log, `ck_settings`, `set_ck_setting`, `compile_papyrus`, `ck_changes`, `check_facegen`) ran live on 25 Nov 2026; `make_seq` and `set_ck_setting` as dry runs only. Feedback and pull requests welcome.
+> Status: v0.41.0, a personal learning project. Every tool, including FOMOD installs, the automatic backup before changes and the status light, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. The Creation Kit tools (`check_seq`, `make_seq`, the `creationkit` log, `ck_settings`, `set_ck_setting`, `compile_papyrus`, `ck_changes`, `check_facegen`) ran live on 25 Nov 2026; `make_seq` and `set_ck_setting` as dry runs only. `check_menus` and the Menus tab are tested on made-up mods, and the menu finding ran read-only against a real Step build (32 MCMs, 5 other menus, 9 s, every name as shown in game); the tab itself has not yet run inside a live MO2. Feedback and pull requests welcome.
 
 ## How it works
 
@@ -52,6 +52,20 @@ A light in MO2's status bar (bottom right; View → Status bar if you've hidden 
 
 Click it to show or hide the **Claude** tab next to MO2's Log tab: one line per tool call with the time, the tool, a short summary of what it was asked, ✓ or ✗ with the result or error, how long it took, and the backup it made. Refusals and bad arguments are listed too. The last 200 calls are kept, only while MO2 runs; token and key values are never shown. The light only shows status: to steer or stop the AI, tell it in chat.
 
+### Menus tab
+
+A **Menus** tab sits next to the Claude tab: every settings menu in your build (`check_menus`), grouped by how it keeps its settings:
+
+| Group | Means |
+|---|---|
+| Won't show | the mod is enabled but the plugin with the menu's quest is switched off |
+| Saved automatically (MCM Helper) | every change goes to `MCM\Settings\<menu>.ini`, and every new character starts with it; the values you changed from the menu's defaults are listed under the menu, with the mod that holds the file |
+| Own save/load | the menu can save its settings to a file and load them again (PapyrusUtil, JContainers or FISS; read from its script, so a strong hint) |
+| Set by hand for each new character | the values live in the save only |
+| Other menus (SKSE plugins) | Community Shaders, IED, OAR, Improved Camera, SKSE Menu Framework, Risa's All In One Menu: their settings files and the mod holding each |
+
+Menus new since the last check are marked ★, and gone ones are listed at the end. Adding, removing or switching mods, plugins or the profile makes the list out of date; it checks again a few seconds later if the tab is in view, otherwise when you open it (about 10 s on a Step build), or press **Check now**.
+
 ## Tools
 
 | Tool | What it does |
@@ -67,6 +81,7 @@ Click it to show or hide the **Claude** tab next to MO2's Log tab: one line per 
 | `list_skse_plugins` | Every SKSE plugin DLL in your mods (enabled or not) and the game's Data folder: its mod, whether another copy wins, and whether it loaded in the last game start (read from `skse64.log`, with the plugin's name and version). Also `game_fit`: whether each DLL is built for your game version, from the DLL's own SKSE data (fits, needs Address Library, other game versions, needs newer SKSE, won't load) |
 | `check_animations` | Checks every animation file (`.hkx`) the game sees, by the mod or archive that wins it: the format (SE; Oldrim/LE 32-bit files that crash SE; XML files the game can't load; tagfiles), and whether it replaces a base-game file, is new, or belongs to OAR or DAR. Lists OAR mod and submod folders without `config.json`, OAR configs that are not valid JSON and DAR folders without `_conditions.txt`. For Pandora's output: files of its last run that another mod now wins or that are gone, mod behavior files it replaces, and whether USSEP's behavior fixes are lost (USSEP patch not ticked). Filters by mod or path. Reads only |
 | `check_interface` | Checks every interface file (`.swf`) the game sees, by the mod or archive that wins it: compression, SWF version, and whether it replaces a base-game file or is new. Flags menus made for ActionScript 3 (Skyrim can't run them) and SkyUI-based menus that another mod's copy, not built on SkyUI, now beats. Checks `interface/fontconfig.txt` (missing font libraries, mapped fonts no library defines) and translation files (not UTF-16 with a BOM, or provided by more than one mod). Filters by mod or path (menus only). Reads only |
+| `check_menus` | Every settings menu and how it keeps its settings: MCMs by their name in game (from the quest's `ModName`, the script's code and the translation files) with mod, plugin and quest; MCM Helper menus (saved to `MCM\Settings\<plugin>.ini` for every new character) with the values changed from the menu's defaults; plain SkyUI menus that can save and load a preset file themselves, and those that keep their values in the save only; menus that won't show because their plugin is off; overlay menus of SKSE plugins with their settings files; menus new or gone since the last check (kept in `<profile>\mo2mcp_menus.json`). The same list is in the Menus tab. Reads only, apart from that file |
 | `check_scripts` | Checks Papyrus scripts in three parts. **Overrides:** a script more than one mod provides where the winning copy lacks properties, states or functions another mod's copy has (marked when plugin records still set a missing property). **Properties:** script properties the winning plugin records set that the winning script and its parents don't declare (the game logs "property not found"; DynDOLOD warns about them), and scripts records name that nothing provides. **Log:** errors and warnings in `Papyrus.0.log` by script and the mod that wins it (needs `bEnableLogging=1`). Base-game copies and Bethesda's own records are only counted unless `include_official`; scripts on quest aliases are not checked. Reads only |
 | `check_textures` | Reads the header of every texture the game sees (loose and in BSAs, only the first 148 bytes even in compressed archives) and reports per mod: count, file size and estimated video memory, largest first. Flags large uncompressed textures, missing mipmaps, sizes that are not a power of two and normal maps in a one- or two-channel format, with examples (generated LOD/terrain/facegen textures and the base game's archives are counted, not flagged); lists files that are not valid textures. Filters by mod or path. Reads only |
 | `inspect_nif` | Look inside a mesh (.nif), loose or in a BSA: format (Skyrim SE, or LE that needs converting), block types, shape names, each shader with its type and main flags, and every texture it uses with the mod that provides it or "missing"; markers for PBR, parallax and environment-map meshes. Can read another mod's copy instead of the winner. Reads only |

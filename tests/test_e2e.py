@@ -25,7 +25,7 @@ class ModList:
     def __init__(s, root):
         s.order=["Extenders_separator","SKSE","Address Library","Fixes_separator","SSE Engine Fixes","Unused"]
         s.active={"SKSE","Address Library","SSE Engine Fixes"}
-        s.mods={}
+        s.mods={}; s.hooks=[]
         for n in s.order:
             p=os.path.join(root,n); os.makedirs(p,exist_ok=True)
             if n=="SSE Engine Fixes": open(os.path.join(p,"EngineFixes.esp"),"w").close()
@@ -37,6 +37,9 @@ class ModList:
                 open(os.path.join(p,"Textures.mohidden","sub","a.dds"),"w").close()
             s.mods[n]=Mod(n,p,n.endswith("_separator"))
     def allMods(s): return list(s.order)
+    def onModStateChanged(s,cb): s.hooks.append(("state",cb)); return True
+    def onModInstalled(s,cb): s.hooks.append(("installed",cb)); return True
+    def onModRemoved(s,cb): s.hooks.append(("removed",cb)); return True
     def allModsByProfilePriority(s, profile=None): return list(s.order)
     def getMod(s,n): return s.mods.get(n)
     def priority(s,n): return s.order.index(n)
@@ -54,7 +57,9 @@ class ModList:
         return m
 
 class PluginList:
-    def __init__(s): s.order=["Skyrim.esm","Update.esm","EngineFixes.esp"]; s.st={p:mobase.PluginState.ACTIVE for p in s.order}; s.light=set(); s.mast={}
+    def __init__(s): s.order=["Skyrim.esm","Update.esm","EngineFixes.esp"]; s.st={p:mobase.PluginState.ACTIVE for p in s.order}; s.light=set(); s.mast={}; s.hooks=[]
+    def onPluginStateChanged(s,cb): s.hooks.append(("state",cb)); return True
+    def onRefreshed(s,cb): s.hooks.append(("refreshed",cb)); return True
     def pluginNames(s):
         if threading.current_thread() is not threading.main_thread(): s.offthread = getattr(s, "offthread", 0) + 1
         return list(s.order)
@@ -116,6 +121,8 @@ class Org:
     lol_token = ""
     def pluginSetting(s,p,k): return {"port": 52599, "extra_instructions": "Follow the Step guide.", "lol_token": s.lol_token}[k]
     def onUserInterfaceInitialized(s,cb): return True
+    profile_hooks = []
+    def onProfileChanged(s,cb): s.profile_hooks.append(cb); return True
     def getFileOrigins(s,p):
         # Like MO2: the order of file winners is only updated on refresh (#34); enabling/disabling is seen at once.
         order = [n for n in s.origin_order if n in s.ml.order] + [n for n in s.ml.order if n not in s.origin_order]
@@ -1698,6 +1705,62 @@ def nexus_pure():
         nx.API = api0_; fk_.server.shutdown()
 
 
+def menus_pure():
+    """check_menus: finding menus and reading their settings, without MO2."""
+    from mo2_mcp import menus as M, pex as PX
+    from fixtures import make_pex as mp_
+    lib = {n.lower(): PX.read(mp_(n, p)) for n, p in [
+        ("SKI_ConfigBase", ""), ("MCM_ConfigBase", "SKI_ConfigBase"), ("MyMCM", "SKI_ConfigBase"),
+        ("HelperMCM", "MCM_ConfigBase"), ("Deep", "MyMCM"), ("Quest_Only", "Quest"), ("Loop_A", "Loop_B"), ("Loop_B", "Loop_A")]}
+    ld = lib.get
+    coded_ = PX.read(mp_("CodeMCM", "SKI_ConfigBase", text_sets=(("ModName", "$Coded"), ("Other", "x"), ("::ModName_var", "Var"),
+                                                                 ("::temp9", "not a property"))))
+    check("pex: `Property = \"text\"` in the code is read, as a propset or an assign to ::Property_var (what menus set ModName with)",
+          coded_.text_sets == [("ModName", "$Coded"), ("Other", "x"), ("ModName", "Var")] and PX.read(mp_("Plain", "")).text_sets == [])
+    check("menus: a SkyUI menu, an MCM Helper menu, one through a parent of its own",
+          M.base_of("MyMCM", ld) == "skyui" and M.base_of("helpermcm", ld) == "mcm_helper" and M.base_of("deep", ld) == "skyui")
+    check("menus: not a menu, a missing parent, a parent loop and the two base scripts themselves",
+          M.base_of("quest_only", ld) is None and M.base_of("ghost", ld) is None and M.base_of("loop_a", ld) is None
+          and M.base_of("SKI_ConfigBase", ld) is None and M.base_of("mcm_configbase", ld) is None)
+    check("menus: own save/load needs a framework and a save/load word; a missing framework DLL is told",
+          M.saving(["JsonUtil", "SavePreset"], {"papyrusutil.dll"}) == ("presets", "PapyrusUtil")
+          and M.saving(["FISSFactory", "LoadPreset"], {"papyrusutil.dll"}) == ("presets_need", "FISS")
+          and M.saving(["JsonUtil", "GetIntValue"], {"papyrusutil.dll"}) == ("save_only", None)
+          and M.saving(["Preset page"], set()) == ("save_only", None))
+    ini = M.read_ini(b"bLoose=1\n[Main]\nbEnabled = 1 ; on\nfScale=0.50\n; note\nsName = \"a;b\"\n[Main]\nfScale=0.75\n")
+    check("menus: INI read by section and key, comments cut, a later line wins, keys outside a section skipped",
+          ini.get(("main", "benabled")) == ("Main", "bEnabled", "1") and ini[("main", "fscale")][2] == "0.75"
+          and ini[("main", "sname")][2] == '"a;b"' and ("", "bloose") not in ini)
+    tr = M.read_translations(b"\xff\xfe" + "$MyMenu\tMy Menu\r\n$Enable\tEnable it\r\nnot a key\r\n".encode("utf-16-le"))
+    check("menus: a UTF-16 translation file, keys looked up without case; plain text stays",
+          tr == {"$mymenu": "My Menu", "$enable": "Enable it"} and M.translate("$MYMENU", tr) == "My Menu"
+          and M.translate("Plain", tr) == "Plain" and M.translate("$Unknown", tr) == "$Unknown")
+    cfg = M.read_config(b'{"displayName": "Helper", "pages": [{"content": [{"id": "bEnabled:Main", "text": "$Enable"}, '
+                        b'{"id": "fScale:Main", "text": "Scale"}, {"type": "header", "text": "Looks"}]}]}')
+    names = M.labels(cfg)
+    check("menus: option labels by setting from config.json", names == {("main", "benabled"): "$Enable", ("main", "fscale"): "Scale"}
+          and M.read_config(b"not json") == {} and M.read_config(b"[1]") == {})
+    ch = M.changed_settings(M.read_ini(b"[Main]\nbEnabled=1\nfScale=0.5\n"),
+                            M.read_ini(b"[Main]\nbEnabled=0\nfScale=0.500000\niNew=3\n"), names, tr)
+    check("menus: changed values against the defaults, 0.5 = 0.500000, a value without default",
+          ch == [{"setting": "bEnabled:Main", "label": "Enable it", "value": "0", "default": "1"},
+                 {"setting": "iNew:Main", "label": None, "value": "3", "default": None}])
+    paths = ["skse\\plugins\\communityshaders\\features\\x.json", "skse\\plugins\\communityshaders\\settingsuser.json",
+             "skse\\plugins\\communityshaders.dll", "skse\\plugins\\ied\\settings.json", "skse\\plugins\\other.ini",
+             "meshes\\communityshaders.json"]
+    check("menus: an overlay's settings files, user settings first, DLLs and other folders left out",
+          M.settings_files(("communityshaders",), paths) == ["skse\\plugins\\communityshaders\\settingsuser.json",
+                                                              "skse\\plugins\\communityshaders\\features\\x.json"])
+    st, new, gone = M.remember(None, {"a": "A", "b": "B"}, "t1")
+    check("menus: the first check calls nothing new", new == [] and gone == [] and st["menus"]["a"] == {"name": "A", "first_seen": ""})
+    st, new, gone = M.remember(st, {"a": "A", "c": "C"}, "t2")
+    check("menus: a new menu and a gone one", new == ["c"] and gone == ["b"] and st["menus"]["c"]["first_seen"] == "t2"
+          and st["gone"] == {"b": {"name": "B", "gone": "t2"}})
+    st, new, gone = M.remember(st, {"a": "A", "b": "B", "c": "C"}, "t3")
+    check("menus: a menu that comes back leaves the gone list", new == ["b"] and gone == [] and st["gone"] == {})
+    st2, _, _ = M.remember(st, {}, "t4", keep_gone=2)
+    check("menus: the gone list is capped", len(st2["gone"]) == 2)
+
 def client():
     try:
         pure_tests()
@@ -1714,6 +1777,7 @@ def client():
         facegen_pure()
         nexus_pure()
         dumps_pure()
+        menus_pure()
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
@@ -1732,7 +1796,7 @@ def client():
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
         nxt_ = next((t_ for t_ in r["result"]["tools"] if t_["name"] == "nexus_files"), {}).get("annotations", {})
         check("nexus_files reaches a website: open world, not read-only", nxt_.get("openWorldHint") is True and nxt_.get("readOnlyHint") is False)
-        check("tools/list has 58 tools", len(names)==58 and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 59 tools", len(names)==59 and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -3843,7 +3907,140 @@ def client():
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             for pn_ in ("CmpBase.esm", "CmpOld.esp", "CmpPatch.esp"):
                 org.pl.order.remove(pn_); del org.pl.st[pn_]; del org.plugin_files[pn_]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==58)
+        # -- check_menus --
+        from fixtures import make_plugin as mn_mp, make_pex as mn_pex, make_vmad as mn_vm, make_bsa as mn_bsa
+        mroot_ = os.path.join(tmp, "mods")
+        # loose paths below Data in lower case: vfs.read opens the index's lower-case path, which only Windows finds in any case
+        def mw_(mod, rel, data=b"x"):
+            p_ = os.path.join(mroot_, mod, *rel.split("/")); os.makedirs(os.path.dirname(p_), exist_ok=True)
+            with open(p_, "wb") as f: f.write(data)
+            return p_
+        def mstr_(t): b_ = t.encode("cp1252"); return struct.pack("<H", len(b_)) + b_
+        def quest_(fid, edid, script, mod_name):
+            return ("QUST", fid, [("EDID", edid.encode() + b"\0"), ("VMAD", mn_vm([(script, [("ModName", 2, mstr_(mod_name))])]))], 0)
+        mw_("Menu Base", "scripts/ski_configbase.pex", mn_pex("SKI_ConfigBase", "Quest"))
+        mw_("Menu Base", "scripts/mcm_configbase.pex", mn_pex("MCM_ConfigBase", "SKI_ConfigBase"))
+        mw_("Menu Base", "skse/plugins/PapyrusUtil.dll")
+        mn_mp(mw_("Menu Mod", "MenuMod.esp"), ["Skyrim.esm"], [quest_(0x01000800, "MyMenuQuest", "MyMCM", "$MyMenu"),
+                                                               ("QUST", 0x01000801, [("EDID", b"PlainQuest\0")], 0)])
+        mw_("Menu Mod", "scripts/mymcm.pex", mn_pex("MyMCM", "SKI_ConfigBase", extra_strings=("JsonUtil", "SavePreset")))
+        mw_("Menu Mod", "interface/translations/menumod_english.txt", b"\xff\xfe" + "$MyMenu\tMy Menu\r\n$CodeTitle\tNamed In Code\r\n".encode("utf-16-le"))
+        mn_mp(mw_("Helper Mod", "HelperMod.esp"), ["Skyrim.esm"], [quest_(0x01000800, "HelperQuest", "HelperMCM", "Helper Display")])
+        mw_("Helper Mod", "scripts/helpermcm.pex", mn_pex("HelperMCM", "MCM_ConfigBase"))
+        mw_("Helper Mod", "mcm/config/helpermod/config.json",
+            b'{"modName": "HelperMod", "displayName": "Helper Menu", "pages": [{"content": [{"id": "bEnabled:Main", "text": "Enable"}]}]}')
+        mw_("Helper Mod", "mcm/config/helpermod/settings.ini", b"[Main]\nbEnabled=1\nfScale=0.5\n")
+        mw_("Menu Output", "mcm/settings/helpermod.ini", b"[Main]\nbEnabled=0\nfScale=0.5\n")
+        mn_mp(mw_("Menu Mod", "CodeName.esp"), ["Skyrim.esm"], [
+            ("QUST", 0x01000800, [("EDID", b"CodeQuest\0"), ("VMAD", mn_vm([("CodeMCM", [("ModName", 2, mstr_("Short"))])]))], 0)])
+        mw_("Menu Mod", "scripts/codemcm.pex", mn_pex("CodeMCM", "SKI_ConfigBase", text_sets=(("::ModName_var", "$CodeTitle"),)))
+        mn_mp(mw_("Off Mod", "OffMod.esp"), ["Skyrim.esm"], [quest_(0x01000800, "OffQuest", "OffMCM", "Off Menu")])
+        mn_bsa(os.path.join(mroot_, "Off Mod", "OffMod.bsa"), {"scripts\\offmcm.pex": mn_pex("OffMCM", "SKI_ConfigBase")})
+        mw_("Lone Menu", "mcm/config/lonemenu/config.json", b'{"modName": "LoneMenu", "displayName": "Lone"}')
+        mw_("Shader Mod", "skse/plugins/CommunityShaders.dll")
+        mw_("Shader Mod", "skse/plugins/CommunityShaders/SettingsUser.json", b"{}")
+        mn_mods_ = ("Menu Base", "Menu Mod", "Helper Mod", "Menu Output", "Off Mod", "Lone Menu", "Shader Mod")
+        for n_ in mn_mods_:
+            org.ml.order.append(n_); org.ml.mods[n_] = Mod(n_, os.path.join(mroot_, n_)); org.ml.active.add(n_)
+        mn_plugins_ = {"MenuMod.esp": "Menu Mod", "CodeName.esp": "Menu Mod", "HelperMod.esp": "Helper Mod", "OffMod.esp": "Off Mod"}
+        for pn_, mod_ in mn_plugins_.items():
+            org.pl.order.append(pn_); org.pl.st[pn_] = mobase.PluginState.INACTIVE if pn_ == "OffMod.esp" else mobase.PluginState.ACTIVE
+            org.plugin_files[pn_] = os.path.join(mroot_, mod_, pn_)
+        mn_origin_ = org.pl.origin
+        org.pl.origin = lambda n: {k.lower(): v for k, v in mn_plugins_.items()}.get(n.lower()) or mn_origin_(n)
+        mstate_ = os.path.join(org.profilePath(), "mo2mcp_menus.json")
+        try:
+            e,t = call("check_menus"); r = json.loads(t) if not e else {}
+            if e: print(t)
+            by_ = {m["name"]: m for m in r.get("menus", [])}
+            my_, hp_, off_, lone_ = by_.get("My Menu", {}), by_.get("Helper Menu", {}), by_.get("Off Menu", {}), by_.get("Lone", {})
+            check("check_menus: a SkyUI menu by its name in game, with its own presets (PapyrusUtil installed)",
+                  not e and my_.get("type") == "skyui" and my_.get("saves") == "presets" and my_.get("framework") == "PapyrusUtil"
+                  and my_.get("mod") == "Menu Mod" and my_.get("plugin") == "MenuMod.esp" and my_.get("quest") == "MyMenuQuest")
+            check("check_menus: a SkyUI menu named in its script's code (wins over the quest's ModName, as in game; key "
+                  "from another mod's translation file); an MCM Helper menu found by its plugin's name, once",
+                  by_.get("Named In Code", {}).get("quest") == "CodeQuest" and "Short" not in by_ and "Helper Display" not in by_
+                  and [m["name"] for m in r.get("menus", [])].count("Helper Menu") == 1)
+            check("check_menus: an MCM Helper menu, saved automatically, with the value changed from its default",
+                  hp_.get("type") == "mcm_helper" and hp_.get("saves") == "automatic" and hp_.get("in") == "Menu Output"
+                  and hp_.get("settings_file") == "MCM\\Settings\\HelperMod.ini"
+                  and hp_.get("changed") == [{"setting": "bEnabled:Main", "label": "Enable", "value": "0", "default": "1"}])
+            check("check_menus: a menu whose plugin is switched off won't show (script read from the plugin's own BSA)",
+                  off_.get("status") == "plugin_off" and off_.get("type") == "skyui" and r.get("summary", {}).get("wont_show") == 1)
+            check("check_menus: an MCM Helper config no quest names is still listed, with a note",
+                  lone_.get("type") == "mcm_helper" and lone_.get("quest") is None and "another way" in lone_.get("note", ""))
+            cs_ = (r.get("other_menus") or [{}])[0]
+            check("check_menus: Community Shaders as an overlay menu with its settings file and the mod holding it",
+                  cs_.get("name") == "Community Shaders" and cs_.get("mod") == "Shader Mod"
+                  and cs_.get("settings_files") == [{"file": "skse\\plugins\\communityshaders\\settingsuser.json", "in": "Shader Mod"}])
+            s_ = r.get("summary", {})
+            check("check_menus: summary counts; a quest without menu script ignored",
+                  s_ == {"menus": 4, "saved_automatically": 2, "own_presets": 1, "presets_framework_missing": 0,
+                         "save_only": 1, "other_menus": 1, "wont_show": 1})
+            check("check_menus: the first check calls nothing new and is remembered in the profile",
+                  r.get("since_last_check", {}).get("new") == [] and os.path.isfile(mstate_))
+            org.ml.active.discard("Lone Menu"); org.ml.active.discard("Shader Mod")
+            e,t = call("check_menus", {"settings": False}); r2 = json.loads(t) if not e else {}
+            by2_ = {m["name"]: m for m in r2.get("menus", [])}
+            check("check_menus: a menu whose mod is switched off is gone; settings=false leaves out the values; "
+                  "another mod's copy of a DLL takes over its overlay",
+                  not e and r2["since_last_check"]["gone"] == ["Lone"] and "Lone" not in by2_
+                  and "changed" not in by2_.get("Helper Menu", {}) and r2["other_menus"][0]["mod"] == "CS Core")
+            org.ml.active.add("Lone Menu"); org.ml.active.add("Shader Mod")
+            e,t = call("check_menus", {"remember": False}); r3 = json.loads(t) if not e else {}
+            check("check_menus: remember=false neither compares nor updates the record",
+                  not e and "since_last_check" not in r3 and not any(m.get("new") for m in r3["menus"]))
+            e,t = call("check_menus"); r4 = json.loads(t) if not e else {}
+            news_ = {m["name"] for m in r4.get("menus", []) + r4.get("other_menus", []) if m.get("new")}
+            check("check_menus: a menu that came back is marked new", not e and news_ == {"Lone"}
+                  and r4["since_last_check"]["new"] == ["Lone"] and r4["since_last_check"]["gone"] == [])
+            # the Menus tab: built by the plugin, hooked to MO2's change signals
+            check("menus tab: built next to the Claude tab and hooked to mod, plugin and profile changes",
+                  plug._menus is not None and {k for k, _ in org.ml.hooks} == {"state", "installed", "removed"}
+                  and {k for k, _ in org.pl.hooks} == {"state", "refreshed"} and len(org.profile_hooks) >= 1)
+            def ui_setup_():
+                from PyQt6.QtWidgets import QMainWindow as QMW_
+                from mo2_mcp.menusui import MenusUi as MU_
+                w_ = QMW_(); w_.resize(800, 600); w_.show(); app.processEvents()
+                u_ = MU_(w_, lambda: plug._tools.check_menus({"remember": False}), plug._invoker.post)
+                app.processEvents(); u_.check(); return w_, u_
+            mw2_, mu_ = plug._invoker.invoke(ui_setup_, 30)
+            for _ in range(200):
+                if not plug._invoker.invoke(lambda: mu_.running): break
+                time.sleep(0.05)
+            def ui_read_():
+                tops_ = [mu_.tree.topLevelItem(i) for i in range(mu_.tree.topLevelItemCount())]
+                return ([x.text(0) for x in tops_], mu_.label.text(),
+                        [(tops_[1].child(i).text(0), tops_[1].child(i).text(3), tops_[1].child(i).childCount()) for i in range(tops_[1].childCount())] if len(tops_) > 1 else [])
+            titles_, label_, helpers_ = plug._invoker.invoke(ui_read_, 30)
+            check("menus tab: grouped by how menus keep their settings, problems first",
+                  titles_ == ["Won't show (1)", "Saved automatically (MCM Helper) (2)", "Own save/load (1)",
+                              "Set by hand for each new character (1)", "Other menus (SKSE plugins) (1)"]
+                  and label_.startswith("Checked") and "4 MCMs" in label_ and "1 won't show" in label_)
+            check("menus tab: an MCM Helper row says where its settings are and lists the changed value under it",
+                  ("Helper Menu", "saved for every new character · 1 changed · in Menu Output", 1) in helpers_)
+            def stale_():
+                mu_.dock.hide(); app.processEvents(); mu_.mark_stale({"x": 1}); return mu_.stale, mu_.running, mu_.timer.isActive(), mu_.label.text()
+            st_ = plug._invoker.invoke(stale_, 30)
+            check("menus tab: a change while the tab is hidden marks it out of date without checking",
+                  st_[0] is True and st_[1] is False and st_[2] is False and "out of date" in st_[3])
+            def broken_ui_():
+                from mo2_mcp.menusui import MenusUi as MU_
+                def boom_(): raise RuntimeError("no build")
+                u2_ = MU_(mw2_, boom_, plug._invoker.post); u2_.check(); return u2_
+            mu2_ = plug._invoker.invoke(broken_ui_, 30)
+            for _ in range(200):
+                if not plug._invoker.invoke(lambda: mu2_.running): break
+                time.sleep(0.05)
+            check("menus tab: a failing check is shown in the tab", "Check failed: no build" in plug._invoker.invoke(lambda: mu2_.label.text()))
+            plug._invoker.invoke(lambda: mw2_.close())
+        finally:
+            for n_ in mn_mods_:
+                org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
+            for pn_ in mn_plugins_:
+                org.pl.order.remove(pn_); del org.pl.st[pn_]; del org.plugin_files[pn_]
+            org.pl.origin = mn_origin_
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==59)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:
