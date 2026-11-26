@@ -75,6 +75,7 @@ class PluginList:
 class Game:
     def gameName(s): return "Skyrim Special Edition"
     def gameNexusName(s): return "skyrimspecialedition"
+    def binaryName(s): return "SkyrimSE.exe"
     def gameVersion(s): return "1.6.1170"
     def __init__(s, root="/tmp"): s.root = root
     def gameDirectory(s):
@@ -1535,6 +1536,74 @@ def status_ui_tests():
           and bare.findChild(QStatusBar) is None)
     ub.timer.stop()
 
+def dumps_pure():
+    """read_crash_dump: reading Windows minidumps."""
+    from mo2_mcp import dumps as dm
+    from fixtures import make_minidump
+    d_ = tempfile.mkdtemp()
+    mods_ = [("C:\\Games\\SkyrimSE.exe", 0x140000000, 0x4000000), ("C:\\Windows\\System32\\ucrtbase.dll", 0x7FFD53A60000, 0x100000),
+             ("H:\\x\\CrashLogger.dll", 0x7FF900000000, 0x600000), ("H:\\x\\SomeMod.dll", 0x7FF800000000, 0x10000)]
+    stack_ = [0x7FF800000123, 0x7FF900000010, 0x12345, 0x140001000, 0x0]
+    p_ = os.path.join(d_, "SkyrimSE.exe.1.dmp")
+    make_minidump(p_, mods_, (0xC0000409, 0x7FFD53A60000 + 0xA527E, [7]), stack_)
+    r_ = dm.read(p_)
+    check("dumps: a fail-fast dump: name, module and offset of the crash",
+          r_.code == 0xC0000409 and r_.name == "STATUS_STACK_BUFFER_OVERRUN (fail-fast)" and r_.module == "ucrtbase.dll"
+          and r_.offset == 0xA527E and r_.time == 1795271759 and r_.access is None)
+    check("dumps: module names without folders, and the stack scan keeps only values inside modules, in order",
+          r_.modules == ["SkyrimSE.exe", "ucrtbase.dll", "CrashLogger.dll", "SomeMod.dll"]
+          and r_.stack == [("SomeMod.dll", 0x123), ("CrashLogger.dll", 0x10), ("SkyrimSE.exe", 0x1000)])
+    acc_ = {}
+    for kind_, word_ in ((0, "read"), (1, "write"), (8, "execute")):
+        make_minidump(p_, mods_, (0xC0000005, 0x140000500, [kind_, 0x10]), stack_)
+        acc_[word_] = dm.read(p_).access
+    check("dumps: an access violation says what it tried to do and where",
+          acc_ == {"read": "tried to read 0x0000000000000010", "write": "tried to write 0x0000000000000010",
+                   "execute": "tried to execute 0x0000000000000010"}
+          and dm.read(p_).name == "EXCEPTION_ACCESS_VIOLATION" and dm.read(p_).module == "SkyrimSE.exe")
+    make_minidump(p_, mods_, (0xC0000005, 0x140000500, [0, 0x10]), stack_, full=True)
+    check("dumps: a full dump's stack comes from the Memory64 list",
+          dm.read(p_).stack == [("SomeMod.dll", 0x123), ("CrashLogger.dll", 0x10), ("SkyrimSE.exe", 0x1000)])
+    make_minidump(p_, mods_, (0xC0000005, 0x99, [0, 0]), stack_)
+    check("dumps: a crash address in no module gives no module", dm.read(p_).module is None and dm.read(p_).offset is None)
+    make_minidump(p_, mods_, (0xC0000005, 0x140000500, [0, 0x10]), stack_, rsp=0x71B7FFB160 + 16)
+    check("dumps: the stack scan starts at the crashing thread's stack pointer from the exception context",
+          dm.read(p_).stack == [("SkyrimSE.exe", 0x1000)] and dm.read(p_).stack_found)
+    make_minidump(p_, mods_, (0xC0000005, 0x140000500, [0, 0x10]), stack_, rsp=0x10)
+    check("dumps: a stack pointer outside the stack copy scans the whole copy", len(dm.read(p_).stack) == 3)
+    make_minidump(p_, mods_, (0xC0000005, 0x140000500, [0, 0x10]), [])
+    check("dumps: a dump without the thread's stack says so", dm.read(p_).stack == [] and not dm.read(p_).stack_found)
+    make_minidump(p_, mods_, (0xC0000409, 0x7FFD53A60000, [7]), stack_)
+    ff_ = dm.read(p_).fail_fast
+    make_minidump(p_, mods_, (0xC0000409, 0x7FFD53A60000, [5]), stack_)
+    check("dumps: a fail-fast names its reason from its first parameter",
+          ff_ is not None and "abort()" in ff_ and "invalid argument" in (dm.read(p_).fail_fast or ""))
+    def derr_(path_):
+        try:
+            dm.read(path_); return ""
+        except dm.DumpError as e:
+            return str(e)
+    with open(p_, "wb") as f_: f_.write(b"PK\x03\x04 not a dump" + bytes(100))
+    check("dumps: a file that isn't a dump is refused", "not a Windows crash dump" in derr_(p_))
+    make_minidump(p_, mods_, (0xC0000409, 0x7FFD53A60000, [7]), stack_)
+    with open(p_, "rb") as f_: raw_ = f_.read()
+    with open(p_, "wb") as f_: f_.write(raw_[:len(raw_) // 2])
+    check("dumps: a dump cut short is refused, not a crash", "cut short" in derr_(p_))
+    with open(p_, "wb") as f_: f_.write(raw_)
+    import struct as st_
+    nst_ = st_.unpack_from("<I", raw_, 8)[0]
+    b_ = bytearray(raw_)
+    for i_ in range(nst_):
+        if st_.unpack_from("<I", b_, 32 + 12 * i_)[0] == 6:
+            st_.pack_into("<I", b_, 32 + 12 * i_, 0)  # an unused stream instead of the exception
+    with open(p_, "wb") as f_: f_.write(bytes(b_))
+    check("dumps: a dump without an exception is refused", "no exception" in derr_(p_))
+    for base_ in (2**63 + 5, 2**63 - 9, 10**12):
+        make_minidump(p_, mods_, (0xC0000005, 0x140000500, [0, 0x10]), stack_, full=True, m64_base=base_)
+        check(f"dumps: a damaged Memory64 offset ({base_:#x}) is refused as damaged, not a raw error", "cut short" in derr_(p_))
+    shutil.rmtree(d_, ignore_errors=True)
+
+
 def nexus_pure():
     """nexus_files: Nexus's public GraphQL API, shaping its answer, and its errors."""
     from mo2_mcp import nexus as nx
@@ -1644,6 +1713,7 @@ def client():
         cksession_pure()
         facegen_pure()
         nexus_pure()
+        dumps_pure()
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
@@ -1662,7 +1732,7 @@ def client():
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
         nxt_ = next((t_ for t_ in r["result"]["tools"] if t_["name"] == "nexus_files"), {}).get("annotations", {})
         check("nexus_files reaches a website: open world, not read-only", nxt_.get("openWorldHint") is True and nxt_.get("readOnlyHint") is False)
-        check("tools/list has 57 tools", len(names)==57 and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 58 tools", len(names)==58 and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -2809,6 +2879,95 @@ def client():
                                            "in_module":"SkyrimSE.exe","first_mod_dll":None}])
         e,t = call("read_crash_log", {"file":"crash-2026-11-20-10-00-00.log"}); r=json.loads(t)
         check("read_crash_log by file name", not e and r["exception"]=="EXCEPTION_STACK_OVERFLOW" and r["suspects"]==[])
+        # -- crash dumps --
+        from fixtures import make_minidump
+        cd_ = os.path.join(tmp, "CrashDumps")
+        e,t = call("read_crash_dump"); r=json.loads(t)
+        check("read_crash_dump without dumps", not e and r["dumps"]==[] and "CrashDumps" in r["note"])
+        check("read_crash_log has no newer_dump without dumps", "newer_dump" not in json.loads(call("read_crash_log")[1]))
+        os.makedirs(cd_, exist_ok=True)
+        add_mod("Some Mod", {"SKSE/Plugins/SomeMod.dll": ("dll", 0)})
+        add_mod("Crash Logger SSE", {"SKSE/Plugins/CrashLogger.dll": ("dll", 0)})
+        dmods_ = [("C:\\Games\\SkyrimSE.exe", 0x140000000, 0x4000000), ("C:\\Windows\\System32\\ucrtbase.dll", 0x7FFD53A60000, 0x100000),
+                  ("H:\\x\\CrashLogger.dll", 0x7FF900000000, 0x600000), ("H:\\x\\SomeMod.dll", 0x7FF800000000, 0x10000)]
+        now_ = time.time()
+        newest_ = os.path.join(cd_, "SkyrimSE.exe.22224.dmp")
+        make_minidump(newest_, dmods_, (0xC0000409, 0x7FFD53A60000 + 0xA527E, [7]),
+                      [0x7FF800000123, 0x7FF800000124, 0x7FF900000010, 0x140001000, 0x7FF800000200])
+        os.utime(newest_, (now_ + 120, now_ + 120))
+        older_ = os.path.join(cd_, "SkyrimSE.exe.111.dmp")
+        make_minidump(older_, dmods_, (0xC0000005, 0x140000500, [0, 0x10]), [0x140001000])
+        os.utime(older_, (now_ - 4000, now_ - 4000))
+        pax_ = os.path.join(cd_, "PaxDeiClient-Win64-Shipping.exe.1.dmp")
+        make_minidump(pax_, dmods_, (0xC0000005, 0x99, [0, 0]), [])
+        os.utime(pax_, (now_ + 200, now_ + 200))
+        e,t = call("read_crash_dump"); r=json.loads(t) if not e else {}
+        ex_ = r.get("exception", {})
+        check("read_crash_dump: the newest game dump, its exception in plain words and the module it crashed in",
+              not e and r["file"] == "SkyrimSE.exe.22224.dmp" and r["program"] == "Skyrim Special Edition"
+              and r["folder"] == "Windows CrashDumps" and ex_["name"] == "STATUS_STACK_BUFFER_OVERRUN (fail-fast)"
+              and ex_["module"] == "ucrtbase.dll" and ex_["offset"] == "0xa527e" and ex_["kind"] == "Windows, runtime or driver"
+              and ex_["code"] == "0xc0000409")
+        check("read_crash_dump: stack leads in order with mods, repeats collapsed, mod DLLs by first appearance",
+              not e and [(x["module"], x["kind"], x.get("mod")) for x in r["stack_leads"]] == [
+                  ("SomeMod.dll", "mod", "Some Mod"), ("CrashLogger.dll", "mod", "Crash Logger SSE"),
+                  ("SkyrimSE.exe", "game", None), ("SomeMod.dll", "mod", "Some Mod")]
+              and r["stack_leads"][0]["offset"] == "0x123"
+              and r["mod_dlls"] == [{"module": "SomeMod.dll", "mod": "Some Mod", "count": 3},
+                                    {"module": "CrashLogger.dll", "mod": "Crash Logger SSE", "count": 1}]
+              and r["modules_on_stack"][0] == {"module": "SomeMod.dll", "count": 3, "kind": "mod", "mod": "Some Mod"})
+        check("read_crash_dump: the Crash Logger log written near the dump; other dumps of the game only",
+              not e and r["crash_logger_log"] == "crash-2026-11-21-06-53-26.log"
+              and [d["file"] for d in r["other_dumps"]] == ["SkyrimSE.exe.111.dmp"] and "stopped itself" in r["note"]
+              and "abort()" in r["exception"]["reason"])
+        e,t = call("read_crash_dump", {"file": "skyrimse.exe.111.dmp"}); r=json.loads(t) if not e else {}
+        check("read_crash_dump by file name: an access violation says what it tried; no log near it",
+              not e and r["file"] == "SkyrimSE.exe.111.dmp" and r["exception"]["access"] == "tried to read 0x0000000000000010"
+              and r["exception"]["module"] == "SkyrimSE.exe" and r["crash_logger_log"] is None)
+        e,t = call("read_crash_dump", {"file": "nope.dmp"})
+        check("read_crash_dump: an unknown file is refused, naming the newest", e and "SkyrimSE.exe.22224.dmp" in t)
+        e,t = call("read_crash_dump", {"file": "PaxDeiClient-Win64-Shipping.exe.1.dmp"})
+        check("read_crash_dump: another program's dump can't be picked", e)
+        bad_ = os.path.join(cd_, "SkyrimSE.exe.9.dmp")
+        with open(bad_, "wb") as f: f.write(b"MDMP" + bytes(10))
+        os.utime(bad_, (now_ - 9000, now_ - 9000))
+        e,t = call("read_crash_dump", {"file": "SkyrimSE.exe.9.dmp"})
+        check("read_crash_dump: a damaged dump is a tool error that names it", e and "SkyrimSE.exe.9.dmp" in t)
+        e,t = call("read_crash_log"); r=json.loads(t)
+        check("read_crash_log doesn't point to the dump of the crash it logged (written 2 minutes after the log)",
+              "newer_dump" not in r)
+        later_ = os.path.join(cd_, "SkyrimSE.exe.333.dmp")
+        make_minidump(later_, dmods_, (0xC0000005, 0x99, [0, 0]), [0x7FF800000123])
+        os.utime(later_, (now_ + 3600, now_ + 3600))
+        ck_ = os.path.join(cd_, "CreationKit.exe.5.dmp")
+        make_minidump(ck_, [("H:\\g\\CreationKit.exe", 0x140000000, 0x5000000)] + dmods_[1:],
+                      (0xC0000005, 0x140000500, [1, 0x20]), [0x140000600, 0x7FF800000123])
+        os.utime(ck_, (now_ + 7200, now_ + 7200))
+        os.makedirs(os.path.join(tmp, "game"), exist_ok=True); open(os.path.join(tmp, "game", "CreationKit.exe"), "wb").close()
+        e,t = call("read_crash_log"); r=json.loads(t)
+        check("read_crash_log points to a game dump with no log near it, not to a Creation Kit dump",
+              r.get("newer_dump") == "SkyrimSE.exe.333.dmp")
+        e,t = call("read_crash_dump", {"file": "SkyrimSE.exe.333.dmp"}); r=json.loads(t) if not e else {}
+        check("read_crash_dump: a crash address in no module still gives a result",
+              not e and r["exception"]["module"] is None and r["exception"]["kind"] == "not in any loaded module")
+        e,t = call("read_crash_dump"); r=json.loads(t) if not e else {}
+        check("read_crash_dump: a Creation Kit dump labels CreationKit.exe as the Creation Kit, not as a mod",
+              not e and r["program"] == "Creation Kit" and r["exception"]["module"] == "CreationKit.exe"
+              and r["exception"]["kind"] == "Creation Kit" and [m["module"] for m in r["mod_dlls"]] == ["SomeMod.dll"]
+              and "abort" not in r["note"])
+        os.remove(os.path.join(tmp, "game", "CreationKit.exe"))
+        uv_ = os.path.join(cd_, "SkyrimSE.exe.555.dmp")
+        make_minidump(uv_, dmods_ + [("H:\\mo2\\usvfs_x64.dll", 0x7FF700000000, 0x100000)], (0xC0000005, 0x99, [0, 0]),
+                      [0x7FF700000050])
+        os.utime(uv_, (now_ - 30000, now_ - 30000))
+        e,t = call("read_crash_dump", {"file": "SkyrimSE.exe.555.dmp"}); r=json.loads(t) if not e else {}
+        check("read_crash_dump: MO2's own virtual-file DLL is labelled Mod Organizer 2",
+              not e and r["modules_on_stack"][0]["module"] == "usvfs_x64.dll" and r["modules_on_stack"][0]["kind"] == "Mod Organizer 2")
+        make_minidump(os.path.join(cd_, "SkyrimSE.exe.444.dmp"), dmods_, (0xC0000409, 0x7FFD53A60000, [7]), [])
+        os.utime(os.path.join(cd_, "SkyrimSE.exe.444.dmp"), (now_ - 20000, now_ - 20000))
+        e,t = call("read_crash_dump", {"file": "SkyrimSE.exe.444.dmp"}); r=json.loads(t) if not e else {}
+        check("read_crash_dump: a fail-fast names its reason; a dump without the stack says so",
+              not e and "abort()" in r["exception"]["reason"] and r["stack_leads"] == [] and "no copy of the crashing thread's stack" in r["note"])
         # -- file_winner (virtual Data folder with BSAs) --
         from fixtures import make_bsa as _mk
         mods_root = os.path.join(tmp, "mods")
@@ -3684,7 +3843,7 @@ def client():
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             for pn_ in ("CmpBase.esm", "CmpOld.esp", "CmpPatch.esp"):
                 org.pl.order.remove(pn_); del org.pl.st[pn_]; del org.plugin_files[pn_]
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==57)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==58)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

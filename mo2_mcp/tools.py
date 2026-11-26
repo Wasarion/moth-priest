@@ -14,6 +14,7 @@ import fnmatch
 import logging
 import os
 import re
+import sys
 import shutil
 import struct
 import subprocess
@@ -28,7 +29,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, archives, assets, backups, cksession, cksettings, crashlog, dialogs, facegen, fomod, installs, dds, interface, lol, loot, modcompare, nexus, nif, outputs, papyrus, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
+from . import animations, archives, assets, backups, cksession, cksettings, crashlog, dialogs, dumps, facegen, fomod, installs, dds, interface, lol, loot, modcompare, nexus, nif, outputs, papyrus, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -44,10 +45,22 @@ OTHER_WINDOW_GRACE = 3.0  # a non-FOMOD window open this long during an install 
 BACKUP_FOLDER = "mo2mcp_backups"
 MAX_BACKUPS_LISTED = 50
 MAX_WAIT = 600  # seconds one wait_for_run or wait_for_download call may block
+DUMP_LOG_WINDOW = 300  # seconds: a Crash Logger log this close to a dump's time counts as written for the same crash
 REFRESH_WAIT = 120  # seconds to wait for MO2 to finish a refresh
 BAD_NAME = re.compile(r'[\\/:*?"<>|]')
 OFFICIAL = re.compile(r"^(skyrim|update|dawnguard|hearthfires|dragonborn)\.esm$|^cc.*\.es[ml]$|^_resourcepack\.esl$",
                       re.IGNORECASE)
+
+
+def _size(path: str) -> int:
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def _local_time(mtime: float) -> str:
+    return datetime.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _installed_file_ids(mod_path: str) -> list[int]:
@@ -2014,6 +2027,174 @@ class Mo2Tools:
             result["shader_cache"] = caches
         return result
 
+    def _dll_mod(self, module: str, cache: dict[str, str | None]) -> str | None:
+        """The mod that provides an SKSE DLL (SKSE\\Plugins in the virtual Data folder), "(game Data folder)",
+        "(game folder)" for one beside the game's exe, or None."""
+        key = module.lower()
+        if key not in cache:
+            origins = list(self.org.getFileOrigins(os.path.join("SKSE", "Plugins", module)))
+            if origins:
+                cache[key] = "(game Data folder)" if origins[0] == "data" else origins[0]
+            elif os.path.isfile(os.path.join(self.org.managedGame().gameDirectory().absolutePath(), module)):
+                cache[key] = "(game folder)"
+            else:
+                cache[key] = None
+        return cache[key]
+
+    def _dll_kind(self, module: str | None, cache: dict[str, str | None]) -> tuple[str, str | None]:
+        """How read_crash_log and read_crash_dump label a module: its kind and, for a mod's DLL, the mod."""
+        if module is None:
+            return "not in any loaded module", None
+        if module.lower() == "creationkit.exe":
+            return "Creation Kit", None
+        if module.lower() in ("usvfs_x64.dll", "usvfs_x86.dll"):  # MO2's virtual file system, in every game it starts
+            return "Mod Organizer 2", None
+        if crashlog.is_game(module):
+            return "game", None
+        if crashlog.is_system(module):
+            return "Windows, runtime or driver", None
+        mod = self._dll_mod(module, cache)
+        return ("mod" if mod else "not found in the mods"), mod
+
+    def _dump_folders(self) -> list[tuple[str, str]]:
+        """Where Windows and the Creation Kit write crash dumps: (kind, folder), each folder once."""
+        found: list[tuple[str, str]] = []
+        local = os.environ.get("LOCALAPPDATA", "")
+        if local:
+            found.append(("Windows CrashDumps", os.path.join(local, "CrashDumps")))
+        if sys.platform == "win32":  # Windows Error Reporting's own dump folders, if set: per program first
+            import winreg
+            base = r"SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps"
+            for sub in (self.org.managedGame().binaryName(), "CreationKit.exe", ""):
+                try:
+                    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base + ("\\" + sub if sub else "")) as key:
+                        value, _ = winreg.QueryValueEx(key, "DumpFolder")
+                    if isinstance(value, str) and value.strip():
+                        found.append(("WER LocalDumps folder", os.path.expandvars(value.strip())))
+                except OSError:
+                    pass
+        found.append(("game folder", self.org.managedGame().gameDirectory().absolutePath()))
+        seen: set[str] = set()
+        out = []
+        for kind, folder in found:
+            norm = os.path.normcase(os.path.normpath(folder))
+            if norm not in seen and os.path.isdir(folder):
+                seen.add(norm)
+                out.append((kind, folder))
+        return out
+
+    def _dumps(self) -> list[tuple[str, str, float]]:
+        """Crash dumps of the game and the Creation Kit, newest first: (folder kind, path, mtime)."""
+        prefixes = (self.org.managedGame().binaryName().lower(), "creationkit")
+        found = []
+        for kind, folder in self._dump_folders():
+            try:
+                names = os.listdir(folder)
+            except OSError:
+                continue
+            for n in names:
+                low = n.lower()
+                if low.endswith(".dmp") and low.startswith(prefixes):
+                    path = os.path.join(folder, n)
+                    try:
+                        found.append((kind, path, os.path.getmtime(path)))
+                    except OSError:
+                        continue
+        return sorted(found, key=lambda d: d[2], reverse=True)
+
+    def _newer_dump(self, than: float) -> str | None:
+        """For read_crash_log: the newest game dump written well after `than` (the newest crash log's mtime), so a
+        crash Crash Logger didn't log. A dump written with that log (within DUMP_LOG_WINDOW) is the same crash, and
+        Creation Kit dumps have nothing to do with Crash Logger."""
+        game = [d for d in self._dumps() if not os.path.basename(d[1]).lower().startswith("creationkit")]
+        return os.path.basename(game[0][1]) if game and game[0][2] > than + DUMP_LOG_WINDOW else None
+
+    def read_crash_dump(self, args: dict[str, Any]) -> Any:
+        """A Windows crash dump of the game or the Creation Kit: exception, module and a stack scan mapped to mods."""
+        found = self._dumps()
+        if not found:
+            return {"dumps": [], "note": "No crash dumps of the game or the Creation Kit in Windows' CrashDumps folder "
+                                         "(%LOCALAPPDATA%\\CrashDumps), Windows Error Reporting's dump folder or the game "
+                                         "folder. Windows writes SkyrimSE.exe.<number>.dmp there when the game crashes."}
+        wanted = str(args.get("file", "")).strip()
+        if wanted:
+            pick = next((d for d in found if os.path.basename(d[1]).lower() == wanted.lower()), None)
+            if pick is None:
+                raise ToolError(f"No crash dump named '{wanted}' of the game or the Creation Kit. Newest: "
+                                + ", ".join(os.path.basename(d[1]) for d in found[:5]))
+        else:
+            pick = found[0]
+        kind, path, mtime = pick
+        fname = os.path.basename(path)
+        try:
+            dump = dumps.read(path)
+        except dumps.DumpError as e:
+            raise ToolError(f"{fname}: {e}") from None
+        except OSError as e:
+            raise ToolError(f"{fname} can't be read: {e.strerror or type(e).__name__}") from None
+
+        cache: dict[str, str | None] = {}
+
+        def row(module: str | None, offset: int | None) -> dict[str, Any]:
+            k, mod = self._dll_kind(module, cache)
+            out: dict[str, Any] = {"module": module, "offset": None if offset is None else f"0x{offset:x}", "kind": k}
+            if mod:
+                out["mod"] = mod
+            return out
+
+        exc = {"code": f"0x{dump.code:08x}", "name": dump.name, "address": f"0x{dump.address:x}"} | row(dump.module, dump.offset)
+        if dump.access:
+            exc["access"] = dump.access
+        if dump.fail_fast:
+            exc["reason"] = dump.fail_fast
+        leads: list[dict[str, Any]] = []
+        for module, offset in dump.stack:
+            if leads and leads[-1]["module"] == module:
+                continue
+            leads.append(row(module, offset))
+            if len(leads) >= 25:
+                break
+        counts = collections.Counter(m for m, _ in dump.stack)
+        on_stack = []
+        for module, n in counts.most_common(15):
+            r = row(module, None)
+            r.pop("offset")
+            on_stack.append({"module": module, "count": n} | {k: v for k, v in r.items() if k != "module"})
+        mod_dlls: list[dict[str, Any]] = []
+        for module, _ in dump.stack:
+            if any(m["module"] == module for m in mod_dlls):
+                continue
+            k, mod = self._dll_kind(module, cache)
+            if k == "mod" and mod:
+                mod_dlls.append({"module": module, "mod": mod, "count": counts[module]})
+
+        folder = os.path.join(self.org.managedGame().documentsDirectory().absolutePath(), "SKSE")
+        near = None
+        try:
+            logs = [n for n in os.listdir(folder) if n.lower().startswith("crash-") and n.lower().endswith(".log")]
+            close = sorted((abs(os.path.getmtime(os.path.join(folder, n)) - mtime), n) for n in logs)
+            if close and close[0][0] <= DUMP_LOG_WINDOW:
+                near = close[0][1]
+        except OSError:
+            pass
+        program = "Creation Kit" if fname.lower().startswith("creationkit") else self.org.managedGame().gameName()
+        others = [{"file": os.path.basename(p), "written": _local_time(t), "size_mb": round(_size(p) / 1048576, 1)}
+                  for _, p, t in found if p != path][:5]
+        return {
+            "file": fname, "program": program, "folder": kind, "size_mb": round(_size(path) / 1048576, 1),
+            "written": _local_time(mtime), "exception": exc, "stack_leads": leads, "modules_on_stack": on_stack,
+            "mod_dlls": mod_dlls, "crash_logger_log": near, "other_dumps": others,
+            "note": " ".join(n for n in (
+                "The stack leads are values on the crashing thread's stack that point into a module (a stack scan, like "
+                "Crash Logger's): leads, not a call chain.",
+                "In a fail-fast the module it crashed in (often ucrtbase.dll) is only where the program stopped itself; "
+                "the leads show who was running." if dump.code == 0xC0000409 else "",
+                "This dump has no copy of the crashing thread's stack, so there are no leads." if not dump.stack_found else "",
+                "" if program == "Creation Kit" else ("Crash Logger wrote no log for this crash." if near is None else
+                                                      f"Crash Logger also wrote {near}; read it with read_crash_log."),
+            ) if n),
+        }
+
     def read_crash_log(self, args: dict[str, Any]) -> Any:
         game = self.org.managedGame()
         folder = os.path.join(game.documentsDirectory().absolutePath(), "SKSE")
@@ -2023,8 +2204,13 @@ class Mo2Tools:
             names = []
         names.sort(key=lambda f: os.path.getmtime(os.path.join(folder, f)), reverse=True)
         if not names:
-            return {"crash_logs": [], "note": f"No crash logs in {folder}. Crash Logger (SSE AE VR) writes "
-                                              "crash-<date>.log there when the game crashes."}
+            empty: dict[str, Any] = {"crash_logs": [], "note": f"No crash logs in {folder}. Crash Logger (SSE AE VR) "
+                                                                "writes crash-<date>.log there when the game crashes."}
+            newer = self._newer_dump(0.0)
+            if newer:
+                empty["newer_dump"] = newer
+                empty["note"] += f" There is a Windows crash dump, {newer}: read it with read_crash_dump."
+            return empty
         wanted = str(args.get("file", "")).strip()
         if wanted:
             name = next((f for f in names if f.lower() == wanted.lower()), None)
@@ -2038,20 +2224,10 @@ class Mo2Tools:
                 return crashlog.parse(f.read())
 
         crash = load(name)
-        game_dir = game.gameDirectory().absolutePath()
         dll_mod: dict[str, str | None] = {}
 
         def mod_of_dll(module: str) -> str | None:
-            key = module.lower()
-            if key not in dll_mod:
-                origins = list(self.org.getFileOrigins(os.path.join("SKSE", "Plugins", module)))
-                if origins:
-                    dll_mod[key] = "(game Data folder)" if origins[0] == "data" else origins[0]
-                elif os.path.isfile(os.path.join(game_dir, module)):
-                    dll_mod[key] = "(game folder)"
-                else:
-                    dll_mod[key] = None
-            return dll_mod[key]
+            return self._dll_mod(module, dll_mod)
 
         suspects: dict[str, dict[str, Any]] = {}
 
@@ -2143,6 +2319,9 @@ class Mo2Tools:
                            "first_mod_dll": first})
         if others:
             result["other_crash_logs"] = others
+        newer = self._newer_dump(os.path.getmtime(os.path.join(folder, names[0])))
+        if newer:
+            result["newer_dump"] = newer
         result["note"] = ("Suspects are ranked by how early and how often a mod shows up in the log: a place to start "
                           "looking, not proof. The game's own frames (SkyrimSE.exe) and Windows/driver modules are "
                           "never scored.")
@@ -3979,6 +4158,12 @@ class Mo2Tools:
                  "relevant objects mapped to their mods, a short ranked list of suspect mods, and the older crash "
                  "logs with their first mod DLL to see whether a crash repeats. Reads files only.",
                  {"file": s}, self.read_crash_log),
+            Tool("read_crash_dump", "Read the newest Windows crash dump (.dmp) of the game or the Creation Kit (or 'file'): "
+                 "Windows writes one also when Crash Logger writes nothing (on shutdown, on the way back to the main menu, "
+                 "or when Crash Logger itself goes down). Gives the exception in plain words, the DLL and offset it "
+                 "crashed in, a stack scan of the crashing thread with each DLL mapped to the mod that provides it, the "
+                 "Crash Logger log written near the same time if any, and the other dumps. Reads only; other programs' "
+                 "dumps are ignored.", {"file": s}, self.read_crash_dump),
             Tool("plugin_header", "Read plugin files directly: flags, header version, masters, record and new-record counts, and "
                  "whether each could be a light (ESL) plugin. Without names: every enabled plugin that isn't light yet "
                  "(Bethesda's own files skipped), with a count of full plugin slots. candidates_only keeps those that can "

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.40.0
+
+- New tool **`read_crash_dump`** (58 tools): reads a Windows crash dump (`.dmp`) of the game or the Creation Kit. Windows writes one when Crash Logger writes nothing: on shutdown, on the way back to the main menu, or when Crash Logger itself goes down. It shows:
+  - the exception in plain words: for an access violation, the address it tried to read, write or execute; for a fail-fast, why (for example abort() was called);
+  - the DLL and offset it crashed in;
+  - a stack scan of the crashing thread from its stack pointer at the crash (leads, not a call chain), with each DLL mapped to its mod;
+  - the mod DLLs in order of first appearance;
+  - the Crash Logger log written within 5 minutes, if any;
+  - the other dumps.
+- It looks in `%LOCALAPPDATA%\CrashDumps`, Windows Error Reporting's `LocalDumps\DumpFolder` if set, and the game folder, and only picks files named after the game's exe or `CreationKit`.
+- `read_crash_log` gives `newer_dump` when a game dump was written more than 5 minutes after the newest crash log, which means a crash Crash Logger didn't log.
+- New module `dumps.py`, which reads only the streams it needs, with seeks (dumps are 100-200 MB). The idea comes from SkyLink AI (jarvann/SkryimMCM, MIT); the code is written from Microsoft's minidump format.
+- The DLL-to-mod mapping of `read_crash_log` is now a shared helper.
+
 ## 0.39.1
 
 Small points left over from the `nexus_files` review:

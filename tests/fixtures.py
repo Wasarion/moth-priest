@@ -618,3 +618,51 @@ class FakeNexus:
         if v.get("mod") == 196070:
             return {"data": {"legacyMods": {"nodes": [NEXUS_MOD_196070]}, "modFiles": NEXUS_FILES_196070}}
         return {"data": {"legacyMods": {"nodes": []}, "modFiles": []}}
+
+
+def make_minidump(path, modules, exception, stack_values, full=False, thread_id=7, rsp=None, m64_base=None):
+    """A minimal Windows minidump (MDMP) with a module list (stream 4), a thread list (3) and an exception (6).
+    modules: [(name, base, size)]; exception: (code, address, params); stack_values: 64-bit values on the crashing
+    thread's stack. With full=True the stack is kept in a Memory64 list (stream 9), as in a full dump, and the
+    thread's own stack descriptor has RVA 0. rsp: the crashing thread's stack pointer in the exception's context
+    (the stack copy starts at 0x71B7FFB160). m64_base: a forced Memory64 data RVA, to damage a full dump.
+    Layout from Microsoft's minidump format documentation."""
+    import struct as st
+    stack_start = 0x71B7FFB160
+    stack = b"".join(st.pack("<Q", v) for v in stack_values)
+    streams = [4, 3, 6] + ([9] if full else [])
+    out = bytearray(32 + 12 * len(streams))
+    dir_entries = {}
+
+    def add(blob: bytes) -> int:
+        rva = len(out); out.extend(blob)
+        return rva
+
+    names = [add(st.pack("<I", len(n.encode("utf-16-le"))) + n.encode("utf-16-le") + b"\0\0") for n, _, _ in modules]
+    ml = st.pack("<I", len(modules)) + b"".join(
+        st.pack("<QIIII", base, size, 0, 0, name_rva) + bytes(108 - 24) for (n, base, size), name_rva in zip(modules, names))
+    dir_entries[4] = (len(ml), add(ml))
+    stack_rva = 0 if full else add(stack)
+    tl = st.pack("<I", 1) + st.pack("<IIIIQQII", thread_id, 0, 0, 0, 0, stack_start, len(stack), stack_rva) + st.pack("<II", 0, 0)
+    dir_entries[3] = (len(tl), add(tl))
+    code, address, params = exception
+    ctx = bytearray(1232)
+    if rsp is not None:
+        st.pack_into("<Q", ctx, 0x98, rsp)
+    ctx_rva = add(bytes(ctx))
+    rec = st.pack("<IIQQII", code, 0, 0, address, len(params), 0) + b"".join(st.pack("<Q", p) for p in params) \
+        + bytes(8 * (15 - len(params)))
+    ex = st.pack("<II", thread_id, 0) + rec + st.pack("<II", 1232, ctx_rva)
+    dir_entries[6] = (len(ex), add(ex))
+    if full:
+        head = st.pack("<QQ", 1, 0) + st.pack("<QQ", stack_start, len(stack))
+        m64_rva = add(head)
+        base_rva = add(stack)
+        out[m64_rva + 8:m64_rva + 16] = st.pack("<Q", base_rva if m64_base is None else m64_base)
+        dir_entries[9] = (len(head), m64_rva)
+    st.pack_into("<IIIIIIQ", out, 0, 0x504D444D, 0xA793, len(streams), 32, 0, 1795271759, 0x121)
+    for i, s in enumerate(streams):
+        size, rva = dir_entries[s]
+        st.pack_into("<III", out, 32 + 12 * i, s, size, rva)
+    with open(path, "wb") as f:
+        f.write(bytes(out))

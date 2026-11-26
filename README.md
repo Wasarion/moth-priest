@@ -26,7 +26,7 @@ The assistant reads and changes MO2 through MO2's own plugin interface, so every
 
 No extra software is needed: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows.
 
-> Status: v0.39.1, a personal learning project. Every tool, including FOMOD installs, the automatic backup before changes and the status light, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. The Creation Kit tools (`check_seq`, `make_seq`, the `creationkit` log, `ck_settings`, `set_ck_setting`, `compile_papyrus`, `ck_changes`, `check_facegen`) ran live on 25 Nov 2026; `make_seq` and `set_ck_setting` as dry runs only. Feedback and pull requests welcome.
+> Status: v0.40.0, a personal learning project. Every tool, including FOMOD installs, the automatic backup before changes and the status light, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. The Creation Kit tools (`check_seq`, `make_seq`, the `creationkit` log, `ck_settings`, `set_ck_setting`, `compile_papyrus`, `ck_changes`, `check_facegen`) ran live on 25 Nov 2026; `make_seq` and `set_ck_setting` as dry runs only. Feedback and pull requests welcome.
 
 ## How it works
 
@@ -90,6 +90,7 @@ Click it to show or hide the **Claude** tab next to MO2's Log tab: one line per 
 | `check_outputs` | Whether generated output is out of date: for each Pandora, PGPatcher, xLODGen, TexGen and DynDOLOD output mod, when it was made, which enabled mods have relevant files newer than it, whether the profile's lists were saved since, masters its plugins need that are no longer enabled, and for Pandora which patches were ticked in the last run. Reads only |
 | `check_community_shaders` | Community Shaders: which mod provides `CommunityShaders.dll` (and other copies), every feature `.ini` with its version and winning mod, separate feature mods that override the version the core ships, each feature's status at the last game start and the warnings in `CommunityShaders.log`, and the shader cache. Reads only |
 | `read_crash_log` | The newest Crash Logger crash log (or one you name): the exception, the probable call stack with each DLL mapped to its mod, the plugins and meshes/textures in the relevant objects mapped to their mods, a short ranked list of suspect mods, and older crash logs to see whether a crash repeats. Reads only |
+| `read_crash_dump` | The newest Windows crash dump (`.dmp`) of the game or the Creation Kit (or one you name), for crashes Crash Logger didn't log: the exception in plain words, the DLL and offset it crashed in, a stack scan of the crashing thread with each DLL mapped to its mod, and whether Crash Logger wrote a log at the same time. Reads only the parts it needs; other programs' dumps are ignored |
 | `read_log` | Last lines of a log: MO2's own or usvfs, or a tool run through MO2 — DynDOLOD, TexGen, xLODGen and xEdit (last session only, found from the configured executables; for xEdit also what Quick Auto Clean removed, for DynDOLOD its summary topics and any `bugreport.txt`), the Creation Kit (`creationkit`, needs Creation Kit Platform Extended: versions, archives loaded, the Creation Kit's messages counted by kind, CKPE fixes missing for this Creation Kit version and CKPE's start-up errors; the log is locked while the Creation Kit runs, then CKPE's start-up log is shown), Pandora's `Engine.log`, LOOT, or any SKSE plugin's log. Filters: text, warnings and errors only |
 | `list_executables` | Executables configured in MO2 |
 | `set_mods_enabled` / `set_mod_priority` | Enable/disable and move mods (`priority` or `after` another mod/separator); a move refreshes MO2 so file conflicts are right straight away |
@@ -174,6 +175,8 @@ Every tool has also run against a live MO2 2.5.2 with Skyrim SE 1.7.104; the res
 The NIF layouts in `nif.py` follow niftools' [nif.xml](https://github.com/niftools/nifxml) (BSD licence); no code was copied.
 
 `create_separator`, `rename_mod`, `get_mod_conflicts`, `read_log` and waiting for MO2's refresh follow the approach of [MCP - MO2](https://www.nexusmods.com/site/mods/2549) by Antiarc123 (GPL-3.0-or-later), a larger MO2 MCP plugin worth a look.
+
+The idea of reading Windows crash dumps (`read_crash_dump`) comes from [SkyLink AI](https://github.com/jarvann/SkryimMCM) by Jarvann (MIT). `dumps.py` is written from Microsoft's published minidump format; no code was copied.
 
 ## License
 
