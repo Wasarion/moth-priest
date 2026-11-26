@@ -1,5 +1,5 @@
-"""The "Menus" tab: every settings menu in the build, grouped by how it keeps its settings (the check_menus
-tool). It goes in MO2's right-hand tab row, after Downloads, where it gets the window's full height; if that
+"""The "Menus" and "Hotkeys" tabs: every settings menu in the build, grouped by how it keeps its settings
+(check_menus), and every hotkey with the keys that collide (check_hotkeys). It goes in MO2's right-hand tab row, after Downloads, where it gets the window's full height; if that
 row can't be found it is a panel next to the Claude tab instead.
 
 The list goes out of date when mods or plugins are added, removed or switched on or off; it is checked
@@ -50,7 +50,15 @@ GROUPS = [  # (title, test, tooltip)
 ]
 
 
-class MenusUi:
+class CheckTab:
+    """A tab that shows the result of a check and checks again when the build changed: the Menus and Hotkeys
+    tabs. Subclasses set TITLE, NAME (object names), COLUMNS and WHAT, and draw the result in _draw."""
+
+    TITLE = "Check"
+    NAME = "Check"
+    COLUMNS: list[str] = []
+    WHAT = "the build"
+
     def __init__(self, win: QMainWindow, scan: Callable[[], dict[str, Any]], post: Callable[[Callable[[], None]], None],
                  beside: QDockWidget | None = None) -> None:
         self.win = win
@@ -64,24 +72,24 @@ class MenusUi:
         self.checked_at = ""
 
         body = QWidget()
-        body.setObjectName("mo2mcpMenusPage")
+        body.setObjectName(f"mo2mcp{self.NAME}Page")
         self.body = body
         layout = QVBoxLayout(body)
         layout.setContentsMargins(2, 2, 2, 2)
         top = QHBoxLayout()
         self.button = QPushButton("Check now", body)
-        self.button.setObjectName("mo2mcpMenusCheck")
+        self.button.setObjectName(f"mo2mcp{self.NAME}Check")
         self.button.clicked.connect(self.check)
         self.label = QLabel("Not checked yet.", body)
-        self.label.setObjectName("mo2mcpMenusStatus")
+        self.label.setObjectName(f"mo2mcp{self.NAME}Status")
         self.label.setWordWrap(True)
         top.addWidget(self.button)
         top.addWidget(self.label, 1)
         layout.addLayout(top)
         self.tree = QTreeWidget(body)
-        self.tree.setObjectName("mo2mcpMenusTree")
-        self.tree.setColumnCount(len(COLUMNS))
-        self.tree.setHeaderLabels(COLUMNS)
+        self.tree.setObjectName(f"mo2mcp{self.NAME}Tree")
+        self.tree.setColumnCount(len(self.COLUMNS))
+        self.tree.setHeaderLabels(self.COLUMNS)
         self.tree.setAlternatingRowColors(True)
         self.tree.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)  # smooth, not a row at a time
         self.tree.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
@@ -99,11 +107,11 @@ class MenusUi:
         self.dock: QDockWidget | None = None
         self.tabs = self._find_tabs(win)
         if self.tabs is not None:
-            self.tabs.addTab(body, "Menus")
+            self.tabs.addTab(body, self.TITLE)
             self.tabs.currentChanged.connect(lambda _: self._shown(self.visible()))
         else:
-            self.dock = QDockWidget("Menus", win)
-            self.dock.setObjectName("mo2mcpMenusDock")
+            self.dock = QDockWidget(self.TITLE, win)
+            self.dock.setObjectName(f"mo2mcp{self.NAME}Dock")
             self.dock.setWidget(body)
             self._place(self.dock, beside)
             self.dock.visibilityChanged.connect(self._shown)
@@ -146,7 +154,7 @@ class MenusUi:
             if self.visible():
                 self.timer.start()
         except Exception as e:  # noqa: BLE001 — never let the tab disturb MO2
-            log.error(f"Claude MCP: Menus tab: {e}")
+            log.error(f"Claude MCP: {self.TITLE} tab: {e}")
 
     def _shown(self, visible: bool) -> None:
         if visible and self.stale and not self.running:
@@ -188,61 +196,86 @@ class MenusUi:
                 self.again = False
                 self.check()
         except Exception as e:  # noqa: BLE001
-            log.error(f"Claude MCP: Menus tab not drawn: {e}")
+            log.error(f"Claude MCP: {self.TITLE} tab not drawn: {e}")
 
     def _status(self) -> None:
         if self.running:
-            text = "Checking the menus…"
+            text = f"Checking {self.WHAT}…"
         elif self.error:
             text = f"Check failed: {self.error}"
         elif self.result is None:
             text = "Not checked yet." if not self.stale else "Not checked yet: opens with the tab, or press Check now."
         else:
-            s = self.result.get("summary", {})
-            since = self.result.get("since_last_check", {})
-            text = (f"Checked {self.checked_at}: {s.get('menus', 0)} MCMs, {s.get('other_menus', 0)} other menus")
-            if since.get("new"):
-                text += f", {len(since['new'])} new"
-            if since.get("gone"):
-                text += f", {len(since['gone'])} gone"
-            if s.get("wont_show"):
-                text += f", {s['wont_show']} won't show"
+            text = f"Checked {self.checked_at}: {self._summary(self.result)}"
             if self.stale:
                 text += " · mods changed since: out of date"
         self.label.setText(text)
         self.button.setEnabled(not self.running)
+
+    def _summary(self, result: dict[str, Any]) -> str:
+        return ""
+
+    def _draw(self) -> None:
+        raise NotImplementedError
+
+    def _group(self, title: str, tip: str = "", colour: str = "", expanded: bool = True) -> QTreeWidgetItem:
+        bold = QFont()
+        bold.setBold(True)
+        group = QTreeWidgetItem([title] + [""] * (len(self.COLUMNS) - 1))
+        group.setFont(0, bold)
+        if tip:
+            group.setToolTip(0, tip)
+        if colour:
+            group.setForeground(0, QBrush(QColor(colour)))
+        self.tree.addTopLevelItem(group)
+        group.setExpanded(expanded)
+        return group
+
+    def _fit(self) -> None:
+        for col in range(len(self.COLUMNS) - 1):
+            self.tree.resizeColumnToContents(col)
+
+
+class MenusUi(CheckTab):
+    """Every settings menu in the build (check_menus)."""
+
+    TITLE = "Menus"
+    NAME = "Menus"
+    COLUMNS = COLUMNS
+    WHAT = "the menus"
+
+    def _summary(self, result: dict[str, Any]) -> str:
+        s = result.get("summary", {})
+        since = result.get("since_last_check", {})
+        text = f"{s.get('menus', 0)} MCMs, {s.get('other_menus', 0)} other menus"
+        if since.get("new"):
+            text += f", {len(since['new'])} new"
+        if since.get("gone"):
+            text += f", {len(since['gone'])} gone"
+        if s.get("wont_show"):
+            text += f", {s['wont_show']} won't show"
+        return text
 
     # -- drawing ---------------------------------------------------------------
     def _draw(self) -> None:
         assert self.result is not None
         self.tree.clear()
         items = list(self.result.get("menus", [])) + list(self.result.get("other_menus", []))
-        bold = QFont()
-        bold.setBold(True)
         for title, test, tip in GROUPS:
             mine = [m for m in items if test(m)]
             if not mine:
                 continue
-            group = QTreeWidgetItem([f"{title} ({len(mine)})", "", "", ""])
-            group.setFont(0, bold)
-            group.setToolTip(0, tip)
-            if title == "Won't show":
-                group.setForeground(0, QBrush(QColor(PROBLEM)))
-            self.tree.addTopLevelItem(group)
+            group = self._group(f"{title} ({len(mine)})", tip, PROBLEM if title == "Won't show" else "", expanded=False)
             for m in mine:
                 group.addChild(self._row(m))
             group.setExpanded(True)
         gone = self.result.get("since_last_check", {}).get("gone") or []
         if gone:
-            group = QTreeWidgetItem([f"Gone since the last check ({len(gone)})", "", "", ""])
-            group.setFont(0, bold)
-            group.setForeground(0, QBrush(QColor(QUIET)))
+            group = self._group(f"Gone since the last check ({len(gone)})", colour=QUIET, expanded=False)
             for name in gone:
                 group.addChild(QTreeWidgetItem([name, "", "", ""]))
-            self.tree.addTopLevelItem(group)
             group.setExpanded(True)
-        for col in range(len(COLUMNS) - 1):
-            self.tree.resizeColumnToContents(col)
+        self._fit()
 
     def _row(self, m: dict[str, Any]) -> QTreeWidgetItem:
         name = m.get("name") or m.get("script") or "?"
@@ -280,4 +313,65 @@ class MenusUi:
             child = QTreeWidgetItem([f["file"], f.get("in") or "", "", ""])
             child.setForeground(0, QBrush(QColor(QUIET)))
             row.addChild(child)
+        return row
+
+
+HOTKEY_COLUMNS = ["Key", "Does", "Mod", "Where"]
+CONTEXT_TEXT = {"global": "everywhere", "game": "in game", "menu": "in menus", "photo mode": "in photo mode"}
+
+
+class HotkeysUi(CheckTab):
+    """Every hotkey in the build and the keys that collide (check_hotkeys)."""
+
+    TITLE = "Hotkeys"
+    NAME = "Hotkeys"
+    COLUMNS = HOTKEY_COLUMNS
+    WHAT = "the hotkeys"
+
+    def _summary(self, result: dict[str, Any]) -> str:
+        s = result.get("summary", {})
+        n = s.get("conflicts", 0)
+        return (f"{n} conflict{'' if n == 1 else 's'}, {s.get('mod_hotkeys', 0)} mod hotkeys, "
+                f"{s.get('game_controls', 0)} game keys")
+
+    def _draw(self) -> None:
+        assert self.result is not None
+        self.tree.clear()
+        clashes = self.result.get("conflicts", [])
+        if clashes:
+            group = self._group(f"Conflicts ({len(clashes)})", "The same key (and modifiers) bound in two places that "
+                                "work at the same time.", PROBLEM, expanded=False)
+            for c in clashes:
+                row = QTreeWidgetItem([c["key"], f"{len(c['bindings'])} uses", "", ""])
+                row.setForeground(0, QBrush(QColor(PROBLEM)))
+                for b in c["bindings"]:
+                    row.addChild(self._row(b))
+                group.addChild(row)
+                row.setExpanded(True)
+            group.setExpanded(True)
+        mods = self.result.get("mod_hotkeys", [])
+        group = self._group(f"Mod hotkeys ({len(mods)})", "Keys mods bind: MCM Helper menus, MCM Helper's keybinds and "
+                            "known SKSE plugin settings. Hotkeys set in plain SkyUI menus live in the save.",
+                            expanded=False)
+        for b in mods:
+            group.addChild(self._row(b))
+        group.setExpanded(True)
+        game = self.result.get("game_controls", [])
+        if game:
+            group = self._group(f"Game controls ({len(game)})", "The game's own keys (Gameplay).", expanded=False)
+            for b in game:
+                group.addChild(self._row(b))
+        if self.result.get("not_read"):
+            note = self._group("Not read", self.result["not_read"], QUIET, expanded=False)
+            note.addChild(QTreeWidgetItem([self.result["not_read"], "", "", ""]))
+        self._fit()
+
+    def _row(self, b: dict[str, Any]) -> QTreeWidgetItem:
+        where = CONTEXT_TEXT.get(b.get("context", ""), b.get("context", ""))
+        row = QTreeWidgetItem([b["key"], b["action"], b.get("mod", ""), where])
+        tip = f"From: {b.get('from', '')}" + (f"\n{b['note']}" if b.get("note") else "")
+        for col in range(len(HOTKEY_COLUMNS)):
+            row.setToolTip(col, tip)
+        if b.get("note"):
+            row.setForeground(0, QBrush(QColor(QUIET)))
         return row

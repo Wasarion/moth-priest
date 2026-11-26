@@ -1761,6 +1761,65 @@ def menus_pure():
     st2, _, _ = M.remember(st, {}, "t4", keep_gone=2)
     check("menus: the gone list is capped", len(st2["gone"]) == 2)
 
+def hotkeys_pure():
+    """check_hotkeys: key names, the control map, MCM Helper keymaps, known SKSE settings, conflicts."""
+    from mo2_mcp import hotkeys as H, menus as M
+    check("hotkeys: DirectInput and Windows key codes become the same names; no key and gamepad buttons are none",
+          H.dik_name(0xCF) == "End" == H.vk_name(0x23) and H.dik_name(0x18) == "O" == H.vk_name(0x4F)
+          and H.dik_name(0x101) == "Right Mouse" and H.dik_name(0) is None and H.dik_name(0xFF) is None
+          and H.dik_name(-1) is None and H.dik_name(0x10F) is None and H.vk_name(0x82) == "F19")
+    cm = ("// comment\tline\n\nForward\t\t0x11\t\t0xff\t0xff\t1\t1\t0\t0x801\n"
+          "Hotkey1\t\t0x02,0x4f\t0xff\t0x0004\t0\t0\t0\t0x908\n"
+          "Multi-Screenshot\t0x1d+0xb7,0x9d+0xb7\t0xff\t0xff\t0\t0\t0\n"
+          "Move\t\t0xff\t\t0xff\t0x000b\t0\t0\t0\t0x801\n"
+          "Accept\t\t!0,Activate\t\t!0,Activate\t0x1000\t0\t0\t0\t0x8\n\nMenu Only\t0x30\t0xff\t0xff\t0\t0\t0\n")
+    got = [(b.combo(), b.action) for b in H.control_map(cm, "controlmap.txt")]
+    check("hotkeys: the control map's Gameplay block: alternatives, combos (once for Left and Right Ctrl), unbound "
+          "and !references skipped, later blocks left out",
+          got == [("W", "Forward"), ("1", "Hotkey1"), ("Num 1", "Hotkey1"), ("Ctrl+Print Screen", "Multi-Screenshot")])
+    cfg = {"pages": [{"content": [{"id": "iKey:Main", "type": "keymap", "text": "$Open"},
+                                  {"id": "bOn:Main", "type": "toggle", "text": "On"},
+                                  {"id": "iPad:Main", "type": "keymap", "text": "Pad"}]}]}
+    hb = H.helper_bindings("MyMod", "My Mod", "My Mod", cfg, M.read_ini(b"[Main]\niKey=35\niPad=271\n"),
+                           M.read_ini(b"[Main]\niKey=0x24\n"), {"$open": "Open it"})
+    check("hotkeys: an MCM Helper keymap valued from the user's settings, a gamepad button left out",
+          [(b.key, b.action, b.context, b.source, b.file) for b in hb] ==
+          [("J", "My Mod: Open it", "game", "MCM\\Settings\\MyMod.ini [Main] iKey", "MCM\\Config\\MyMod")])
+    sk = H.helper_bindings("SkyUI_SE", "SkyUI", "MCM Helper", cfg, M.read_ini(b"[Main]\niKey=57\n"), {})
+    check("hotkeys: SkyUI's own keys work in its menus; defaults when the user has none",
+          [(b.key, b.context, b.source) for b in sk] == [("Space", "menu", "MCM\\Config\\SkyUI_SE\\settings.ini [Main] iKey")])
+    check("hotkeys: labels with SkyUI's templates read as shown",
+          H.label_text("$Group {1}", {}) == "Group 1" and H.label_text("{$Group}/{$Ungroup}", {"$group": "Grp"}) == "Grp/Ungroup"
+          and H.label_text("$Open", {"$open": "Open it"}) == "Open it" and H.label_text("Plain", {}) == "Plain")
+    kb = H.helper_keybinds(b'{"keybinds": [{"keycode": 48, "modName": "Mod A", "id": "toggle"}, {"keycode": 0}, "x"]}', "Out")
+    check("hotkeys: MCM Helper's keybinds.json; damaged JSON reads as nothing",
+          [(b.key, b.action) for b in kb] == [("B", "Mod A: toggle")] and H.helper_keybinds(b"{nope", "x") == [])
+    cs = H.KNOWN[0]
+    csb = H.known_bindings(cs, cs.files[0], b'{"Menu": {"ToggleKey": 35, "CSEditorToggleKey": [16, 35], "EffectToggleKey": 130, '
+                                            b'"ScreenshotKey": 0}}', "CS")
+    check("hotkeys: Community Shaders' Windows key codes, a combo as a list, F19 kept but marked off-keyboard by name",
+          [(b.combo(), b.action) for b in csb] == [("End", "Community Shaders: open the menu"),
+                                                    ("F19", "Community Shaders: effects on/off"),
+                                                    ("Shift+End", "Community Shaders: editor")])
+    oar = next(k for k in H.KNOWN if k.name == "Open Animation Replacer")
+    sdt = next(k for k in H.KNOWN if k.name == "SSE Display Tweaks")
+    cl = next(k for k in H.KNOWN if k.name == "Crash Logger")
+    check("hotkeys: modifier flags (OAR), SSE Display Tweaks' ComboKey, Crash Logger's VK combo and its on/off switch",
+          [b.combo() for b in H.known_bindings(oar, oar.files[0], b"[UI]\nuToggleUIKey = 24\nuToggleUIKeyShift = 1\n", "OAR")] == ["Shift+O"]
+          and [b.combo() for b in H.known_bindings(sdt, sdt.files[0], b"[Limiter]\nComboKey=1\nToggleKey=0xD2\n", "SDT")] == ["Shift+Insert"]
+          and [b.combo() for b in H.known_bindings(cl, cl.files[0], b"[Debug]\nEnable Thread Dump Hotkey = true\nThread Dump Hotkey = 17, 16, 123\n", "CL")] == ["Ctrl+Shift+F12"]
+          and H.known_bindings(cl, cl.files[0], b"[Debug]\nEnable Thread Dump Hotkey = false\nThread Dump Hotkey = 17, 16, 123\n", "CL") == [])
+    B = H.Binding
+    found = H.conflicts([B("E", "Activate", "Skyrim", "cm", "game", file="cm"), B("E", "Open", "Mod A", "a.ini k", "game", file="a.ini"),
+                         B("E", "Look", "Mod B", "b.ini k", "menu", file="b.ini"),
+                         B("Space", "Search", "SkyUI", "s1", "menu", file="s"), B("Space", "Focus", "SkyUI", "s2", "menu", file="s"),
+                         B("Page Up", "Launcher", "Risa", "r", "global", file="r"), B("Page Up", "Shop", "Mod C", "c", "menu", file="c"),
+                         B("F19", "x", "CS", "c1", "global", file="c1"), B("F19", "y", "Other", "o", "global", file="o"),
+                         B("O", "Menu", "OAR", "o", "global", ["Shift"], file="o"), B("O", "Other", "Mod D", "d", "game", file="d")])
+    check("hotkeys: conflicts need another place and overlapping contexts; one file's keys, F13-F24 and other modifiers don't count",
+          [(c["key"], sorted(b.mod for b in c["bindings"])) for c in found] ==
+          [("E", ["Mod A", "Skyrim"]), ("Page Up", ["Mod C", "Risa"])])
+
 def client():
     try:
         pure_tests()
@@ -1778,6 +1837,7 @@ def client():
         nexus_pure()
         dumps_pure()
         menus_pure()
+        hotkeys_pure()
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
@@ -1796,7 +1856,7 @@ def client():
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
         nxt_ = next((t_ for t_ in r["result"]["tools"] if t_["name"] == "nexus_files"), {}).get("annotations", {})
         check("nexus_files reaches a website: open world, not read-only", nxt_.get("openWorldHint") is True and nxt_.get("readOnlyHint") is False)
-        check("tools/list has 59 tools", len(names)==59 and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 60 tools", len(names)==60 and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -3995,8 +4055,8 @@ def client():
             check("check_menus: a menu that came back is marked new", not e and news_ == {"Lone"}
                   and r4["since_last_check"]["new"] == ["Lone"] and r4["since_last_check"]["gone"] == [])
             # the Menus tab: built by the plugin, hooked to MO2's change signals
-            check("menus tab: built (as a panel: the test window has no Downloads tab) and hooked to mod, plugin and profile changes",
-                  plug._menus is not None and {k for k, _ in org.ml.hooks} == {"state", "installed", "removed"}
+            check("menus tab: built with the Hotkeys tab (as panels: the test window has no Downloads tab) and hooked to mod, plugin and profile changes",
+                  plug._menus is not None and plug._hotkeys is not None and {k for k, _ in org.ml.hooks} == {"state", "installed", "removed"}
                   and {k for k, _ in org.pl.hooks} == {"state", "refreshed"} and len(org.profile_hooks) >= 1)
             def ui_setup_():
                 from PyQt6.QtWidgets import QMainWindow as QMW_
@@ -4062,7 +4122,68 @@ def client():
             for pn_ in mn_plugins_:
                 org.pl.order.remove(pn_); del org.pl.st[pn_]; del org.plugin_files[pn_]
             org.pl.origin = mn_origin_
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==59)
+        # -- check_hotkeys --
+        hroot_ = os.path.join(tmp, "mods")
+        def hw_(mod, rel, data):
+            p_ = os.path.join(hroot_, mod, *rel.split("/")); os.makedirs(os.path.dirname(p_), exist_ok=True)
+            with open(p_, "wb") as f: f.write(data)
+        hw_("Key Game", "interface/controls/pc/controlmap.txt",
+            b"// header\n\nActivate\t\t0x12\t\t0xff\t0x1000\t1\t1\t1\t0x804\nJournal\t\t0x24\t\t0xff\t0x0010\t1\t1\t1\t0x808\n\nMenu\t0x30\t0xff\t0xff\t0\t0\t0\n")
+        hw_("Key Mod", "mcm/config/keymod/config.json",
+            b'{"displayName": "Key Mod", "pages": [{"content": [{"id": "iUse:Main", "type": "keymap", "text": "Use"}]}]}')
+        hw_("Key Mod", "mcm/config/keymod/settings.ini", b"[Main]\niUse=18\n")
+        hw_("Key Shaders", "skse/plugins/communityshaders/settingsuser.json", b'{"Menu": {"ToggleKey": 36, "EffectToggleKey": 131}}')
+        hw_("Key Risa", "skse/plugins/risaallinonemenu/settings/risaallinonemenu.ini", b"[General]\nHotkeyDIK = 199\nHotkeyCtrl = 0\n")
+        hk_mods_ = ("Key Game", "Key Mod", "Key Shaders", "Key Risa")
+        for n_ in hk_mods_:
+            org.ml.order.append(n_); org.ml.mods[n_] = Mod(n_, os.path.join(hroot_, n_)); org.ml.active.add(n_)
+        custom_ = os.path.join(tmp, "docs", "ControlMap_Custom.txt")
+        try:
+            e,t = call("check_hotkeys"); r = json.loads(t) if not e else {}
+            if e: print(t)
+            cf_ = {c["key"]: sorted(b["mod"] for b in c["bindings"]) for c in r.get("conflicts", [])}
+            check("check_hotkeys: a mod's MCM Helper key on the game's Activate key, and two overlay keys on Home",
+                  not e and cf_ == {"E": ["Key Mod", "Skyrim"], "Home": ["Key Risa", "Key Shaders"]}
+                  and r["summary"] == {"conflicts": 2, "mod_hotkeys": 4, "game_controls": 2} and "game_controls" not in r)
+            f20_ = [b for b in r.get("mod_hotkeys", []) if b["key"] == "F20"]
+            check("check_hotkeys: a key with no key on the keyboard is listed with a note, never a conflict",
+                  len(f20_) == 1 and "normal keyboard" in f20_[0].get("note", "") and "F20" not in cf_)
+            os.makedirs(os.path.dirname(custom_), exist_ok=True)
+            with open(custom_, "w") as f: f.write("Activate\t\t0x21\t\t0xff\t0x1000\t1\t1\t1\t0x804\n")
+            e,t = call("check_hotkeys", {"game_controls": True}); r2 = json.loads(t) if not e else {}
+            check("check_hotkeys: keys remapped in game (ControlMap_Custom.txt) win over the control map; game_controls lists them",
+                  not e and "remapped" in r2.get("game_controls_from", "") and [g["key"] for g in r2.get("game_controls", [])] == ["F"]
+                  and "E" not in {c["key"] for c in r2["conflicts"]})
+            def hk_tab_():
+                from PyQt6.QtWidgets import QMainWindow as QMW_, QTabWidget as QTW_, QWidget as QW_
+                from mo2_mcp.menusui import HotkeysUi as HU_, MenusUi as MU_
+                w_ = QMW_(); tabs_ = QTW_(w_); w_.setCentralWidget(tabs_)
+                pg_ = QW_(); pg_.setObjectName("downloadTab"); tabs_.addTab(pg_, "Downloads")
+                w_.resize(800, 600); w_.show(); app.processEvents()
+                mu2_ = MU_(w_, lambda: {"summary": {}, "menus": [], "other_menus": []}, plug._invoker.post)
+                hu_ = HU_(w_, lambda: plug._tools.check_hotkeys({"game_controls": True}), plug._invoker.post)
+                tabs_.setCurrentIndex(2); app.processEvents()
+                return w_, hu_, [tabs_.tabText(i) for i in range(tabs_.count())]
+            hw2_, hu_, htabs_ = plug._invoker.invoke(hk_tab_, 30)
+            for _ in range(200):
+                if hu_.result is not None and not plug._invoker.invoke(lambda: hu_.running): break
+                time.sleep(0.05)
+            def hk_read_():
+                tops_ = [hu_.tree.topLevelItem(i) for i in range(hu_.tree.topLevelItemCount())]
+                first_ = tops_[0] if tops_ else None
+                kids_ = [(first_.child(i).text(0), first_.child(i).childCount()) for i in range(first_.childCount())] if first_ else []
+                return [x.text(0) for x in tops_], hu_.label.text(), kids_, hu_.tree.objectName()
+            htitles_, hlabel_, hkids_, hname_ = plug._invoker.invoke(hk_read_, 30)
+            check("hotkeys tab: after Menus; conflicts first, each key with its uses under it; then mod hotkeys and game controls",
+                  htabs_ == ["Downloads", "Menus", "Hotkeys"] and hname_ == "mo2mcpHotkeysTree"
+                  and htitles_[:3] == ["Conflicts (1)", "Mod hotkeys (4)", "Game controls (1)"] and hkids_ == [("Home", 2)]
+                  and hlabel_.startswith("Checked") and "1 conflict," in hlabel_)
+            plug._invoker.invoke(lambda: hw2_.close())
+        finally:
+            for n_ in hk_mods_:
+                org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
+            if os.path.exists(custom_): os.remove(custom_)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==60)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

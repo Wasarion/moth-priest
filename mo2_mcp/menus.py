@@ -20,10 +20,11 @@ No MO2 import.
 
 from __future__ import annotations
 
+import collections
 import json
 from typing import Callable, Iterable, Mapping
 
-from . import pex
+from . import bsa, pex, vfs
 
 SKYUI_BASE = "ski_configbase"
 HELPER_BASE = "mcm_configbase"
@@ -83,7 +84,8 @@ def saving(strings: Iterable[str], dlls: set[str]) -> tuple[str, str | None]:
     return ("presets" if FRAMEWORK_DLLS[framework] in dlls else "presets_need"), framework
 
 
-def _text(data: bytes) -> str:
+def decode(data: bytes) -> str:
+    """Text of a settings or translation file: UTF-16 with a BOM or with NULs, else UTF-8, else cp1252."""
     if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return data.decode("utf-16", "replace")
     if len(data) > 1 and b"\x00" in data[:200]:
@@ -99,7 +101,7 @@ def read_ini(data: bytes) -> dict[tuple[str, str], tuple[str, str, str]]:
     comments (; #) are skipped; a later duplicate wins, like the game's own INI reading."""
     out: dict[tuple[str, str], tuple[str, str, str]] = {}
     section = ""
-    for line in _text(data).splitlines():
+    for line in decode(data).splitlines():
         line = line.strip()
         if not line or line[0] in ";#":
             continue
@@ -117,7 +119,7 @@ def read_ini(data: bytes) -> dict[tuple[str, str], tuple[str, str, str]]:
 def read_translations(data: bytes) -> dict[str, str]:
     """An interface translation file (Interface\\Translations\\<name>_english.txt): lower-case "$key" -> text."""
     out: dict[str, str] = {}
-    for line in _text(data).splitlines():
+    for line in decode(data).splitlines():
         if line.startswith("$") and "\t" in line:
             key, text = line.split("\t", 1)
             out[key.strip().lower()] = text.strip()
@@ -131,7 +133,7 @@ def translate(text: str, table: Mapping[str, str]) -> str:
 def read_config(data: bytes) -> dict:
     """An MCM Helper config.json; {} when it can't be read."""
     try:
-        cfg = json.loads(_text(data))
+        cfg = json.loads(decode(data))
     except ValueError:
         return {}
     return cfg if isinstance(cfg, dict) else {}
@@ -219,3 +221,47 @@ def remember(old: dict | None, now: dict[str, str], when: str, keep_gone: int = 
     if len(gone_before) > keep_gone:
         gone_before = dict(sorted(gone_before.items(), key=lambda kv: kv[1].get("gone", ""))[-keep_gone:])
     return {"checked": when, "menus": menus, "gone": gone_before}, new, gone
+
+
+class Files:
+    """The winning copy of files in the virtual Data folder: their bytes, the mod holding each, and the
+    interface translations (shared by check_menus and check_hotkeys)."""
+
+    def __init__(self, inp: vfs.VfsInput, index: vfs.Vfs, origin: dict[str, str] | None = None):
+        self.inp, self.index = inp, index
+        self.origin = origin or {}                     # lower-case plugin name -> its mod, for files in BSAs
+        self.cache: dict[str, dict[str, bsa.BsaEntry]] = {}
+        self.tables: dict[str, dict[str, str]] = {}
+
+    def raw(self, path: str) -> tuple[bytes, vfs.Source] | None:
+        srcs = self.index.files.get(path)
+        if not srcs:
+            return None
+        try:
+            return vfs.read(self.inp, path, srcs[0], self.cache), srcs[0]
+        except (OSError, KeyError, ValueError):
+            return None
+
+    def holder(self, path: str) -> str | None:
+        """The mod that wins the file (for a file in a BSA, the mod of the plugin that loads the BSA)."""
+        srcs = self.index.files.get(path)
+        if not srcs:
+            return None
+        return srcs[0].owner if srcs[0].kind != "bsa" else self.origin.get(srcs[0].owner.lower(), srcs[0].owner)
+
+    def table(self, stem: str) -> Mapping[str, str]:
+        """The translations of one mod's file, falling back to every English translation file: the game
+        loads them all, and a patch plugin often uses the keys of the file of the mod it patches."""
+        stem = stem.lower()
+        if stem not in self.tables:
+            got = self.raw(f"interface\\translations\\{stem}_english.txt")
+            self.tables[stem] = read_translations(got[0]) if got else {}
+        if "*" not in self.tables:
+            self.tables["*"] = {}
+            for path in self.index.files:
+                if path.startswith("interface\\translations\\") and path.endswith("_english.txt"):
+                    got = self.raw(path)
+                    if got:
+                        for k, v in read_translations(got[0]).items():
+                            self.tables["*"].setdefault(k, v)
+        return collections.ChainMap(self.tables[stem], self.tables["*"])

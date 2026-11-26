@@ -29,7 +29,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, archives, assets, backups, bsa, cksession, cksettings, crashlog, dialogs, dumps, facegen, fomod, installs, dds, interface, lol, loot, menus, modcompare, nexus, nif, outputs, papyrus, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
+from . import animations, archives, assets, backups, bsa, hotkeys, cksession, cksettings, crashlog, dialogs, dumps, facegen, fomod, installs, dds, interface, lol, loot, menus, modcompare, nexus, nif, outputs, papyrus, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -903,6 +903,87 @@ class Mo2Tools:
                           "replaces, and whether USSEP's behavior fixes are lost (USSEP patch not ticked). Reads only.")
         return result
 
+    def check_hotkeys(self, args: dict[str, Any]) -> Any:
+        show_game = bool(args.get("game_controls"))
+        inp = self.invoke(self._vfs_input, 60)
+        index = vfs.build(inp)
+
+        def collect() -> tuple[dict[str, str], str]:
+            pl = self.org.pluginList()
+            return ({p.lower(): pl.origin(p) for p in pl.pluginNames()},
+                    self.org.managedGame().documentsDirectory().absolutePath())
+
+        origin, docs = self.invoke(collect, 60)
+        files = menus.Files(inp, index, origin)
+        bindings: list[hotkeys.Binding] = []
+        result: dict[str, Any] = {}
+
+        # the game's own keys: the in-game remap if there is one, else the control map the game loads
+        custom = os.path.join(docs, hotkeys.CUSTOM_CONTROL_MAP)
+        if os.path.isfile(custom):
+            with open(custom, "rb") as f:
+                text = menus.decode(f.read())
+            bindings += hotkeys.control_map(text, f"My Games\\{hotkeys.CUSTOM_CONTROL_MAP}")
+            result["game_controls_from"] = f"{hotkeys.CUSTOM_CONTROL_MAP} (remapped in game)"
+        else:
+            got = files.raw(hotkeys.CONTROL_MAP)
+            if got:
+                bindings += hotkeys.control_map(menus.decode(got[0]), "Interface\\Controls\\PC\\controlmap.txt")
+                result["game_controls_from"] = f"controlmap.txt from {files.holder(hotkeys.CONTROL_MAP)}"
+        game = len(bindings)
+
+        # MCM Helper menus: options of type keymap
+        for path in sorted(index.files):
+            parts = path.split("\\")
+            if len(parts) != 4 or parts[:2] != ["mcm", "config"] or parts[3] != "config.json":
+                continue
+            ident = parts[2]
+            got = files.raw(path)
+            cfg = menus.read_config(got[0]) if got else {}
+            if not hotkeys.helper_keymaps(cfg):
+                continue
+            tr = files.table(ident)
+            name = cfg.get("displayName") or cfg.get("modName") or ident
+            name = menus.translate(name, tr) if isinstance(name, str) else ident
+            defaults = files.raw(f"mcm\\config\\{ident}\\settings.ini")
+            user = files.raw(f"mcm\\settings\\{ident}.ini")
+            bindings += hotkeys.helper_bindings(ident, name, files.holder(path) or "?", cfg,
+                                                menus.read_ini(defaults[0]) if defaults else {},
+                                                menus.read_ini(user[0]) if user else {}, tr)
+        got = files.raw("mcm\\settings\\keybinds.json")
+        if got:
+            bindings += hotkeys.helper_keybinds(got[0], files.holder("mcm\\settings\\keybinds.json") or "?")
+
+        # SKSE plugins whose settings files are known
+        for spec in hotkeys.KNOWN:
+            path = next((p for p in spec.files if p in index.files), None)
+            got = files.raw(path) if path else None
+            if path and got:
+                bindings += hotkeys.known_bindings(spec, path, got[0], files.holder(path) or "?")
+
+        def shown(b: hotkeys.Binding) -> dict[str, Any]:
+            d: dict[str, Any] = {"key": b.combo(), "action": b.action, "mod": b.mod, "context": b.context, "from": b.source}
+            if b.key in hotkeys.NO_KEY:
+                d["note"] = "no such key on a normal keyboard (Risa's All In One Menu moves the keys of menus it opens there)"
+            return d
+
+        clashes = hotkeys.conflicts(bindings)
+        mods_ = [b for b in bindings if b.mod != "Skyrim"]
+        result["summary"] = {"conflicts": len(clashes), "mod_hotkeys": len(mods_), "game_controls": game}
+        result["conflicts"] = [{"key": c["key"], "bindings": [shown(b) for b in c["bindings"]]} for c in clashes]
+        result["mod_hotkeys"] = [shown(b) for b in sorted(mods_, key=lambda b: (b.combo().lower(), b.mod.lower()))]
+        if show_game:
+            result["game_controls"] = [shown(b) for b in bindings[:game]]
+        result["not_read"] = ("Hotkeys set in plain SkyUI menus (no MCM Helper) live in the save, and SKSE plugins not "
+                              "in the known list (" + ", ".join(k.name for k in hotkeys.KNOWN) + ") are not read.")
+        result["note"] = ("Every hotkey from the game's control map (Gameplay keys), MCM Helper menus (keymap options, "
+                          "keybinds.json) and known SKSE plugin settings, by key name (DirectInput and Windows key codes "
+                          "are both turned into names). conflicts: the same key and modifiers from different places in "
+                          "overlapping contexts - global (overlay and tool keys, work everywhere), game, menu (SkyUI's "
+                          "inventory keys), photo mode. F13-F24 have no key on a keyboard and never conflict. "
+                          "game_controls=true lists the game's keys too. Reads only.")
+        return result
+
     def check_menus(self, args: dict[str, Any]) -> Any:
         want_settings = args.get("settings") is not False
         remember = args.get("remember") is not False
@@ -952,17 +1033,9 @@ class Mo2Tools:
                     except (OSError, ValueError):
                         pass
 
-        cache: dict[str, dict[str, bsa.BsaEntry]] = {}
+        files = menus.Files(inp, index, origin)
+        raw, holder, table = files.raw, files.holder, files.table
         scripts_read: dict[str, pex.Script | None] = {}
-
-        def raw(path: str) -> tuple[bytes, vfs.Source] | None:
-            srcs = index.files.get(path)
-            if not srcs:
-                return None
-            try:
-                return vfs.read(inp, path, srcs[0], cache), srcs[0]
-            except (OSError, KeyError, ValueError):
-                return None
 
         def load(name: str) -> pex.Script | None:
             if name not in scripts_read:
@@ -980,31 +1053,6 @@ class Mo2Tools:
                 except ValueError:
                     scripts_read[name] = None
             return scripts_read[name]
-
-        tables: dict[str, dict[str, str]] = {}
-
-        def table(stem: str) -> Mapping[str, str]:
-            """The translations of one mod's file, falling back to every English translation file: the game
-            loads them all, and a patch plugin often uses the keys of the file of the mod it patches."""
-            stem = stem.lower()
-            if stem not in tables:
-                got = raw(f"interface\\translations\\{stem}_english.txt")
-                tables[stem] = menus.read_translations(got[0]) if got else {}
-            if "*" not in tables:
-                tables["*"] = {}
-                for path in index.files:
-                    if path.startswith("interface\\translations\\") and path.endswith("_english.txt"):
-                        got = raw(path)
-                        if got:
-                            for k, v in menus.read_translations(got[0]).items():
-                                tables["*"].setdefault(k, v)
-            return collections.ChainMap(tables[stem], tables["*"])
-
-        def holder(path: str) -> str | None:
-            srcs = index.files.get(path)
-            if not srcs:
-                return None
-            return srcs[0].owner if srcs[0].kind != "bsa" else origin.get(srcs[0].owner.lower(), srcs[0].owner)
 
         dlls = {p.rsplit("\\", 1)[-1] for p in index.files if p.startswith("skse\\plugins\\") and p.endswith(".dll")
                 and p.count("\\") == 2}
@@ -4378,6 +4426,14 @@ class Mo2Tools:
                  "that more than one mod provides. Filters (menus only): mod, path (* glob). Reads only.",
                  {"mod": s, "path": s, "max_groups": {"type": "integer"}, "examples": {"type": "integer"}},
                  self.check_interface, main_thread=False, timeout=600),
+            Tool("check_hotkeys", "Every hotkey in the build and where two collide: the game's own keys (its control map, "
+                 "or ControlMap_Custom.txt when keys were remapped in game), keys of MCM Helper menus, MCM Helper's "
+                 "keybinds.json and known SKSE plugin settings (Community Shaders, Improved Camera, OAR, SSE Display "
+                 "Tweaks, Risa's All In One Menu, Crash Logger), by key name with modifiers. conflicts: same key in "
+                 "overlapping contexts (global, game, menu, photo mode). game_controls=true also lists the game's keys. "
+                 "Hotkeys of plain SkyUI menus live in the save and are not read. Reads only.",
+                 {"game_controls": {"type": "boolean"}},
+                 self.check_hotkeys, main_thread=False, timeout=300),
             Tool("check_menus", "Every settings menu in the build and how it keeps its settings: MCMs by name as shown in "
                  "game, with the mod, plugin and quest - MCM Helper menus (saved to MCM\\Settings\\<id>.ini for every "
                  "new character; with the values changed from the menu's defaults), plain SkyUI menus that can save "

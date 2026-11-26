@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.42.0
+
+- New tool **`check_hotkeys`** (60 tools): every hotkey in the build and where two collide.
+  - The game's own keys: the Gameplay block of its control map, or `ControlMap_Custom.txt` in My Games when keys were remapped in game.
+  - MCM Helper menus: options of type `keymap` in `config.json`, valued from the user's `MCM\Settings\<menu>.ini`, else the menu's defaults; MCM Helper's `keybinds.json`.
+  - Known SKSE plugin settings: Community Shaders, Improved Camera, Open Animation Replacer, SSE Display Tweaks, Risa's All In One Menu, Crash Logger, with their modifier settings.
+  - DirectInput and Windows key codes both become key names, so keys compare across mods. Gamepad buttons are left out; F13-F24 (no key on a keyboard; Risa's menu moves the keys of menus it opens there) never count as a conflict.
+  - A conflict is the same key and modifiers from two different files in overlapping contexts: global (overlay and tool keys), game, menu (SkyUI's inventory keys) or photo mode. Keys from one file never conflict with each other.
+  - Hotkeys of plain SkyUI menus live in the save and are not read; the result says so.
+- New **Hotkeys** tab after the Menus tab: conflicts first, each key with its uses under it, then the mod hotkeys and the game's controls. It checks again when the build changes, like the Menus tab.
+- The Menus and Hotkeys tabs share one base class (`CheckTab`); `menus.Files` reads the winning files for both tools.
+
 ## 0.41.1
 
 - The **Menus** tab now sits in MO2's right-hand tab row, after Downloads, so it gets the window's full height (it was a small panel at the bottom). It is found by MO2's own name for the Downloads page (`downloadTab`); if that isn't there, it is a panel next to the Claude tab as before.
