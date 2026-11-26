@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.44.0
+
+- **`read_crash_log` names known crash patterns** (`known_patterns`): mesh, FaceGen head, texture, animation/behavior, NPC pathing/navmesh, NVIDIA or AMD graphics driver, Community Shaders, crash during a loading screen, memory nearly full (RAM or video memory 90 % or more), stack overflow, the quest journal. Each match says what it means, what to try and which tools help, and is **strong** or a **hint**.
+  - Signs only count in the parts of a log that describe the crash: the exception line and its analysis, the probable call stack ([P] frames), the relevant objects and the game state. They never count in the module, SKSE plugin or plugin lists, which every log has.
+  - A match is strong with enough signs, with a sign in the exception line, or with a sign in the first three probable frames.
+  - Patterns may also name Address Library IDs, which Crash Logger prints after each game frame and which stay the same across 1.6/1.7 game versions (raw offsets don't).
+- The list is data, `crash_patterns.json` next to the plugin, so new patterns need no code. Many signs and much advice come from Phostwood's Skyrim Crash Log Analyzer (GPL-3.0), without its version-specific offsets; credited in the module, the file and the README.
+- New module `crashpatterns.py`.
+
 ## 0.43.0
 
 - **`check_menus` reads the values plain SkyUI menus keep in the save.** For each such menu it adds `save_changed`: the values in the newest save of the profile that differ from the script's starting values (`setting`, `type`, `value`, `default`). This is the checklist for a new character.

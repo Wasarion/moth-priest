@@ -1,0 +1,135 @@
+{
+  "about": "Known crash patterns for read_crash_log (crashpatterns.py says how they are matched). Each pattern: id, title; signs (text, any case) and where they count (exception, probable, objects, state; default all four); ids (Address Library IDs of game frames); memory (ram / vram per cent used); min (signs needed, default 1); strong (signs for a strong match, default 2; a sign in the exception line is always strong); explain, try, tools. Many signs and much of the advice come from Phostwood's Skyrim Crash Log Analyzer (GPL-3.0); add your own at the end.",
+  "patterns": [
+    {
+      "id": "mesh",
+      "title": "A mesh (.nif) is involved",
+      "signs": [".nif", "bstrishape", "bsdynamictrishape", "bssubindextrishape", "bsmultiindextrishape", "bslodtrishape",
+                "bsfadenode", "bsmultiboundnode", "bhkcollisionobject", "bhkcompressedmeshshape", "nitrishape",
+                "nitristrips", "niskininstance", "nigeometry"],
+      "where": ["exception", "probable", "objects"],
+      "strong": 3,
+      "explain": "Mesh objects sit where the game crashed: often a damaged mesh, an Oldrim (LE) mesh that was never converted, or a mesh whose parts (textures, skeleton nodes) are missing.",
+      "try": ["Look at the .nif files named under POSSIBLE RELEVANT OBJECTS; the same mesh in two crash logs points straight at it.",
+              "Check that mesh with inspect_nif (format SE or LE, textures missing) and see which mod wins it with file_winner.",
+              "Re-download and reinstall that mod; an LE mesh needs converting (Cathedral Assets Optimizer)."],
+      "tools": ["inspect_nif", "file_winner", "missing_assets"]
+    },
+    {
+      "id": "facegen",
+      "title": "An NPC's face (FaceGen head) is involved",
+      "signs": ["facegendata", "facegeom", "facetint", "bsfacegennimorph", "bsfacegenmorphdata"],
+      "where": ["objects", "probable"],
+      "explain": "An NPC's pre-built head mesh is in the crash. A head built for another version of the NPC (another mod's appearance wins in game) can crash, not only show a dark face.",
+      "try": ["Run check_facegen and look for head_mismatch on the NPC named in the relevant objects.",
+              "Rebuild the head in the Creation Kit (Ctrl+F4) for the plugin that wins the NPC, or adjust the load order so the head's mod wins."],
+      "tools": ["check_facegen"]
+    },
+    {
+      "id": "texture",
+      "title": "A texture (.dds) is involved",
+      "signs": [".dds", "nisourcetexture", "bsshadertextureset", "compressedarchivestream"],
+      "where": ["exception", "probable", "objects"],
+      "explain": "Texture objects sit where the game crashed: a damaged or wrongly formatted texture, or too many large textures for the video memory.",
+      "try": ["Look at the .dds files named under POSSIBLE RELEVANT OBJECTS; the same file in two crash logs points to it.",
+              "check_textures flags textures in odd formats or sizes; re-download the mod that provides a suspect file."],
+      "tools": ["check_textures", "file_winner"]
+    },
+    {
+      "id": "animation",
+      "title": "Animations or behavior graphs are involved",
+      "signs": [".hkx", ".hkb", "hkbbehaviorgraph", "hkbclipgenerator", "hkbcharacter", "hkbstatemachine",
+                "hkbvariablebindingset", "bshkbanimationgraph", "bsanimationgraphmanager", "ahkpcharacterrigidbody",
+                "bhkcharrigidbodycontroller", "openanimationreplacer.dll"],
+      "where": ["exception", "probable", "objects"],
+      "explain": "Animation objects sit where the game crashed: often behavior files that don't match the installed animation mods (Pandora not rerun after a change), a broken animation file, or an OAR condition that fails.",
+      "try": ["Rerun Pandora after any change to animation mods, then check Pandora Output's Engine.log.",
+              "check_animations finds LE (32-bit) animation files, which crash SE, and broken OAR configs."],
+      "tools": ["check_animations", "read_log"]
+    },
+    {
+      "id": "pathing",
+      "title": "NPC pathing or a navmesh is involved",
+      "signs": ["ainavigation", "bspathbuilder", "bsprecomputednavmeshinfosearch", "combatnavmeshsearcht",
+                "movementcontrollernpc", "movementpathmanagerarbiter", "navmeshinfoarea", "navmeshinfomap",
+                "navmeshobstaclemanager", "pathingcell", "pathingdoor", "pathinglockdata", "pathingrequest",
+                "pathingtaskdata", "bgsprocedurefollowexecstate"],
+      "where": ["exception", "probable", "objects"],
+      "explain": "The crash happened while an NPC or follower worked out a path: usually a navmesh a mod deleted or broke in the area, sometimes a mount or follower stuck between cells.",
+      "try": ["Note the cell in GAME STATE; LOOT's deleted-navmesh warnings and record_conflicts on NAVM records name the mods that touch it.",
+              "If it repeats in one place, test there on a throwaway save (coc to the cell) with a suspect mod off."],
+      "tools": ["record_conflicts", "loot_sort"]
+    },
+    {
+      "id": "nvidia-driver",
+      "title": "The NVIDIA graphics driver is in the crash",
+      "signs": ["nvwgf2umx.dll", "nvwgf2um.dll", "nvlddmkm.sys", "nvapi64.dll", "nvgpucomp64.dll"],
+      "where": ["exception", "probable"],
+      "explain": "The driver itself crashed or was handed bad data. Updating or cleanly reinstalling the driver often helps; an overclock or overheating card can do the same.",
+      "try": ["Update the NVIDIA driver (a clean install, e.g. with DDU, if it keeps happening).",
+              "Put an overclocked card back to stock speeds; check temperatures.",
+              "If a graphics mod (Community Shaders) sits next to the driver in the stack, check it too."],
+      "tools": ["check_community_shaders"]
+    },
+    {
+      "id": "amd-driver",
+      "title": "The AMD graphics driver is in the crash",
+      "signs": ["amdxx64.dll", "amdxc64.dll", "atidxx64.dll", "atikmdag.sys", "atikmpag.sys", "amd_ags_x64.dll"],
+      "where": ["exception", "probable"],
+      "explain": "The driver itself crashed or was handed bad data. Updating or cleanly reinstalling the driver often helps; an overclock or overheating card can do the same.",
+      "try": ["Update the AMD driver (a clean install if it keeps happening).",
+              "Put an overclocked card back to stock speeds; check temperatures."],
+      "tools": ["check_community_shaders"]
+    },
+    {
+      "id": "community-shaders",
+      "title": "Community Shaders is in the crash",
+      "signs": ["communityshaders.dll"],
+      "where": ["exception", "probable"],
+      "explain": "Community Shaders' code was running when the game crashed. The source file in its call stack lines names the feature (e.g. LightLimitFix.cpp, LinearLighting.cpp, TerrainBlending.cpp).",
+      "try": ["check_community_shaders: the core and feature versions, features that failed to load and warnings in CommunityShaders.log.",
+              "Turn the named feature off in Community Shaders' menu and test the same spot; report it to Community Shaders with the log if it is the cause."],
+      "tools": ["check_community_shaders"]
+    },
+    {
+      "id": "loading",
+      "title": "The crash happened during a loading screen",
+      "signs": ["loading menu"],
+      "where": ["state"],
+      "strong": 99,
+      "explain": "The game crashed while a save or cell was loading. The objects in the log then usually point at something in the cell being loaded (a mesh, texture or placed object).",
+      "try": ["Note the cell in GAME STATE and the files under POSSIBLE RELEVANT OBJECTS.",
+              "On a throwaway save, coc to that cell to see whether it crashes every time."]
+    },
+    {
+      "id": "memory",
+      "title": "Memory was nearly full",
+      "memory": {"ram": 90, "vram": 90},
+      "explain": "Physical memory (RAM) or video memory was over 90 % used when the game crashed. Full memory can be the cause, or a result of another problem (a leak, too many large textures).",
+      "try": ["Close other programs while playing; check the Windows page file (a fixed, large size is common for heavy mod lists).",
+              "Use lower-resolution texture options for the largest texture mods; check_textures lists the biggest users of video memory.",
+              "Watch Task Manager's committed memory over time to tell a leak from a full scene."],
+      "tools": ["check_textures"]
+    },
+    {
+      "id": "stack-overflow",
+      "title": "Stack overflow",
+      "signs": ["exception_stack_overflow"],
+      "where": ["exception"],
+      "explain": "Code called itself (or a chain of functions) without end until the thread's stack ran out. The DLLs in the top probable frames are the usual suspects; Windows often writes a crash dump when Crash Logger can't finish its log.",
+      "try": ["Look at the first non-game DLLs in the probable call stack (read_crash_log's suspects).",
+              "If the log is short or missing, read the Windows crash dump with read_crash_dump."],
+      "tools": ["read_crash_dump"]
+    },
+    {
+      "id": "journal",
+      "title": "The quest journal (SkyUI) is involved",
+      "signs": ["quest_journal.swf", "journal_systemtab", "journalmenu"],
+      "where": ["exception", "probable", "objects"],
+      "explain": "The crash happened in the journal or system menu, where SkyUI and mods that change that menu meet (e.g. Stay At The System Page NG).",
+      "try": ["check_interface: which mod wins Quest_Journal.swf and whether a SkyUI menu was overwritten by a non-SkyUI copy.",
+              "Test with mods that change the journal or system page switched off."],
+      "tools": ["check_interface"]
+    }
+  ]
+}

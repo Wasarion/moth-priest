@@ -1429,7 +1429,7 @@ def activity_pure():
     a = Activity()
     check("light: grey before any call", a.light() == ("grey", "Claude: not connected yet"))
     i = a.start("set_mods_enabled", {"names": ["A", "B", "C"], "enabled": True})
-    col, txt = a.light(now=a.recent()[0].started + 2)
+    col, txt = a.light(now=a.recent()[0].started + 2.5)  # 2.5, not 2: (started + 2) - started can round to 1.999...
     check("light: blue while a call runs, with its tool and seconds",
           col == "blue" and "working – set_mods_enabled (2 s)" in txt)
     a.finish(i, True, {"changed": 3, "_backup": "2026-11-24 183000 set_mods_enabled"})
@@ -1848,6 +1848,52 @@ def save_values_pure():
     check("save values: option-ID names", M.is_option_id("_active_B", 256) and M.is_option_id("bid_bAllow", 3)
           and M.is_option_id("keyID", 4) and not M.is_option_id("dodgekey", 56) and not M.is_option_id("_active_B", True))
 
+def crash_patterns_pure():
+    """read_crash_log's known crash patterns (crashpatterns.py and the shipped crash_patterns.json)."""
+    from mo2_mcp import crashpatterns as C
+    log = ('CRASH TIME: x\nUnhandled exception "EXCEPTION_ACCESS_VIOLATION" at 0x1 SkyrimSE.exe+1\tmov\n'
+           'ACCESS VIOLATION ANALYSIS:\n\tBase Register: rbx = 0x0\n\n'
+           'POSSIBLE RELEVANT OBJECTS:\n\tRSP+90: (BSTriShape*) "Rock" ("rocks\\\\rock01.nif")\n\n'
+           'SYSTEM SPECS:\n\tPHYSICAL MEMORY: 30.00 GB/31.94 GB\n\tGPU MEMORY: 4.15/10.02 GB\n\n'
+           'CALL STACK ([P]robable / [S]tack scan):\n'
+           '\t[ 0][P] 0x1   SkyrimSE.exe+155757A -> 107527+0x4EA\tmulss\n'
+           '\t[ 1][P] 0x2   Foo.dll+12\tnop\n\t[ 2][P] 0x3   Bar.dll+1\n\t[ 3][P] 0x4   Late.dll+1\n'
+           '\t[ 4][S] 0x5   Scanned.dll+1\n\n'
+           'GAME STATE:\n\tOpen menus: Loading Menu, HUD Menu\n\n'
+           'MODULES:\n\tnvwgf2umx.dll 0x1\nPLUGINS:\n\t[ 0] Skyrim.esm\n')
+    p = C.parts(log)
+    check("crash patterns: the log's parts - exception (with its analysis), [P] frames only, the top frames, objects, game state, "
+          "Address Library IDs and memory use; module and plugin lists left out",
+          "exception_access_violation" in p.exception and "base register" in p.exception and "scanned.dll" not in p.probable
+          and "late.dll" in p.probable and "late.dll" not in p.top and "bar.dll" in p.top and "rock01.nif" in p.objects
+          and "loading menu" in p.state and p.ids == ["107527"] and p.memory == {"ram": 93.9, "vram": 41.4}
+          and "nvwgf2umx" not in (p.exception + p.probable + p.objects + p.state))
+    pats = [{"id": "a", "title": "In the top frames", "signs": ["bar.dll"], "where": ["probable"]},
+            {"id": "b", "title": "Lower frame only", "signs": ["late.dll"], "where": ["probable"]},
+            {"id": "c", "title": "Driver in modules (never)", "signs": ["nvwgf2umx.dll"]},
+            {"id": "d", "title": "Needs two", "signs": [".nif", "bstrishape", "ninode"], "min": 2, "strong": 3},
+            {"id": "e", "title": "By ID", "ids": [107527, "999"]},
+            {"id": "f", "title": "Memory", "memory": {"ram": 90, "vram": 90}},
+            {"id": "g", "title": "Exception", "signs": ["exception_access_violation"], "where": ["exception"]},
+            {"id": "h", "title": "Wrong place", "signs": ["rock01.nif"], "where": ["state"]}]
+    got = {m["id"]: (m["strength"], m["found"]) for m in C.match(p, pats)}
+    check("crash patterns: a sign in the top frames or the exception is strong, lower frames a hint; module lists, "
+          "too few signs and other parts don't match; IDs and memory count",
+          got == {"a": ("strong", ["probable (top frames): bar.dll"]), "b": ("hint", ["probable: late.dll"]),
+                  "d": ("hint", ["objects: .nif", "objects: bstrishape"]), "e": ("hint", ["probable: Address Library ID 107527"]),
+                  "f": ("hint", ["memory: RAM 93.9 % used"]), "g": ("strong", ["exception: exception_access_violation"])})
+    check("crash patterns: a pattern file that isn't a list of patterns is a ValueError",
+          raises(ValueError, C.load, b'{"patterns": [{"title": "no id"}]}') and raises(ValueError, C.load, b"nope")
+          and len(C.load(b'[{"id": "x", "title": "X"}]')) == 1)
+    with open(os.path.join(os.path.dirname(C.__file__), C.FILE), "rb") as f:
+        shipped = C.load(f.read())
+    check("crash patterns: the shipped list loads, ids are unique, every pattern has signs, IDs or a memory rule, "
+          "and only known places",
+          len(shipped) >= 10 and len({x["id"] for x in shipped}) == len(shipped)
+          and all(x.get("signs") or x.get("ids") or x.get("memory") for x in shipped)
+          and all(set(x.get("where", C.WHERE)) <= set(C.WHERE) for x in shipped)
+          and all(x.get("explain") and x.get("try") for x in shipped))
+
 def client():
     try:
         pure_tests()
@@ -1867,6 +1913,7 @@ def client():
         menus_pure()
         hotkeys_pure()
         save_values_pure()
+        crash_patterns_pure()
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
@@ -3030,8 +3077,21 @@ def client():
                                             "CommunityShaders.dll appears 2 times in the probable call stack"]
               and r["other_crash_logs"]==[{"file":"crash-2026-11-20-10-00-00.log","exception":"EXCEPTION_STACK_OVERFLOW",
                                            "in_module":"SkyrimSE.exe","first_mod_dll":None}])
+        kp_ = {k["id"]: k["strength"] for k in r.get("known_patterns", [])}
+        check("read_crash_log: known crash patterns - Community Shaders in the top frames (strong), a mesh (hint)",
+              kp_ == {"community-shaders": "strong", "mesh": "hint"} and r["known_patterns"][0]["id"] == "community-shaders"
+              and r["known_patterns"][0]["tools"] == ["check_community_shaders"])
         e,t = call("read_crash_log", {"file":"crash-2026-11-20-10-00-00.log"}); r=json.loads(t)
-        check("read_crash_log by file name", not e and r["exception"]=="EXCEPTION_STACK_OVERFLOW" and r["suspects"]==[])
+        check("read_crash_log by file name", not e and r["exception"]=="EXCEPTION_STACK_OVERFLOW" and r["suspects"]==[]
+              and [k["id"] for k in r.get("known_patterns", [])] == ["stack-overflow"])
+        import mo2_mcp.crashpatterns as CPM_
+        real_file_ = CPM_.FILE; CPM_.FILE = "no_such_patterns.json"
+        try:
+            e,t = call("read_crash_log"); r=json.loads(t)
+        finally:
+            CPM_.FILE = real_file_
+        check("read_crash_log: a missing pattern file is reported, the rest still answers",
+              not e and "no_such_patterns.json" in r.get("known_patterns_error", "") and r.get("suspects"))
         # -- crash dumps --
         from fixtures import make_minidump
         cd_ = os.path.join(tmp, "CrashDumps")

@@ -29,7 +29,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, archives, assets, backups, bsa, hotkeys, cksession, cksettings, crashlog, dialogs, dumps, facegen, fomod, installs, dds, interface, lol, loot, menus, modcompare, nexus, nif, outputs, papyrus, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
+from . import animations, archives, assets, backups, bsa, hotkeys, cksession, cksettings, crashlog, crashpatterns, dialogs, dumps, facegen, fomod, installs, dds, interface, lol, loot, menus, modcompare, nexus, nif, outputs, papyrus, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -2588,6 +2588,18 @@ class Mo2Tools:
             ) if n),
         }
 
+    @staticmethod
+    def _crash_patterns(text: str) -> list[dict[str, Any]] | str:
+        """The known crash patterns (crash_patterns.json next to the plugin) a crash log shows, or why the
+        pattern file couldn't be read."""
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), crashpatterns.FILE)
+        try:
+            with open(path, "rb") as f:
+                patterns = crashpatterns.load(f.read())
+        except (OSError, ValueError) as e:
+            return f"{crashpatterns.FILE}: {e}"
+        return crashpatterns.match(crashpatterns.parts(text), patterns)
+
     def read_crash_log(self, args: dict[str, Any]) -> Any:
         game = self.org.managedGame()
         folder = os.path.join(game.documentsDirectory().absolutePath(), "SKSE")
@@ -2617,6 +2629,8 @@ class Mo2Tools:
                 return crashlog.parse(f.read())
 
         crash = load(name)
+        with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as f:
+            patterns_found = self._crash_patterns(f.read())
         dll_mod: dict[str, str | None] = {}
 
         def mod_of_dll(module: str) -> str | None:
@@ -2693,6 +2707,10 @@ class Mo2Tools:
         }
         if crash.role:
             result["thread_role"] = crash.role
+        if isinstance(patterns_found, str):
+            result["known_patterns_error"] = patterns_found
+        elif patterns_found:
+            result["known_patterns"] = patterns_found
         result["suspects"] = sorted(suspects.values(), key=lambda e: -e["score"])[:10]
         result["probable_call_stack"] = stack
         if crash.objects:
@@ -4567,7 +4585,10 @@ class Mo2Tools:
                  {"problems_only": b}, self.check_community_shaders),
             Tool("read_crash_log", "Read the newest Crash Logger crash log (or 'file'): the exception, the probable call "
                  "stack with each DLL mapped to the mod that provides it, plugins and meshes/textures named in the "
-                 "relevant objects mapped to their mods, a short ranked list of suspect mods, and the older crash "
+                 "relevant objects mapped to their mods, a short ranked list of suspect mods, known crash patterns "
+                 "the log shows (mesh, FaceGen, texture, animation, pathing, graphics driver, Community Shaders, "
+                 "loading screen, memory nearly full, stack overflow, journal; strong or hint, with what to try and "
+                 "which tools help; the list is crash_patterns.json next to the plugin), and the older crash "
                  "logs with their first mod DLL to see whether a crash repeats. Reads files only.",
                  {"file": s}, self.read_crash_log),
             Tool("read_crash_dump", "Read the newest Windows crash dump (.dmp) of the game or the Creation Kit (or 'file'): "
