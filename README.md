@@ -26,7 +26,7 @@ The assistant reads and changes MO2 through MO2's own plugin interface, so every
 
 No extra software is needed: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows.
 
-> Status: v0.41.0, a personal learning project. Every tool, including FOMOD installs, the automatic backup before changes and the status light, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. The Creation Kit tools (`check_seq`, `make_seq`, the `creationkit` log, `ck_settings`, `set_ck_setting`, `compile_papyrus`, `ck_changes`, `check_facegen`) ran live on 25 Nov 2026; `make_seq` and `set_ck_setting` as dry runs only. `check_menus` and the Menus tab are tested on made-up mods, and the menu finding ran read-only against a real Step build (32 MCMs, 5 other menus, 9 s, every name as shown in game); the tab itself has not yet run inside a live MO2. Feedback and pull requests welcome.
+> Status: v0.41.1, a personal learning project. Every tool, including FOMOD installs, the automatic backup before changes and the status light, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. The Creation Kit tools (`check_seq`, `make_seq`, the `creationkit` log, `ck_settings`, `set_ck_setting`, `compile_papyrus`, `ck_changes`, `check_facegen`) ran live on 25 Nov 2026; `make_seq` and `set_ck_setting` as dry runs only. `check_menus` and the Menus tab are tested on made-up mods, and the menu finding ran read-only against a real Step build (32 MCMs, 5 other menus, 9 s, every name as shown in game); the tab itself has not yet run inside a live MO2. Feedback and pull requests welcome.
 
 ## How it works
 
@@ -54,7 +54,7 @@ Click it to show or hide the **Claude** tab next to MO2's Log tab: one line per 
 
 ### Menus tab
 
-A **Menus** tab sits next to the Claude tab: every settings menu in your build (`check_menus`), grouped by how it keeps its settings:
+A **Menus** tab sits in MO2's right-hand tab row, after Downloads (or, if that row isn't found, next to the Claude tab): every settings menu in your build (`check_menus`), grouped by how it keeps its settings:
 
 | Group | Means |
 |---|---|

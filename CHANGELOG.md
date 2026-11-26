@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.41.1
+
+- The **Menus** tab now sits in MO2's right-hand tab row, after Downloads, so it gets the window's full height (it was a small panel at the bottom). It is found by MO2's own name for the Downloads page (`downloadTab`); if that isn't there, it is a panel next to the Claude tab as before.
+- The list scrolls smoothly, pixel by pixel, instead of a row at a time; the status line wraps.
+- It checks the menus when you switch to the tab, if they're out of date.
+
 ## 0.41.0
 
 - New tool **`check_menus`** (59 tools): every settings menu in the build and how it keeps its settings.

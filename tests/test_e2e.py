@@ -3995,7 +3995,7 @@ def client():
             check("check_menus: a menu that came back is marked new", not e and news_ == {"Lone"}
                   and r4["since_last_check"]["new"] == ["Lone"] and r4["since_last_check"]["gone"] == [])
             # the Menus tab: built by the plugin, hooked to MO2's change signals
-            check("menus tab: built next to the Claude tab and hooked to mod, plugin and profile changes",
+            check("menus tab: built (as a panel: the test window has no Downloads tab) and hooked to mod, plugin and profile changes",
                   plug._menus is not None and {k for k, _ in org.ml.hooks} == {"state", "installed", "removed"}
                   and {k for k, _ in org.pl.hooks} == {"state", "refreshed"} and len(org.profile_hooks) >= 1)
             def ui_setup_():
@@ -4033,6 +4033,28 @@ def client():
                 if not plug._invoker.invoke(lambda: mu2_.running): break
                 time.sleep(0.05)
             check("menus tab: a failing check is shown in the tab", "Check failed: no build" in plug._invoker.invoke(lambda: mu2_.label.text()))
+            def tab_ui_():
+                from PyQt6.QtWidgets import QMainWindow as QMW_, QTabWidget as QTW_, QWidget as QW_
+                from mo2_mcp.menusui import MenusUi as MU_
+                w_ = QMW_(); tabs_ = QTW_(w_); w_.setCentralWidget(tabs_)
+                for name_, obj_ in (("Plugins", "espTab"), ("Downloads", "downloadTab")):
+                    pg_ = QW_(); pg_.setObjectName(obj_); tabs_.addTab(pg_, name_)
+                w_.resize(800, 600); w_.show(); app.processEvents()
+                scans_ = []
+                u_ = MU_(w_, lambda: scans_.append(1) or {"summary": {}, "menus": [], "other_menus": []}, plug._invoker.post)
+                app.processEvents()
+                before_ = (u_.dock, [tabs_.tabText(i) for i in range(tabs_.count())], u_.visible())
+                tabs_.setCurrentIndex(2); app.processEvents()
+                return w_, u_, scans_, before_
+            tw_, tu_, tscans_, tbefore_ = plug._invoker.invoke(tab_ui_, 30)
+            for _ in range(100):
+                if tscans_ and not plug._invoker.invoke(lambda: tu_.running): break
+                time.sleep(0.05)
+            check("menus tab: placed after MO2's Downloads tab (no panel), not checked while another tab is in front",
+                  tbefore_ == (None, ["Plugins", "Downloads", "Menus"], False))
+            check("menus tab: opening the tab checks the menus; the list scrolls pixel by pixel",
+                  len(tscans_) == 1 and plug._invoker.invoke(lambda: (tu_.visible(), tu_.tree.verticalScrollMode().name)) == (True, "ScrollPerPixel"))
+            plug._invoker.invoke(lambda: tw_.close())
             plug._invoker.invoke(lambda: mw2_.close())
         finally:
             for n_ in mn_mods_:

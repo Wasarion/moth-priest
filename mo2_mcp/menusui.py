@@ -1,5 +1,6 @@
-"""The "Menus" tab next to the Claude tab: every settings menu in the build, grouped by how it keeps its
-settings (the check_menus tool).
+"""The "Menus" tab: every settings menu in the build, grouped by how it keeps its settings (the check_menus
+tool). It goes in MO2's right-hand tab row, after Downloads, where it gets the window's full height; if that
+row can't be found it is a panel next to the Claude tab instead.
 
 The list goes out of date when mods or plugins are added, removed or switched on or off; it is checked
 again a few seconds later if the tab is in view, otherwise as soon as it comes into view. The check runs
@@ -16,13 +17,14 @@ from typing import Any, Callable
 
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QBrush, QColor, QFont
-from PyQt6.QtWidgets import (QDockWidget, QHBoxLayout, QHeaderView, QLabel, QMainWindow, QPushButton, QTreeWidget,
-                             QTreeWidgetItem, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QAbstractItemView, QDockWidget, QHBoxLayout, QHeaderView, QLabel, QMainWindow, QPushButton,
+                             QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 log = logging.getLogger("mo2_mcp")
 
 COLUMNS = ["Menu", "Mod", "Plugin", "Settings"]
 SETTLE_MS = 3000  # wait this long after the last change before checking again
+DOWNLOADS_TAB = "downloadTab"  # objectName of the Downloads page in MO2's right-hand tab row (mainwindow.ui)
 NEW = "#3fb950"
 PROBLEM = "#f85149"
 QUIET = "#8a8f98"
@@ -61,9 +63,9 @@ class MenusUi:
         self.error = ""
         self.checked_at = ""
 
-        self.dock = QDockWidget("Menus", win)
-        self.dock.setObjectName("mo2mcpMenusDock")
-        body = QWidget(self.dock)
+        body = QWidget()
+        body.setObjectName("mo2mcpMenusPage")
+        self.body = body
         layout = QVBoxLayout(body)
         layout.setContentsMargins(2, 2, 2, 2)
         top = QHBoxLayout()
@@ -72,6 +74,7 @@ class MenusUi:
         self.button.clicked.connect(self.check)
         self.label = QLabel("Not checked yet.", body)
         self.label.setObjectName("mo2mcpMenusStatus")
+        self.label.setWordWrap(True)
         top.addWidget(self.button)
         top.addWidget(self.label, 1)
         layout.addLayout(top)
@@ -80,33 +83,59 @@ class MenusUi:
         self.tree.setColumnCount(len(COLUMNS))
         self.tree.setHeaderLabels(COLUMNS)
         self.tree.setAlternatingRowColors(True)
+        self.tree.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)  # smooth, not a row at a time
+        self.tree.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         header = self.tree.header()
         if header is not None:
             header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
             header.setStretchLastSection(True)
         layout.addWidget(self.tree, 1)
-        self.dock.setWidget(body)
-        self._place(beside)
 
-        self.timer = QTimer(self.dock)
+        self.timer = QTimer(body)
         self.timer.setSingleShot(True)
         self.timer.setInterval(SETTLE_MS)
         self.timer.timeout.connect(self._settled)
-        self.dock.visibilityChanged.connect(self._shown)
 
-    def _place(self, beside: QDockWidget | None) -> None:
-        if self.win.restoreDockWidget(self.dock):
+        self.dock: QDockWidget | None = None
+        self.tabs = self._find_tabs(win)
+        if self.tabs is not None:
+            self.tabs.addTab(body, "Menus")
+            self.tabs.currentChanged.connect(lambda _: self._shown(self.visible()))
+        else:
+            self.dock = QDockWidget("Menus", win)
+            self.dock.setObjectName("mo2mcpMenusDock")
+            self.dock.setWidget(body)
+            self._place(self.dock, beside)
+            self.dock.visibilityChanged.connect(self._shown)
+
+    @staticmethod
+    def _find_tabs(win: QMainWindow) -> QTabWidget | None:
+        """MO2's right-hand tab row (Plugins, Archives, Data, Saves, Downloads): the tab widget that holds the
+        Downloads page."""
+        for tabs in win.findChildren(QTabWidget):
+            for i in range(tabs.count()):
+                page = tabs.widget(i)
+                if page is not None and page.objectName() == DOWNLOADS_TAB:
+                    return tabs
+        return None
+
+    def _place(self, dock: QDockWidget, beside: QDockWidget | None) -> None:
+        if self.win.restoreDockWidget(dock):
             return
         area = self.win.dockWidgetArea(beside) if beside is not None else Qt.DockWidgetArea.BottomDockWidgetArea
         if area == Qt.DockWidgetArea.NoDockWidgetArea:
             area = Qt.DockWidgetArea.BottomDockWidgetArea
-        self.win.addDockWidget(area, self.dock)
+        self.win.addDockWidget(area, dock)
         if beside is not None:
-            self.win.tabifyDockWidget(beside, self.dock)
+            self.win.tabifyDockWidget(beside, dock)
             beside.raise_()  # don't take the front tab from MO2's log or the Claude tab
 
     def visible(self) -> bool:
-        return not self.dock.isHidden() and not self.dock.visibleRegion().isEmpty()
+        if self.tabs is not None and self.tabs.currentWidget() is not self.body:
+            return False
+        if self.dock is not None and self.dock.isHidden():
+            return False
+        return self.body.isVisible() and not self.body.visibleRegion().isEmpty()
 
     # -- going out of date ---------------------------------------------------
     def mark_stale(self, *_: Any) -> None:
