@@ -64,6 +64,8 @@ A **Menus** tab sits in MO2's right-hand tab row, after Downloads (or, if that r
 | Set by hand for each new character | the values live in the save only |
 | Other menus (SKSE plugins) | Community Shaders, IED, OAR, Improved Camera, SKSE Menu Framework, Risa's All In One Menu: their settings files and the mod holding each |
 
+![The Menus tab in MO2 on a Step SkyrimSE build: 32 MCMs and 5 other menus, grouped by how they keep their settings](docs/img/menus-tab.png)
+
 Menus new since the last check are marked ★, and gone ones are listed at the end. Adding, removing or switching mods, plugins or the profile makes the list out of date; it checks again a few seconds later if the tab is in view, otherwise when you open it (about 10 s on a Step build), or press **Check now**.
 
 ## Tools
