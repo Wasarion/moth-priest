@@ -18,15 +18,18 @@ You can ask things like:
 - "Did every Community Shaders feature load, and is an old feature mod overriding the AIO?"
 - "Sort with LOOT and tell me what moved."
 - "The game just crashed. Which mods does the crash log point at?"
+- "Which menu settings will I have to set again by hand on a new character?" / "Do any hotkeys collide?"
+- "I want to replace this mod with that one. What changes, and does my save survive it?"
+- "Compile my script and show me the errors."
 - "Switch to my Mod Dev profile." / "What is MO2 warning me about?"
 
 The assistant reads and changes MO2 through MO2's own plugin interface, so everything it does is exactly what you would have clicked, and MO2 keeps its own files consistent.
 
 **You stay in charge:** installing a mod always needs your **Yes** in an MO2 dialog, new mods arrive disabled, files are moved but never deleted, and nothing can be changed while a tool such as xEdit or DynDOLOD is still running, or while a window in MO2 is waiting for you (Settings, an install question, a FOMOD installer).
 
-No extra software is needed: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows.
+No extra software is needed: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows. A few tools use a program you may already have, such as LOOT or the Creation Kit (see [Install](#install)).
 
-> Status: v0.47.1, a personal learning project. Every tool, including FOMOD installs, the automatic backup before changes and the status light, has been tested on a live MO2 2.5.2 with Skyrim Special Edition 1.7.104. The `check_scripts` log part is only tested on a made-up log so far: Papyrus logging is off on the test build. The Creation Kit tools (`check_seq`, `make_seq`, the `creationkit` log, `ck_settings`, `set_ck_setting`, `compile_papyrus`, `ck_changes`, `check_facegen`) ran live on 25 Nov 2026; `make_seq` and `set_ck_setting` as dry runs only. `check_menus` and the Menus tab are tested on made-up mods, and the menu finding ran read-only against a real Step build (32 MCMs, 5 other menus, 9 s, every name as shown in game); the Menus tab runs live in MO2 since 0.41.1; the save values (0.43.0) were read read-only from a real save (12 s, all 56,980 script instances matched), not yet inside a live MO2. `check_hotkeys` ran read-only against the same build (2 real conflicts found); the Hotkeys tab has not yet run inside a live MO2. Feedback and pull requests welcome.
+> Status: a personal learning project, in daily use on one Step SkyrimSE build (MO2 2.5.2, Skyrim Special Edition 1.7.104). The current version and what changed are in the [changelog](CHANGELOG.md); what has been tested on a live MO2 is under [Development](#development). Feedback and pull requests welcome.
 
 ## How it works
 
@@ -74,65 +77,121 @@ A **Hotkeys** tab sits after the Menus tab: every hotkey in the build (`check_ho
 
 ## Tools
 
+The tools, in nine groups: [Look at the build](#look-at-the-build) · [Files and conflicts](#files-and-conflicts) · [Health checks](#health-checks) · [Saves, crashes and logs](#saves-crashes-and-logs) · [Snapshots and backups](#snapshots-and-backups) · [Change the mod list](#change-the-mod-list) · [Run programs](#run-programs) · [Download and install mods](#download-and-install-mods) · [Creation Kit and Papyrus](#creation-kit-and-papyrus).
+
+Read-only tools are marked `readOnlyHint` so clients can auto-approve them.
+
+### Look at the build
+
+What is installed, switched on and loaded.
+
 | Tool | What it does |
 |---|---|
 | `get_status` | MO2/game versions, paths, profile, mod and plugin counts, files in Overwrite, running tools |
 | `list_mods` | Left pane in priority order; filter by text, enabled, or one separator |
 | `list_plugins` | Right pane with load order, flags (master/light/medium/no records) and providing mod |
 | `get_mod` | Version, Nexus id, notes, plugins and (optionally) file list of one mod |
+| `list_notifications` | MO2's notifications (the warning-triangle list) with details and whether MO2 offers a guided fix. Briefly opens and closes MO2's notifications window |
+| `plugin_header` | Reads plugin files directly: flags, header version, masters, records and new records, and whether each could be a light (ESL) plugin as is, needs header 1.71, needs FormID compacting, or has too many records. Without names it checks every enabled full plugin and counts your full plugin slots. Reads only |
+| `list_skse_plugins` | Every SKSE plugin DLL in your mods (enabled or not) and the game's Data folder: its mod, whether another copy wins, and whether it loaded in the last game start (read from `skse64.log`, with the plugin's name and version). Also `game_fit`: whether each DLL is built for your game version, from the DLL's own SKSE data (fits, needs Address Library, other game versions, needs newer SKSE, won't load) |
+
+### Files and conflicts
+
+Which mod wins a file or a record, and what a swap would change.
+
+| Tool | What it does |
+|---|---|
 | `file_origins` | Which mod wins a file in the virtual Data folder, and which it overrides |
 | `file_winner` | Every source of a file in the virtual Data folder - loose files, Overwrite, the game's Data folder, mod BSAs and the game's own archives - in the order the game uses, and which one wins. BSAs count by the load order of the plugin that loads them. Accepts `*` globs. Reads only |
 | `get_mod_conflicts` | Loose-file conflicts of one mod: which mods it overrides and which override it, with examples |
-| `plugin_header` | Reads plugin files directly: flags, header version, masters, records and new records, and whether each could be a light (ESL) plugin as is, needs header 1.71, needs FormID compacting, or has too many records. Without names it checks every enabled full plugin and counts your full plugin slots. Reads only |
-| `list_skse_plugins` | Every SKSE plugin DLL in your mods (enabled or not) and the game's Data folder: its mod, whether another copy wins, and whether it loaded in the last game start (read from `skse64.log`, with the plugin's name and version). Also `game_fit`: whether each DLL is built for your game version, from the DLL's own SKSE data (fits, needs Address Library, other game versions, needs newer SKSE, won't load) |
-| `check_animations` | Checks every animation file (`.hkx`) the game sees, by the mod or archive that wins it: the format (SE; Oldrim/LE 32-bit files that crash SE; XML files the game can't load; tagfiles), and whether it replaces a base-game file, is new, or belongs to OAR or DAR. Lists OAR mod and submod folders without `config.json`, OAR configs that are not valid JSON and DAR folders without `_conditions.txt`. For Pandora's output: files of its last run that another mod now wins or that are gone, mod behavior files it replaces, and whether USSEP's behavior fixes are lost (USSEP patch not ticked). Filters by mod or path. Reads only |
-| `check_interface` | Checks every interface file (`.swf`) the game sees, by the mod or archive that wins it: compression, SWF version, and whether it replaces a base-game file or is new. Flags menus made for ActionScript 3 (Skyrim can't run them) and SkyUI-based menus that another mod's copy, not built on SkyUI, now beats. Checks `interface/fontconfig.txt` (missing font libraries, mapped fonts no library defines) and translation files (not UTF-16 with a BOM, or provided by more than one mod). Filters by mod or path (menus only). Reads only |
-| `check_hotkeys` | Every hotkey and where two collide: the game's keys (control map, or `ControlMap_Custom.txt` when remapped in game), MCM Helper menus' `keymap` options and `keybinds.json`, and known SKSE plugin settings (Community Shaders, Improved Camera, OAR, SSE Display Tweaks, Risa's All In One Menu, Crash Logger), all by key name with modifiers. Conflicts: the same key from different files in overlapping contexts (global, game, menu, photo mode); F13-F24 never conflict. `game_controls` lists the game's keys too. The same list is in the Hotkeys tab. Reads only |
-| `check_menus` | Every settings menu and how it keeps its settings: MCMs by their name in game (from the quest's `ModName`, the script's code and the translation files) with mod, plugin and quest; MCM Helper menus (saved to `MCM\Settings\<plugin>.ini` for every new character) with the values changed from the menu's defaults; plain SkyUI menus that can save and load a preset file themselves, and those that keep their values in the save only; menus that won't show because their plugin is off; overlay menus of SKSE plugins with their settings files; menus new or gone since the last check (kept in `<profile>\mo2mcp_menus.json`). The same list is in the Menus tab. Reads only, apart from that file |
-| `check_scripts` | Checks Papyrus scripts in three parts. **Overrides:** a script more than one mod provides where the winning copy lacks properties, states or functions another mod's copy has (marked when plugin records still set a missing property). **Properties:** script properties the winning plugin records set that the winning script and its parents don't declare (the game logs "property not found"; DynDOLOD warns about them), and scripts records name that nothing provides. **Log:** errors and warnings in `Papyrus.0.log` by script and the mod that wins it (needs `bEnableLogging=1`). Base-game copies and Bethesda's own records are only counted unless `include_official`; scripts on quest aliases are not checked. Reads only |
-| `check_textures` | Reads the header of every texture the game sees (loose and in BSAs, only the first 148 bytes even in compressed archives) and reports per mod: count, file size and estimated video memory, largest first. Flags large uncompressed textures, missing mipmaps, sizes that are not a power of two and normal maps in a one- or two-channel format, with examples (generated LOD/terrain/facegen textures and the base game's archives are counted, not flagged); lists files that are not valid textures. Filters by mod or path. Reads only |
-| `inspect_nif` | Look inside a mesh (.nif), loose or in a BSA: format (Skyrim SE, or LE that needs converting), block types, shape names, each shader with its type and main flags, and every texture it uses with the mod that provides it or "missing"; markers for PBR, parallax and environment-map meshes. Can read another mod's copy instead of the winner. Reads only |
-| `missing_assets` | Meshes and textures that plugin records ask for (models, texture sets, icons, head-part tri files, skeletons) and that no loose file or BSA provides. Only the version of each record that wins in game counts. Grouped by the plugin that wins the record, with FormIDs to look up in xEdit or in game. Missing paths that Bethesda's own plugins also ask for are only counted. Also checks the textures named inside the winning copy of each mesh those records use, grouped by the mod that ships the mesh (meshes from the game's own archives are skipped). Reads only |
 | `record_conflicts` | Record conflicts between enabled plugins, like xEdit's conflict losers: for every record two or more plugins override, which changes of earlier plugins the winning plugin doesn't keep, grouped by loser and winner, with the lost fields and example records. "Reverted" means the winner brings back the master's value, usually a missing patch. Filters for plugins, record types and plugins to leave out. Reads only |
 | `build_patch` | Turns lost record changes into a patch you make yourself in xEdit. For records won by the plugins you name, every change an earlier plugin made that the winner reverted is taken back from the last such plugin (NPC face data only from the mod whose FaceGen the game uses). Writes a plan and one generic xEdit script (`Step - Apply Patch Plan`) into xEdit's `Edit Scripts` folder; never writes a plugin. Fields without a known xEdit path (some lists, models, effects, conditions; landscape, quests, perks, scenes, packages, cells, worlds and placed references) are skipped, with the whole record. With `verify`, checks the saved patch against the plan field by field and that it wins every record. Writes only into xEdit's `Edit Scripts` |
-| `inspect_save` | Opens a Skyrim SE save (the newest, or one you name): player, level, location, save number and game date; the plugins the save needs that are missing now (unticked, in a switched-off mod, or not installed), and active plugins it didn't have; how its size is made up (Papyrus, change forms by type, form ID array and the other blocks); the SKSE co-save size; the 10 newest saves; and its Papyrus scripts: how many, the scripts with the most instances and the mod giving each, and orphaned scripts (in the save, no `.pex` any more). Reads only |
-| `snapshot` | Saves the build as it is now, as a known-good state: every mod (on/off, version, Nexus id, order), every plugin (on/off, flags, load order, file size and time) and the winning mod of every file in the virtual Data folder. Writes only its own file, `<profile>\mo2mcp_snapshots\<date> <name>.json.gz` (about 3 MB); old snapshots are kept until you delete them |
-| `diff_since` | What changed since a snapshot: mods and plugins added, removed, switched on or off, updated, moved (relative order) or re-flagged; plugins changed on disk; files whose winning mod or content changed, grouped by mod; and generated outputs now out of date. Without a name it lists the snapshots. Reads only |
 | `compare_mods` | Two installed mods side by side before you swap one for the other (an update installed under another name, or a mod that replaces another): new kinds of content first, files (also inside BSAs) and which other mods they win or lose against, plugins and records (renamed plugins, renumbered records, masters, ESL flag), patches in your list that depend on the old mod, SKSE DLLs and whether they fit your game, scripts, animations, signs that the swap needs a new game, and which tools to rerun (PGPatcher, xLODGen, TexGen, DynDOLOD, grass cache, Pandora). Reads only |
+
+### Health checks
+
+Each one reads the whole build as the game sees it and reports what looks wrong.
+
+| Tool | What it does |
+|---|---|
+| `missing_assets` | Meshes and textures that plugin records ask for (models, texture sets, icons, head-part tri files, skeletons) and that no loose file or BSA provides. Only the version of each record that wins in game counts. Grouped by the plugin that wins the record, with FormIDs to look up in xEdit or in game. Missing paths that Bethesda's own plugins also ask for are only counted. Also checks the textures named inside the winning copy of each mesh those records use, grouped by the mod that ships the mesh (meshes from the game's own archives are skipped). Reads only |
+| `check_textures` | Reads the header of every texture the game sees (loose and in BSAs, only the first 148 bytes even in compressed archives) and reports per mod: count, file size and estimated video memory, largest first. Flags large uncompressed textures, missing mipmaps, sizes that are not a power of two and normal maps in a one- or two-channel format, with examples (generated LOD/terrain/facegen textures and the base game's archives are counted, not flagged); lists files that are not valid textures. Filters by mod or path. Reads only |
+| `inspect_nif` | Look inside a mesh (.nif), loose or in a BSA: format (Skyrim SE, or LE that needs converting), block types, shape names, each shader with its type and main flags, and every texture it uses with the mod that provides it or "missing"; markers for PBR, parallax and environment-map meshes. Can read another mod's copy instead of the winner. Reads only |
+| `check_animations` | Checks every animation file (`.hkx`) the game sees, by the mod or archive that wins it: the format (SE; Oldrim/LE 32-bit files that crash SE; XML files the game can't load; tagfiles), and whether it replaces a base-game file, is new, or belongs to OAR or DAR. Lists OAR mod and submod folders without `config.json`, OAR configs that are not valid JSON and DAR folders without `_conditions.txt`. For Pandora's output: files of its last run that another mod now wins or that are gone, mod behavior files it replaces, and whether USSEP's behavior fixes are lost (USSEP patch not ticked). Filters by mod or path. Reads only |
+| `check_interface` | Checks every interface file (`.swf`) the game sees, by the mod or archive that wins it: compression, SWF version, and whether it replaces a base-game file or is new. Flags menus made for ActionScript 3 (Skyrim can't run them) and SkyUI-based menus that another mod's copy, not built on SkyUI, now beats. Checks `interface/fontconfig.txt` (missing font libraries, mapped fonts no library defines) and translation files (not UTF-16 with a BOM, or provided by more than one mod). Filters by mod or path (menus only). Reads only |
+| `check_scripts` | Checks Papyrus scripts in three parts. **Overrides:** a script more than one mod provides where the winning copy lacks properties, states or functions another mod's copy has (marked when plugin records still set a missing property). **Properties:** script properties the winning plugin records set that the winning script and its parents don't declare (the game logs "property not found"; DynDOLOD warns about them), and scripts records name that nothing provides. **Log:** errors and warnings in `Papyrus.0.log` by script and the mod that wins it (needs `bEnableLogging=1`). Base-game copies and Bethesda's own records are only counted unless `include_official`; scripts on quest aliases are not checked. Reads only |
 | `check_archives` | Every BSA archive in your enabled mods and the game's Data folder: can it be read, is it an LE archive (version 104, which Skyrim SE can't use), does anything load it (an active plugin with the same name, `<name> - Textures.bsa` included, or the game INI), is its plugin disabled, and is the same archive name in two mods (the higher one wins). `deep` (with `mod`, one mod at a time) also unpacks every file to find damaged ones. Reads only |
-| `check_seq` | SEQ files: a start-game-enabled quest's dialogue stays silent until a save and reload unless `seq\<plugin>.seq` names the quest. Lists plugins whose file is missing, lacks a quest with dialogue, or can't be read (loose files and BSAs both count). Most plugins with such quests need no file, because the quests have no dialogue (MCM menus, setup quests); `full` lists those too. Reads only |
-| `make_seq` | Writes `seq\<plugin>.seq` for one plugin, as the Creation Kit's *File > Create SEQ File* does: every start-game-enabled quest the plugin adds or switches on. Into the plugin's own mod, or `mod`. An existing file is only replaced with `replace: true` and kept as `.seq.bak`; refused when no quest has dialogue unless `force: true`; `dry_run` shows what would be written |
-| `ck_settings` | The Creation Kit's settings: the INI values it uses (`CreationKitCustom.ini` wins over `CreationKit.ini`, with the value it replaces) and the settings of Creation Kit Platform Extended with the comment that explains each. `find` searches setting names, `section` shows one section, `file` picks `ini` or `ckpe`. Reads only |
-| `set_ck_setting` | Changes one Creation Kit setting. `file: ini` writes it to `CreationKitCustom.ini` (never to `CreationKit.ini`); `file: ckpe` changes an existing setting in `CreationKitPlatformExtended.toml` and keeps its comment. The file is copied to the profile's `mo2mcp_backups\creation kit` folder first; `dry_run` shows the old and new value only |
-| `compile_papyrus` | Compiles Papyrus scripts of one of your own mods with the game's compiler (installed with the Creation Kit) and returns its errors by file, line and column. The sources are in the mod's `Source\Scripts` (or `Scripts\Source`); the `.pex` files go to its `Scripts` folder. Sources of other scripts are found in the enabled mods by priority, Overwrite and the game's Data folder, as in MO2's virtual folder, so the Creation Kit need not be open. `scripts` (names) or `all`; `all` leaves out files made by `decompile_papyrus`, which are only compiled when named (their `.pex` could override the original scripts). A mod installed from a download is refused unless `allow_downloaded: true`. The official compiler writes your Windows user name and computer name into every `.pex`; they are replaced with `anonymous` in the scripts it just compiled, unless `anonymize: false` |
-| `decompile_papyrus` | Script sources (`.psc`) for scripts that only exist compiled, e.g. `MCM_ConfigBase` or `SKI_ConfigBase`, so `compile_papyrus` can build against them. Uses [Papyrus Analyzer](https://www.nexusmods.com/skyrimspecialedition/mods/196862)'s decompiler, which you install yourself (a `Papyrus Analyzer` folder beside MO2's, or the plugin setting `papyrus_analyzer`). Finds each script loose or in a BSA, also decompiles what it builds on, writes into a mod of your own, and never replaces an existing source (`replace` only rewrites decompiled files in that mod) |
-| `lint_papyrus` | Likely mistakes in one mod's script sources, found by Papyrus Analyzer's linter: a variable never read, `GoToState` with a state that doesn't exist, an event name one typo away from a real one, `RegisterForUpdate` that can pile up. Findings by script, line and lint. `pedantic` adds the optional checks. Decompiled files are left out unless asked for. Never fixes or changes a script |
-| `ck_changes` | What a Creation Kit session left behind. Lists the files written since the Creation Kit last started (or in the last `minutes`) in its output mod and in Overwrite, by kind: plugins, FaceGen meshes and tints, voice and lip files, compiled scripts, SEQ files. Each plugin among them is read against its masters: records it adds, records it changes with the fields that differ, records identical to the one they override (the Creation Kit copies records it merely touched; they can undo other mods' changes) and deleted records (a crash risk), with a verdict. Reads only |
-| `check_facegen` | Dark-face check. An NPC's pre-built head (FaceGen mesh and tint) is made by the Creation Kit from one plugin's version of the NPC. For every NPC that needs a head: is the file there, and was it built from the look that wins in game? `head_mismatch`: other head parts, race or sex than the winning record (a dark face). `old_look`: only tints, morphs, hair colour or face texture differ (the game shows the head's older look). Grouped by where the head comes from, the plugin it was built for and the plugin that changed the look. Also NPCs without FaceGen and heads from mods with no plugin for the NPC. `plugins` limits it to the NPCs those plugins hold, e.g. to see which NPCs of a plugin just saved in the Creation Kit need Ctrl+F4. Reads only |
-| `backups` | The profile backups made automatically before a tool changes the mod list, plugins or INIs: each dated folder holds `modlist.txt`, `plugins.txt`, `loadorder.txt`, `archives.txt` and the game INIs as they were (ready to upload to Load Order Library). `compare` shows what changed since one: mods and plugins switched on or off, added, removed or moved, and INI lines. Reads only |
-| `share_load_order` | Uploads a profile backup (mod list, plugins, load order, game INIs) to [Load Order Library](https://loadorderlibrary.com): a new list, or `update` one of your own lists. Private by default. Refused when a file holds a personal path, an email address or your Windows username. Publishes on a website, so the AI asks you first |
 | `check_outputs` | Whether generated output is out of date: for each Pandora, PGPatcher, xLODGen, TexGen and DynDOLOD output mod, when it was made, which enabled mods have relevant files newer than it, whether the profile's lists were saved since, masters its plugins need that are no longer enabled, and for Pandora which patches were ticked in the last run. Reads only |
 | `check_community_shaders` | Community Shaders: which mod provides `CommunityShaders.dll` (and other copies), every feature `.ini` with its version and winning mod, separate feature mods that override the version the core ships, each feature's status at the last game start and the warnings in `CommunityShaders.log`, and the shader cache. Reads only |
+| `check_menus` | Every settings menu and how it keeps its settings: MCMs by their name in game (from the quest's `ModName`, the script's code and the translation files) with mod, plugin and quest; MCM Helper menus (saved to `MCM\Settings\<plugin>.ini` for every new character) with the values changed from the menu's defaults; plain SkyUI menus that can save and load a preset file themselves, and those that keep their values in the save only; menus that won't show because their plugin is off; overlay menus of SKSE plugins with their settings files; menus new or gone since the last check (kept in `<profile>\mo2mcp_menus.json`). The same list is in the Menus tab. Reads only, apart from that file |
+| `check_hotkeys` | Every hotkey and where two collide: the game's keys (control map, or `ControlMap_Custom.txt` when remapped in game), MCM Helper menus' `keymap` options and `keybinds.json`, and known SKSE plugin settings (Community Shaders, Improved Camera, OAR, SSE Display Tweaks, Risa's All In One Menu, Crash Logger), all by key name with modifiers. Conflicts: the same key from different files in overlapping contexts (global, game, menu, photo mode); F13-F24 never conflict. `game_controls` lists the game's keys too. The same list is in the Hotkeys tab. Reads only |
+
+### Saves, crashes and logs
+
+| Tool | What it does |
+|---|---|
+| `inspect_save` | Opens a Skyrim SE save (the newest, or one you name): player, level, location, save number and game date; the plugins the save needs that are missing now (unticked, in a switched-off mod, or not installed), and active plugins it didn't have; how its size is made up (Papyrus, change forms by type, form ID array and the other blocks); the SKSE co-save size; the 10 newest saves; and its Papyrus scripts: how many, the scripts with the most instances and the mod giving each, and orphaned scripts (in the save, no `.pex` any more). Reads only |
 | `read_crash_log` | The newest Crash Logger crash log (or one you name): the exception, the probable call stack with each DLL mapped to its mod, the plugins and meshes/textures in the relevant objects mapped to their mods, a short ranked list of suspect mods, **known crash patterns** the log shows (strong or hint, with what to try and which tools help), and older crash logs to see whether a crash repeats. The patterns are in `crash_patterns.json` next to the plugin, so you can add your own. Reads only |
 | `read_crash_dump` | The newest Windows crash dump (`.dmp`) of the game or the Creation Kit (or one you name), for crashes Crash Logger didn't log: the exception in plain words, the DLL and offset it crashed in, a stack scan of the crashing thread with each DLL mapped to its mod, and whether Crash Logger wrote a log at the same time. Reads only the parts it needs; other programs' dumps are ignored |
 | `read_log` | Last lines of a log: MO2's own or usvfs, or a tool run through MO2 — DynDOLOD, TexGen, xLODGen and xEdit (last session only, found from the configured executables; for xEdit also what Quick Auto Clean removed, for DynDOLOD its summary topics and any `bugreport.txt`), the Creation Kit (`creationkit`, needs Creation Kit Platform Extended: versions, archives loaded, the Creation Kit's messages counted by kind, CKPE fixes missing for this Creation Kit version and CKPE's start-up errors; the log is locked while the Creation Kit runs, then CKPE's start-up log is shown), Pandora's `Engine.log`, LOOT, or any SKSE plugin's log. Filters: text, warnings and errors only |
-| `list_executables` | Executables configured in MO2 |
+
+### Snapshots and backups
+
+| Tool | What it does |
+|---|---|
+| `snapshot` | Saves the build as it is now, as a known-good state: every mod (on/off, version, Nexus id, order), every plugin (on/off, flags, load order, file size and time) and the winning mod of every file in the virtual Data folder. Writes only its own file, `<profile>\mo2mcp_snapshots\<date> <name>.json.gz` (about 3 MB); old snapshots are kept until you delete them |
+| `diff_since` | What changed since a snapshot: mods and plugins added, removed, switched on or off, updated, moved (relative order) or re-flagged; plugins changed on disk; files whose winning mod or content changed, grouped by mod; and generated outputs now out of date. Without a name it lists the snapshots. Reads only |
+| `backups` | The profile backups made automatically before a tool changes the mod list, plugins or INIs: each dated folder holds `modlist.txt`, `plugins.txt`, `loadorder.txt`, `archives.txt` and the game INIs as they were (ready to upload to Load Order Library). `compare` shows what changed since one: mods and plugins switched on or off, added, removed or moved, and INI lines. Reads only |
+| `share_load_order` | Uploads a profile backup (mod list, plugins, load order, game INIs) to [Load Order Library](https://loadorderlibrary.com): a new list, or `update` one of your own lists. Private by default. Refused when a file holds a personal path, an email address or your Windows username. Publishes on a website, so the AI asks you first |
+
+### Change the mod list
+
+Every change is one you could have made by hand in MO2. Before most of them the profile's lists and INIs are backed up (see `backups`).
+
+| Tool | What it does |
+|---|---|
 | `set_mods_enabled` / `set_mod_priority` | Enable/disable and move mods (`priority` or `after` another mod/separator); a move refreshes MO2 so file conflicts are right straight away |
 | `set_plugins_enabled` / `set_plugin_priority` | Enable/disable and move plugins |
-| `refresh` | Refresh MO2 (F5) and wait until it has finished |
 | `create_separator` / `rename_mod` | Add a separator (optionally placed), rename mods and separators |
-| `list_notifications` | MO2's notifications (the warning-triangle list) with details and whether MO2 offers a guided fix. Briefly opens and closes MO2's notifications window |
-| `list_profiles` / `switch_profile` | List profiles; switch the active one exactly as MO2's profile box does (refused while MO2 is locked by a running program) |
 | `create_mod_from_overwrite` | Move Overwrite (or some of its folders) into a new or existing mod; `dry_run` shows the plan first. Files are moved, never deleted |
+| `list_profiles` / `switch_profile` | List profiles; switch the active one exactly as MO2's profile box does (refused while MO2 is locked by a running program) |
+| `refresh` | Refresh MO2 (F5) and wait until it has finished |
 | `loot_sort` | Sort with your standalone LOOT (the LOOT executable configured in MO2, not MO2's built-in sort): runs it with LOOT's `--auto-sort` option, waits, refreshes and lists only the plugins that moved, plus LOOT's messages for your enabled plugins. `dry_run` shows LOOT's last messages and what its last sort moved without sorting |
+
+### Run programs
+
+| Tool | What it does |
+|---|---|
+| `list_executables` | Executables configured in MO2 |
 | `run_executable` / `wait_for_run` / `list_runs` | Start a configured executable through the VFS, wait for it, refresh afterwards |
+
+### Download and install mods
+
+Only what you approved in chat, and an install always needs your Yes in MO2.
+
+| Tool | What it does |
+|---|---|
+| `nexus_files` | A Nexus mod's details and its files with the file IDs `download_mod` needs (main, update and optional first; old versions with `all`), plus which installed mods come from that Nexus page and their version and file IDs. Uses Nexus's public GraphQL API: no API key, no account |
+| `download_mod` / `wait_for_download` | Download a Nexus file into MO2's downloads folder through MO2's own Nexus login (needs Nexus Premium), and wait for it |
 | `install_mod` | Install an archive — **only after the user confirms a Yes/No dialog in MO2**. Comes back as soon as MO2's FOMOD installer opens, with its first page |
 | `fomod` | Read the FOMOD installer's current page, tick or untick options and press Next, Back, Install or Cancel — **only options the user approved in chat** |
 | `wait_for_install` | Wait for an install started with `install_mod` to finish |
-| `nexus_files` | A Nexus mod's details and its files with the file IDs `download_mod` needs (main, update and optional first; old versions with `all`), plus which installed mods come from that Nexus page and their version and file IDs. Uses Nexus's public GraphQL API: no API key, no account |
-| `download_mod` / `wait_for_download` | Download a Nexus file into MO2's downloads folder through MO2's own Nexus login (needs Nexus Premium), and wait for it |
 
-Read-only tools are marked `readOnlyHint` so clients can auto-approve them.
+### Creation Kit and Papyrus
+
+For making your own mods and patches.
+
+| Tool | What it does |
+|---|---|
+| `ck_settings` | The Creation Kit's settings: the INI values it uses (`CreationKitCustom.ini` wins over `CreationKit.ini`, with the value it replaces) and the settings of Creation Kit Platform Extended with the comment that explains each. `find` searches setting names, `section` shows one section, `file` picks `ini` or `ckpe`. Reads only |
+| `set_ck_setting` | Changes one Creation Kit setting. `file: ini` writes it to `CreationKitCustom.ini` (never to `CreationKit.ini`); `file: ckpe` changes an existing setting in `CreationKitPlatformExtended.toml` and keeps its comment. The file is copied to the profile's `mo2mcp_backups\creation kit` folder first; `dry_run` shows the old and new value only |
+| `ck_changes` | What a Creation Kit session left behind. Lists the files written since the Creation Kit last started (or in the last `minutes`) in its output mod and in Overwrite, by kind: plugins, FaceGen meshes and tints, voice and lip files, compiled scripts, SEQ files. Each plugin among them is read against its masters: records it adds, records it changes with the fields that differ, records identical to the one they override (the Creation Kit copies records it merely touched; they can undo other mods' changes) and deleted records (a crash risk), with a verdict. Reads only |
+| `check_seq` | SEQ files: a start-game-enabled quest's dialogue stays silent until a save and reload unless `seq\<plugin>.seq` names the quest. Lists plugins whose file is missing, lacks a quest with dialogue, or can't be read (loose files and BSAs both count). Most plugins with such quests need no file, because the quests have no dialogue (MCM menus, setup quests); `full` lists those too. Reads only |
+| `make_seq` | Writes `seq\<plugin>.seq` for one plugin, as the Creation Kit's *File > Create SEQ File* does: every start-game-enabled quest the plugin adds or switches on. Into the plugin's own mod, or `mod`. An existing file is only replaced with `replace: true` and kept as `.seq.bak`; refused when no quest has dialogue unless `force: true`; `dry_run` shows what would be written |
+| `check_facegen` | Dark-face check. An NPC's pre-built head (FaceGen mesh and tint) is made by the Creation Kit from one plugin's version of the NPC. For every NPC that needs a head: is the file there, and was it built from the look that wins in game? `head_mismatch`: other head parts, race or sex than the winning record (a dark face). `old_look`: only tints, morphs, hair colour or face texture differ (the game shows the head's older look). Grouped by where the head comes from, the plugin it was built for and the plugin that changed the look. Also NPCs without FaceGen and heads from mods with no plugin for the NPC. `plugins` limits it to the NPCs those plugins hold, e.g. to see which NPCs of a plugin just saved in the Creation Kit need Ctrl+F4. Reads only |
+| `compile_papyrus` | Compiles Papyrus scripts of one of your own mods with the game's compiler (installed with the Creation Kit) and returns its errors by file, line and column. The sources are in the mod's `Source\Scripts` (or `Scripts\Source`); the `.pex` files go to its `Scripts` folder. Sources of other scripts are found in the enabled mods by priority, Overwrite and the game's Data folder, as in MO2's virtual folder, so the Creation Kit need not be open. `scripts` (names) or `all`; `all` leaves out files made by `decompile_papyrus`, which are only compiled when named (their `.pex` could override the original scripts). A mod installed from a download is refused unless `allow_downloaded: true`. The official compiler writes your Windows user name and computer name into every `.pex`; they are replaced with `anonymous` in the scripts it just compiled, unless `anonymize: false` |
+| `decompile_papyrus` | Script sources (`.psc`) for scripts that only exist compiled, e.g. `MCM_ConfigBase` or `SKI_ConfigBase`, so `compile_papyrus` can build against them. Uses [Papyrus Analyzer](https://www.nexusmods.com/skyrimspecialedition/mods/196862)'s decompiler, which you install yourself (a `Papyrus Analyzer` folder beside MO2's, or the plugin setting `papyrus_analyzer`). Finds each script loose or in a BSA, also decompiles what it builds on, writes into a mod of your own, and never replaces an existing source (`replace` only rewrites decompiled files in that mod) |
+| `lint_papyrus` | Likely mistakes in one mod's script sources, found by Papyrus Analyzer's linter: a variable never read, `GoToState` with a state that doesn't exist, an event name one typo away from a real one, `RegisterForUpdate` that can pile up. Findings by script, line and lint. `pedantic` adds the optional checks. Decompiled files are left out unless asked for. Never fixes or changes a script |
 
 ## Install
 
@@ -153,12 +212,26 @@ Requirements: Windows, Mod Organizer 2 **2.5.x** (with its Python plugin support
    Note: the Microsoft Store/MSIX build of the Claude app may keep its config under `%LOCALAPPDATA%\Claude-Data\…\claude_desktop_config.json` instead of `%APPDATA%\Claude\`. Use the app's own "Edit config" button to find it.
 4. Fully quit and restart the client.
 
+### Programs some tools use
+
+The plugin itself needs nothing more. A few tools use a program you may already have; without it, only that tool says what is missing:
+
+| Tool | Needs |
+|---|---|
+| `loot_sort` | standalone [LOOT](https://loot.github.io), set up as an executable in MO2 |
+| `read_crash_log` | a crash log written by [Crash Logger](https://www.nexusmods.com/skyrimspecialedition/mods/59818) |
+| `compile_papyrus` | the Papyrus compiler and the base game's script sources, both installed with the Creation Kit |
+| `read_log` with `creationkit` | Creation Kit Platform Extended |
+| `decompile_papyrus`, `lint_papyrus` | [Papyrus Analyzer](https://www.nexusmods.com/skyrimspecialedition/mods/196862) (see the `papyrus_analyzer` setting) |
+| `download_mod` | Nexus Premium, logged in through MO2 |
+
 ### Settings (MO2 → Settings → Plugins → Claude MCP Server)
 
 | Setting | Default | |
 |---|---|---|
 | `port` | `52525` | Local port. Change it if something else uses it. |
 | `extra_instructions` | *(empty)* | Text appended to the instructions the AI receives, e.g. "Follow the Step SkyrimSE 3.0 guide; personal mods go under My Additions." |
+| `papyrus_analyzer` | *(empty)* | Full path of `papyrus_analyzer.exe` for `decompile_papyrus` and `lint_papyrus`. Empty: the plugin looks in a folder `Papyrus Analyzer` beside MO2's program folder. |
 | `lol_token` | *(empty)* | Your [Load Order Library](https://loadorderlibrary.com) API token (create one under your profile → API on the site) for `share_load_order`. Empty: uploads are anonymous and expire. The plugin never shows, logs or returns it. |
 
 ### Sharing on Load Order Library
@@ -188,6 +261,15 @@ QT_QPA_PLATFORM=offscreen python tests/test_e2e.py   # end-to-end test against a
 The test starts the real plugin and HTTP server against a fake organizer (`tests/mobase.py` is a tiny runtime stand-in for `mobase`) and exercises every tool over HTTP.
 
 Every tool has also run against a live MO2 2.5.2 with Skyrim SE 1.7.104; the results are in [issue #6](https://github.com/Wasarion/mo2-mcp/issues/6). `fomod` drove a 3-page FOMOD installer (AI Overhaul) live on 24 Nov 2026. The status light and the Claude tab were checked in the real MO2 window the same day (grey, blue while a call ran, a refused call in red). `compare_mods` compared Vanilla Script (micro)Optimizations with Ultimate Optimized Scripts Compilation on the live build (about 600 mods) in 5 s, and `list_skse_plugins`' game check matched what SKSE loaded (every DLL that loaded fits 1.7.104). `check_archives` checked all 183 archives (33 GB) of the build in about a second.
+
+What ran live, and what did not yet:
+
+- The Creation Kit tools ran on 25 Nov 2026; `make_seq` and `set_ck_setting` as dry runs only.
+- `nexus_files` (25 Nov) and `read_crash_dump` (26 Nov, on a real 172 MB dump) ran live.
+- `check_menus` found 32 MCMs and 5 other menus in about 10 s, every name as shown in game, and reads the values of the plain SkyUI menus from the newest save (27 Nov). The Menus and Hotkeys tabs run in the real MO2 window; `check_hotkeys` found 2 real conflicts.
+- The known crash patterns in `read_crash_log` matched a real crash log (27 Nov).
+- `compile_papyrus` (with the name replacing), `decompile_papyrus` and `lint_papyrus` ran on 27 Nov with Papyrus Analyzer 0.6.0.
+- Not yet: the log part of `check_scripts` is only tested on a made-up log, because Papyrus logging is off on the test build.
 
 ## Limits
 
