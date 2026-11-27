@@ -260,6 +260,17 @@ def pure_tests():
     check("lz4 frame limit stops early", lz4.frame_decompress(lframe, limit=8) == b"01234567"
           and raises(ValueError, lz4.frame_decompress, lframe))
     check("lz4 truncated", raises(ValueError, lz4.block_decompress, bytes([0x50]) + b"he"))
+    # a match that overlaps itself repeats the last bytes; long ones are common (runs of zeros in a texture header)
+    def rep_(lit, offset, length):   # one block: literals, then a match of `length` bytes reaching `offset` back
+        ext = length - 4 - 15
+        return bytes([len(lit) << 4 | 15]) + lit + offset.to_bytes(2, "little") + bytes([255] * (ext // 255)) + bytes([ext % 255])
+    for lit_, off_, len_ in ((b"a", 1, 1000), (b"ab", 2, 1001), (b"abc", 3, 4000), (b"hello", 5, 777), (b"xyz", 2, 300)):
+        want_ = bytearray(lit_)
+        for k_ in range(len_): want_.append(want_[len(want_) - off_])
+        check(f"lz4 overlapping match of {len_} bytes, {off_} back", lz4.block_decompress(rep_(lit_, off_, len_)) == bytes(want_))
+    out_ = bytearray()
+    lz4._decode(rep_(b"a", 1, 100_000), out_, limit=10)
+    check("lz4: with a limit, a long match is unpacked only as far as the limit", bytes(out_) == b"a" * 10)
     # -- BSA --
     from mo2_mcp import bsa
     from fixtures import make_bsa
@@ -280,6 +291,55 @@ def pure_tests():
         pl = os.path.join(d, f"lim{ver}{comp}.bsa"); make_bsa(pl, {"t\\x.dds": big}, compress=comp, version=ver)
         el = bsa.read_index(pl)[0]
         check(f"bsa read_file limit v{ver} compressed={comp}", bsa.read_file(pl, el, limit=148) == big[:148] and bsa.read_file(pl, el) == big)
+    # Only the start of a compressed file is read from disk when only its start is wanted (check_textures reads the
+    # 148-byte header of every texture: reading each whole file would mean tens of GB).
+    import random as _rnd
+    import fixtures as _fx
+    huge = _rnd.Random(1).randbytes(300_000)   # random bytes: no compressor can make them smaller
+    nread = [0]
+    class _Counting:
+        def __init__(self, f): self.f = f
+        def __enter__(self): return self
+        def __exit__(self, *a): self.f.close()
+        def seek(self, *a): return self.f.seek(*a)
+        def fileno(self): return self.f.fileno()
+        def read(self, n=-1):
+            got = self.f.read(n); nread[0] += len(got); return got
+    setattr(bsa, "open", lambda path, mode: _Counting(open(path, mode)))
+    try:
+        for ver in (105, 104):
+            ph = os.path.join(d, f"huge{ver}.bsa"); make_bsa(ph, {"t\\h.dds": huge}, compress=True, version=ver)
+            eh = bsa.read_index(ph)[0]
+            nread[0] = 0; start = bsa.read_file(ph, eh, limit=148)
+            check(f"bsa v{ver}: the start of a big compressed file is read without reading the whole file",
+                  start == huge[:148] and nread[0] < 8192)
+            nread[0] = 0
+            check(f"bsa v{ver}: without a limit the whole compressed file is still read",
+                  bsa.read_file(ph, eh) == huge and nread[0] > 300_000)
+        # a file whose start needs more packed bytes than were read first: the whole file is read instead
+        slow = bytes(range(256)) * 12
+        stored0 = _fx.lz4_stored_frame
+        _fx.lz4_stored_frame = lambda data: (0x184D2204).to_bytes(4, "little") + bytes([0x60, 0x40, 0x82]) + \
+            b"".join((1 | 0x80000000).to_bytes(4, "little") + bytes([c]) for c in data) + bytes(4)   # one byte per block
+        try:
+            pslow = os.path.join(d, "slow.bsa"); make_bsa(pslow, {"t\\s.dds": slow}, compress=True)
+        finally:
+            _fx.lz4_stored_frame = stored0
+        es = bsa.read_index(pslow)[0]
+        nread[0] = 0
+        check("bsa: when the first bytes read are not enough for the start, the whole file is read and the answer is right",
+              bsa.read_file(pslow, es, limit=2000) == slow[:2000] and bsa.read_file(pslow, es) == slow and nread[0] > 15_000)
+    finally:
+        delattr(bsa, "open")
+    # an LZ4 frame cut short still gives its start when a limit asks for no more than is there
+    run = bytes(range(256)) * 20                                             # 5120 bytes as one literal run
+    cut = (0x184D2204).to_bytes(4, "little") + bytes([0x60, 0x40, 0x82]) + (1 + 21 + len(run)).to_bytes(4, "little") + \
+        bytes([0xF0]) + bytes([255] * 20) + bytes([len(run) - 15 - 255 * 20]) + run + bytes(4)
+    check("lz4 frame: whole, it unpacks", lz4.frame_decompress(cut) == run)
+    check("lz4 frame cut short: the start is returned when the limit fits in what is there",
+          lz4.frame_decompress(cut[:400], limit=148) == run[:148])
+    check("lz4 frame cut short: not enough for the limit is a ValueError, and so is no limit",
+          raises(ValueError, lz4.frame_decompress, cut[:100], 148) and raises(ValueError, lz4.frame_decompress, cut[:400]))
     open(junk, "wb").write(b"not a bsa at all, just text")
     check("bsa not a bsa", raises(ValueError, bsa.read_index, junk))
     open(junk, "wb").write(open(p105, "rb").read()[:60])

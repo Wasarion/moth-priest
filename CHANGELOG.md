@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.47.2
+
+- Faster header reads from compressed archives. When a tool wants only the first bytes of a file in a BSA (`check_textures` reads 148 bytes of every texture, `check_animations` 64 bytes of every animation), only the start of the file is now read from disk. Before, the whole compressed file was read and then unpacked just far enough, which for textures meant reading tens of GB.
+  - 4 KB more than the wanted bytes are read first. If that is not enough to unpack the start, the whole file is read as before, so the answer is the same either way.
+  - Unpacking is faster too: a long repeat in LZ4 data (a run of zeros, common at the start of a texture) was copied one byte at a time, and past the bytes that were asked for. Now it is copied in one step and stops at the limit. This also helps `inspect_save`, whose saves are LZ4.
+  - The answers of the tools don't change.
+
 ## 0.47.1
 
 - `compile_papyrus` with `all` no longer compiles files made by `decompile_papyrus`. Those sources are there so your own scripts can be compiled against them; compiled, they became loose `.pex` files that can override the original mod's scripts while your mod is enabled. They are counted in `decompiled_left_out`, and the note says how to compile them anyway.

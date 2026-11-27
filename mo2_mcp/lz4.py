@@ -36,6 +36,9 @@ def _decode(data: bytes, out: bytearray, limit: int | None = None, cap: int | No
         pos += 1
         n, pos = _length(data, pos, token >> 4)
         if pos + n > end:
+            if limit is not None and len(out) + (end - pos) >= limit:
+                out += data[pos:end]  # a block cut short on purpose (see frame_decompress): enough for the limit
+                return
             raise ValueError("LZ4: truncated literals")
         if cap is not None and len(out) + n > cap:
             raise ValueError(f"LZ4: more than the expected {cap} bytes")
@@ -53,12 +56,14 @@ def _decode(data: bytes, out: bytearray, limit: int | None = None, cap: int | No
         length += 4
         if cap is not None and len(out) + length > cap:
             raise ValueError(f"LZ4: more than the expected {cap} bytes")
+        if limit is not None:
+            length = min(length, limit - len(out))  # no more than the caller asked for
         start = len(out) - offset
         if length <= offset:
             out += out[start:start + length]
-        else:  # overlapping copy repeats the last `offset` bytes
-            for k in range(length):
-                out.append(out[start + k])
+        else:  # the match overlaps itself: it repeats the last `offset` bytes
+            piece = bytes(out[start:])
+            out += (piece * (length // offset + 1))[:length]
 
 
 def block_decompress(data: bytes, size: int | None = None, limit: int | None = None) -> bytes:
@@ -74,7 +79,10 @@ def block_decompress(data: bytes, size: int | None = None, limit: int | None = N
 
 
 def frame_decompress(data: bytes, limit: int | None = None) -> bytes:
-    """Decompress a frame; with limit, stop once the first limit bytes are out and return just those."""
+    """Decompress a frame; with limit, stop once the first limit bytes are out and return just those.
+
+    With limit, data may be only the start of the frame (a reader that wants a file's first bytes need not read the
+    whole file): a block cut short is unpacked as far as it goes. ValueError when that gives fewer than limit bytes."""
     if len(data) < 7 or struct.unpack_from("<I", data, 0)[0] != FRAME_MAGIC:
         raise ValueError("LZ4: not an LZ4 frame")
     flg = data[4]
@@ -88,7 +96,8 @@ def frame_decompress(data: bytes, limit: int | None = None) -> bytes:
         if size == 0:
             break
         stored, size = size & 0x80000000, size & 0x7FFFFFFF
-        if pos + size > len(data):
+        cut = pos + size > len(data)
+        if cut and limit is None:
             raise ValueError("LZ4: truncated block")
         block = data[pos:pos + size]
         pos += size
@@ -96,6 +105,8 @@ def frame_decompress(data: bytes, limit: int | None = None) -> bytes:
             out += block
         else:
             _decode(block, out, limit)
+        if cut and len(out) < (limit or 0):
+            raise ValueError("LZ4: truncated block")
         if flg & 0x10:
             pos += 4  # block checksum
     return bytes(out[:limit] if limit is not None else out)

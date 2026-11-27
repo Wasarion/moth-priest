@@ -18,6 +18,7 @@ FLAG_FILE_NAMES = 0x2
 FLAG_COMPRESSED = 0x4
 FLAG_EMBEDDED_NAMES = 0x100
 SIZE_TOGGLE = 0x40000000  # this file's compression is the opposite of the archive default
+READ_FIRST = 4096  # packed bytes read beyond the limit when only the start of a compressed file is wanted
 
 
 @dataclass
@@ -95,16 +96,35 @@ def names(path: str) -> list[str]:
 
 
 def read_file(path: str, entry: BsaEntry, limit: int | None = None) -> bytes:
-    """The file's bytes; with limit, only the first limit bytes (a compressed file is unpacked only that far)."""
+    """The file's bytes; with limit, only the first limit bytes.
+
+    With limit, only the start of the file is read from disk, also when it is compressed: READ_FIRST packed bytes
+    more than the limit are nearly always enough to unpack its start. If they aren't, the whole file is read."""
     with open(path, "rb") as f:
         head = _header(f.read(36))[0]
-        f.seek(entry.offset)
+        named = 256 if head.flags & FLAG_EMBEDDED_NAMES else 0   # room for a name stored before the data
         want = entry.size
-        if limit is not None and not entry.compressed:
-            want = min(entry.size, limit + (256 if head.flags & FLAG_EMBEDDED_NAMES else 0))
+        if limit is not None:
+            want = min(entry.size, limit + named + (READ_FIRST if entry.compressed else 0))
+        f.seek(entry.offset)
         raw = f.read(want)
-    if len(raw) < want:
-        raise ValueError("BSA truncated in file data")
+        if len(raw) < want:
+            raise ValueError("BSA truncated in file data")
+        if limit is not None and entry.compressed and want < entry.size:
+            try:
+                start = _unpack(head, entry, raw, limit)
+                if len(start) == limit:
+                    return start
+            except ValueError:
+                pass   # the start read was not enough to unpack limit bytes: read it all
+            raw += f.read(entry.size - want)
+            if len(raw) < entry.size:
+                raise ValueError("BSA truncated in file data")
+    return _unpack(head, entry, raw, limit)
+
+
+def _unpack(head: _Header, entry: BsaEntry, raw: bytes, limit: int | None) -> bytes:
+    """The file's bytes from what was read of it (raw may be only its start when limit is given)."""
     if head.flags & FLAG_EMBEDDED_NAMES:
         raw = raw[1 + raw[0]:]
     if not entry.compressed:
