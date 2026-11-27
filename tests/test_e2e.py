@@ -1209,6 +1209,30 @@ def cksettings_pure():
 
 def papyrus_pure():
     """compile_papyrus: where sources are looked for, the command line, and reading the compiler's output."""
+
+    from mo2_mcp import pex as px_
+    from fixtures import make_pex as mk_
+    raw_ = mk_("AnonTest", props=[("Gold", "auto")], states={"": ["OnInit"]}, user="Wasarion Åke", machine="DESKTOP-ABC123")
+    hd_ = px_.header(raw_)
+    check("pex header: the source name and the user and machine names the compiler wrote",
+          (hd_.source, hd_.user, hd_.machine) == ("AnonTest.psc", "Wasarion Åke", "DESKTOP-ABC123"))
+    new_, changed_ = px_.anonymize(raw_)
+    h2_ = px_.header(new_)
+    check("pex anonymize: user and machine become 'anonymous', the source name and the script itself stay",
+          changed_ and (h2_.source, h2_.user, h2_.machine) == ("AnonTest.psc", "anonymous", "anonymous")
+          and b"Wasarion" not in new_ and b"DESKTOP-ABC123" not in new_
+          and px_.read(new_).name == px_.read(raw_).name and px_.read(new_).properties == px_.read(raw_).properties
+          and px_.read(new_).states == px_.read(raw_).states and px_.read(new_).strings == px_.read(raw_).strings
+          and new_[:16] == raw_[:16])
+    check("pex anonymize: a script that is already anonymous is left as it is", px_.anonymize(new_) == (new_, False))
+    check("pex anonymize: empty names are left alone", px_.anonymize(mk_("E", user="", machine="")) [1] is False)
+    def perr_(fn_):
+        try:
+            fn_(); return ""
+        except px_.PexError as e_:
+            return str(e_)
+    check("pex anonymize: a file that isn't a script, or is cut short, is refused",
+          "not a compiled Papyrus script" in perr_(lambda: px_.anonymize(b"hello world, not pex")) and perr_(lambda: px_.anonymize(raw_[:20])) != "")
     from mo2_mcp import papyrus as pp
     d_ = tempfile.mkdtemp(); P_ = lambda *n: os.path.join(d_, *n)
     def mk_(*parts, files=()):
@@ -3823,12 +3847,15 @@ def client():
         for n_, cls_ in (("WIP Mine", OwnMod), ("Pap Base", Mod), ("Pap Downloaded", Mod), ("Pap Empty", OwnMod)):
             org.ml.order.append(n_); org.ml.mods[n_] = cls_(n_, os.path.join(proot_, n_)); org.ml.active.add(n_)
         pcalls_ = []
+        from fixtures import make_pex
         def fake_compiler_(cmd, cwd, timeout):
             pcalls_.append(cmd)
             name_ = os.path.basename(cmd[1])[:-4]; out_ = cmd[4][3:]
             if name_ == "MineBad":
                 return 255, f'Compiling "{name_}"...\n{cmd[1]}(3,6): type mismatch\nNo output generated for {cmd[1]}, compilation failed.\n\nBatch compile of 1 files finished. 0 succeeded, 1 failed.\n'
-            with open(os.path.join(out_, name_ + ".pex"), "w") as f: f.write(str(time.time()))
+            with open(os.path.join(out_, name_ + ".pex"), "wb") as f:
+                f.write(make_pex(name_, extra_strings=[str(time.time())], user="RealUser", machine="REAL-PC"))
+            os.utime(os.path.join(out_, name_ + ".pex"), (time.time() + len(pcalls_), time.time() + len(pcalls_)))
             return 0, f'Compiling "{name_}"...\nCompilation succeeded.\n\nBatch compile of 1 files finished. 1 succeeded, 0 failed.\n'
         real_run_ = plug._tools.run_process; plug._tools.run_process = fake_compiler_
         try:
@@ -3855,6 +3882,26 @@ def client():
                   not e and r["compiled"] == 1 and r["failed"] == 1 and by_["MineGood"]["compiled"] and by_["MineGood"]["pex"] == pex_
                   and os.path.isfile(pex_) and by_["MineBad"] == {"script": "MineBad", "compiled": False, "errors": ["MineBad.psc(3,6): type mismatch"]}
                   and r["refreshed"] and org.refreshed == before_ + 1)
+            with open(pex_, "rb") as f: praw_ = f.read()
+            from mo2_mcp import pex as pxe_
+            check("compile_papyrus: the user and machine names are replaced in the compiled script by default, and it says so",
+                  not e and by_["MineGood"].get("anonymized") is True and b"RealUser" not in praw_ and b"REAL-PC" not in praw_
+                  and pxe_.header(praw_).user == "anonymous" and pxe_.read(praw_).name == "MineGood"
+                  and "anonymous" in r["note"] and "RealUser" not in t and "REAL-PC" not in t and "anonymized" not in by_["MineBad"])
+            e2_,t2_ = call("compile_papyrus", {"mod": "WIP Mine", "scripts": ["MineGood"], "anonymize": False}); r2_ = json.loads(t2_) if not e2_ else {}
+            with open(pex_, "rb") as f: praw2_ = f.read()
+            check("compile_papyrus: anonymize=false keeps the names the compiler wrote",
+                  not e2_ and b"RealUser" in praw2_ and "anonymized" not in r2_["scripts"][0] and "RealUser" not in t2_)
+            pcalls_.pop()
+            def junk_compiler_(cmd, cwd, timeout):
+                with open(os.path.join(cmd[4][3:], "MineGood.pex"), "w") as f: f.write("not a pex " + str(time.time()))
+                return 0, 'Compiling "MineGood"...\nCompilation succeeded.\n\nBatch compile of 1 files finished. 1 succeeded, 0 failed.\n'
+            plug._tools.run_process = junk_compiler_
+            e3_,t3_ = call("compile_papyrus", {"mod": "WIP Mine", "scripts": ["MineGood"]}); r3_ = json.loads(t3_) if not e3_ else {}
+            plug._tools.run_process = fake_compiler_
+            check("compile_papyrus: a compiled file whose names can't be replaced still counts, with a warning",
+                  not e3_ and r3_["compiled"] == 1 and r3_["scripts"][0]["anonymized"] is False
+                  and "could not be replaced" in r3_["scripts"][0]["warnings"][0])
             imp_ = pcalls_[0][3][3:].split(";")
             check("compile_papyrus: the compiler gets the mod's own sources first and the other mods' source folders",
                   len(pcalls_) == 2 and imp_[0] == os.path.join(proot_, "WIP Mine", "Source", "Scripts")

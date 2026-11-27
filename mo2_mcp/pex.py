@@ -116,6 +116,57 @@ class _Reader:
                     self.value()
 
 
+ANONYMOUS = "anonymous"  # what anonymize() writes in place of the user and machine names
+
+
+@dataclass
+class Header:
+    source: str    # the source file's name, e.g. MyScript.psc
+    user: str      # the Windows user name of whoever compiled it
+    machine: str   # and their computer's name
+
+
+def _header_fields(data: bytes) -> list[tuple[int, int]]:
+    """(start, end) of the bytes of the three header strings (source, user, machine), without their length words.
+    The header: magic, version (2 bytes), game id, compile time, then the three length-prefixed strings."""
+    if len(data) < 4 or struct.unpack_from(">I", data)[0] != MAGIC:
+        if data[:4] == struct.pack("<I", MAGIC):
+            raise PexError("not a Skyrim script (little-endian: Fallout 4?)")
+        raise PexError("not a compiled Papyrus script")
+    pos, out = 16, []
+    for _ in range(3):
+        if pos + 2 > len(data):
+            raise PexError("script cut short")
+        (n,) = struct.unpack_from(">H", data, pos)
+        if pos + 2 + n > len(data):
+            raise PexError("script cut short")
+        out.append((pos + 2, pos + 2 + n))
+        pos += 2 + n
+    return out
+
+
+def header(data: bytes) -> Header:
+    """Who compiled a script and from which source file, as the compiler wrote it in the header."""
+    src, user, machine = (data[a:b].decode("cp1252", errors="replace") for a, b in _header_fields(data))
+    return Header(src, user, machine)
+
+
+def anonymize(data: bytes, mask: str = ANONYMOUS) -> tuple[bytes, bool]:
+    """The script with its user and machine names replaced by `mask`, and whether anything changed. The official
+    compiler writes the Windows user name and the computer's name into every .pex; the game never reads them.
+    The strings are length-prefixed and nothing else in the file points at a position, so a name of another
+    length is fine. Empty names and names that already are the mask are left alone."""
+    _, (ua, ub), (ma, mb) = _header_fields(data)
+    new = mask.encode("ascii")
+    keep = (b"", new)
+    if data[ua:ub] in keep and data[ma:mb] in keep:
+        return data, False
+    user = data[ua:ub] if data[ua:ub] == b"" else new
+    machine = data[ma:mb] if data[ma:mb] == b"" else new
+    out = (data[:ua - 2] + struct.pack(">H", len(user)) + user + struct.pack(">H", len(machine)) + machine + data[mb:])
+    return out, True
+
+
 def read(data: bytes) -> Script:
     """The first object of a compiled script."""
     if len(data) < 4 or struct.unpack_from(">I", data)[0] != MAGIC:

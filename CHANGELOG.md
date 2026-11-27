@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.45.0
+
+- **`compile_papyrus` removes your names from the scripts it compiles.** The official compiler writes the Windows user name and the computer's name into the header of every `.pex`. They are now replaced with `anonymous` in each script the call compiled; `anonymize: false` keeps them.
+  - Only the files this call compiled are touched, never another script in the mod.
+  - The game never reads these two fields. The source file name in the header is a bare name (checked on the live compiler), so it stays.
+  - The answer marks each script `anonymized` and never repeats the names.
+  - A script that can't be rewritten stays as compiled, with a warning.
+- `pex.py` gains `header()` and `anonymize()`. The idea follows AFKPexAnon (namralkeeg, MIT); no code was copied.
+
 ## 0.44.0
 
 - **`read_crash_log` names known crash patterns** (`known_patterns`): mesh, FaceGen head, texture, animation/behavior, NPC pathing/navmesh, NVIDIA or AMD graphics driver, Community Shaders, crash during a loading screen, memory nearly full (RAM or video memory 90 % or more), stack overflow, the quest journal. Each match says what it means, what to try and which tools help, and is **strong** or a **hint**.

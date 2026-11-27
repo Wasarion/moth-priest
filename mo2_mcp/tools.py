@@ -64,6 +64,25 @@ def _local_time(mtime: float) -> str:
     return datetime.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def _anonymize_pex(path: str) -> bool:
+    """Replace the user and machine names in a just-compiled .pex; True once the file holds no real names (it
+    is only rewritten if it did). The new file is written beside it and moved in place, so a failure never
+    leaves half a script."""
+    with open(path, "rb") as f:
+        data = f.read()
+    new, changed = pex.anonymize(data)
+    if changed:
+        tmp = path + ".anon.tmp"
+        try:
+            with open(tmp, "wb") as f:
+                f.write(new)
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+    return True
+
+
 def _installed_file_ids(mod_path: str) -> list[int]:
     """The Nexus file ids MO2 noted in a mod's meta.ini, one per archive installed into the mod
     ([installedFiles] 1\\fileid, 2\\fileid, ... size=N). Zero or unreadable entries are left out."""
@@ -3051,6 +3070,7 @@ class Mo2Tools:
         out_dir = _child_dir(folder, "scripts") or os.path.join(folder, "Scripts")
         os.makedirs(out_dir, exist_ok=True)
         timeout = min(max(10.0, float(args.get("timeout_seconds") or 120)), MAX_WAIT)
+        anonymize = args.get("anonymize", True) is not False
         results: list[dict[str, Any]] = []
         for source in sources:
             script = os.path.basename(source)[:-4]
@@ -3078,6 +3098,14 @@ class Mo2Tools:
                 row["warnings"] = warnings
             if row["compiled"]:
                 row["pex"] = pex_path
+                if anonymize:
+                    try:
+                        row["anonymized"] = _anonymize_pex(pex_path)
+                    except (pex.PexError, OSError) as e:
+                        row["anonymized"] = False
+                        row["warnings"] = row.get("warnings", []) + [
+                            f"The user and machine names could not be replaced in {script}.pex: "
+                            f"{e if isinstance(e, pex.PexError) else (e.strerror or type(e).__name__)}"]
             elif not errors:  # failed without a line the tool understands: show what the compiler said
                 row["output"] = [ln for ln in text.splitlines() if ln.strip()][-15:]
             results.append(row)
@@ -3089,6 +3117,10 @@ class Mo2Tools:
             result["refreshed"] = self._refresh_and_wait()
             result["note"] = ("The game loads a compiled script only when it starts, and a script already running in a "
                               "save keeps its old code: test on a new game or a save from before the script was used.")
+            if anonymize:
+                result["note"] += (f" The compiler writes the Windows user name and the computer's name into every .pex; "
+                                   f"they were replaced with '{pex.ANONYMOUS}' in the scripts marked anonymized "
+                                   "(anonymize=false keeps them).")
         return result
 
     def _ck_output_places(self) -> list[tuple[str, str]]:
@@ -4620,8 +4652,10 @@ class Mo2Tools:
                  "Scripts\\Source); the .pex files are written to its Scripts folder. scripts: names (with or without "
                  ".psc), or all=true for every source in the mod. Other scripts' sources are found in the enabled mods "
                  "by priority, Overwrite and the game's Data folder, as in MO2's virtual folder. A mod installed from a "
-                 "download is refused unless allow_downloaded=true. optimize: the compiler's -op.",
-                 {"mod": s, "scripts": names, "all": b, "optimize": b, "allow_downloaded": b,
+                 "download is refused unless allow_downloaded=true. optimize: the compiler's -op. The compiler writes the "
+                 "Windows user name and the computer's name into every .pex: they are replaced with 'anonymous' in the "
+                 "scripts this call compiled, unless anonymize=false.",
+                 {"mod": s, "scripts": names, "all": b, "optimize": b, "allow_downloaded": b, "anonymize": b,
                   "timeout_seconds": {"type": "integer"}},
                  self.compile_papyrus, ["mod"], writes=True, main_thread=False, timeout=MAX_WAIT + 200),
             Tool("ck_changes", "What the Creation Kit wrote: the files written since it last started (from CKPE's start-up "
