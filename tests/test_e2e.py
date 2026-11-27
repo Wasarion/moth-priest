@@ -3959,7 +3959,34 @@ def client():
                   and os.path.join(proot_, "Pap Downloaded", "Scripts", "Source") in imp_
                   and pcalls_[0][2] == "-f=TESV_Papyrus_Flags.flg" and pcalls_[0][4] == "-o=" + os.path.join(proot_, "WIP Mine", "Scripts"))
             e,t = call("compile_papyrus", {"mod": "WIP Mine", "all": True}); r = json.loads(t) if not e else {}
-            check("compile_papyrus: all=true compiles every source of the mod", not e and [x["script"] for x in r["scripts"]] == ["MineBad", "MineGood"])
+            check("compile_papyrus: all=true compiles every source of the mod", not e and [x["script"] for x in r["scripts"]] == ["MineBad", "MineGood"]
+                  and "decompiled_left_out" not in r)
+            # decompiled sources (made by decompile_papyrus) are there to compile against: 'all' must not turn them into
+            # loose .pex files that would override the real mod's scripts
+            dec_ = "; DECOMPILED from SKI_Dec.pex by papyrus_analyzer: not the original source.\nScriptName SKI_Dec\n"
+            pw_("WIP Mine", "Source/Scripts/SKI_Dec.psc", dec_)
+            dec_pex_ = os.path.join(proot_, "WIP Mine", "Scripts", "SKI_Dec.pex")
+            n_before_ = len(pcalls_)
+            e,t = call("compile_papyrus", {"mod": "WIP Mine", "all": True}); r = json.loads(t) if not e else {}
+            check("compile_papyrus: all=true leaves decompiled sources out, counts them and says how to compile them anyway",
+                  not e and [x["script"] for x in r["scripts"]] == ["MineBad", "MineGood"] and r["decompiled_left_out"] == 1
+                  and not os.path.exists(dec_pex_) and len(pcalls_) == n_before_ + 2
+                  and "decompiled" in r["note"] and "scripts" in r["note"])
+            e,t = call("compile_papyrus", {"mod": "WIP Mine", "scripts": ["SKI_Dec", "MineGood"]}); r = json.loads(t) if not e else {}
+            by_ = {x["script"]: x for x in r.get("scripts", [])}
+            check("compile_papyrus: a decompiled source that is named is compiled, with a warning that its .pex can override the original",
+                  not e and r["compiled"] == 2 and os.path.isfile(dec_pex_) and "decompiled_left_out" not in r
+                  and any("decompiled" in w and "override" in w for w in by_["SKI_Dec"].get("warnings", []))
+                  and "warnings" not in by_["MineGood"])
+            os.remove(dec_pex_); os.remove(os.path.join(proot_, "WIP Mine", "Source", "Scripts", "SKI_Dec.psc"))
+            pw_("Pap OnlyDec", "Source/Scripts/SKI_Dec.psc", dec_)
+            org.ml.order.append("Pap OnlyDec"); org.ml.mods["Pap OnlyDec"] = OwnMod("Pap OnlyDec", os.path.join(proot_, "Pap OnlyDec")); org.ml.active.add("Pap OnlyDec")
+            n_before_ = len(pcalls_); before_ = org.refreshed
+            e,t = call("compile_papyrus", {"mod": "Pap OnlyDec", "all": True}); r = json.loads(t) if not e else {}
+            check("compile_papyrus: all=true in a mod with only decompiled sources compiles nothing and says why",
+                  not e and r["compiled"] == 0 and r["failed"] == 0 and r["scripts"] == [] and r["decompiled_left_out"] == 1
+                  and len(pcalls_) == n_before_ and org.refreshed == before_ and "decompiled" in r["note"]
+                  and not os.path.exists(os.path.join(proot_, "Pap OnlyDec", "Scripts")))
             def silent_(cmd, cwd, timeout): return 1, "Unable to find flags file: x\n"
             plug._tools.run_process = silent_
             e,t = call("compile_papyrus", {"mod": "WIP Mine", "scripts": ["MineGood"]}); r = json.loads(t) if not e else {}
@@ -3972,8 +3999,9 @@ def client():
             check("compile_papyrus: a compiler that hangs is reported, not waited for", not e and "did not finish" in r["scripts"][0]["error"])
         finally:
             plug._tools.run_process = real_run_
-            for n_ in ("WIP Mine", "Pap Base", "Pap Downloaded", "Pap Empty"):
-                org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
+            for n_ in ("WIP Mine", "Pap Base", "Pap Downloaded", "Pap Empty", "Pap OnlyDec"):
+                if n_ in org.ml.mods:
+                    org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
         # -- decompile_papyrus --
         from fixtures import make_bsa as dc_bsa, make_pex as dc_pex
         droot_ = os.path.join(tmp, "mods")

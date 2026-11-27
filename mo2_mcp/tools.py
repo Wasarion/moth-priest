@@ -49,6 +49,8 @@ BACKUP_FOLDER = "mo2mcp_backups"
 MENU_STATE = "mo2mcp_menus.json"  # in the profile folder: the menus check_menus saw last time
 MAX_BACKUPS_LISTED = 50
 MAX_WAIT = 600  # seconds one wait_for_run or wait_for_download call may block
+DECOMPILED_LEFT_OUT = ("Files made by decompile_papyrus are there to compile against: compiled, their .pex could "
+                       "override the original scripts. Name them in 'scripts' to compile them anyway.")
 DECOMPILE_MAX = 300      # scripts one decompile_papyrus call may decompile, needed ones included
 DECOMPILE_TIMEOUT = 120  # seconds for Papyrus Analyzer to decompile them
 LINT_TIMEOUT = 120       # seconds for Papyrus Analyzer to check a mod's scripts
@@ -3081,8 +3083,14 @@ class Mo2Tools:
         if not os.path.isfile(compiler):
             raise ToolError(f"The Papyrus compiler was not found at {compiler}. It is installed with the Creation Kit.")
         wanted = [str(n) for n in args.get("scripts") or []]
+        left_out = 0   # decompiled sources 'all' skipped: they are there to compile against, not to be compiled
         if args.get("all"):
             sources = papyrus.all_sources(folder)
+            kept = [p for p in sources if not papyrus.is_decompiled(p)]
+            left_out, sources = len(sources) - len(kept), kept
+            if left_out and not sources:
+                return {"mod": mod, "compiled": 0, "failed": 0, "decompiled_left_out": left_out, "scripts": [],
+                        "note": f"Every source in this mod is a decompiled file. {DECOMPILED_LEFT_OUT} Nothing was compiled."}
         else:
             if not wanted:
                 raise ToolError("Give 'scripts' (names, with or without .psc) or all=true.")
@@ -3132,6 +3140,10 @@ class Mo2Tools:
                 row["warnings"] = warnings
             if row["compiled"]:
                 row["pex"] = pex_path
+                if papyrus.is_decompiled(source):   # only reached when the script was named
+                    row["warnings"] = row.get("warnings", []) + [
+                        f"{script}.psc is a decompiled file: this {script}.pex can override the original script while "
+                        "this mod is enabled."]
                 if anonymize:
                     try:
                         row["anonymized"] = _anonymize_pex(pex_path)
@@ -3147,14 +3159,20 @@ class Mo2Tools:
         log.info(f"compile_papyrus: {ok} of {len(results)} script(s) compiled into {out_dir}")
         result: dict[str, Any] = {"mod": mod, "compiled": ok, "failed": len(results) - ok, "output_folder": out_dir,
                                   "source_folders_searched": len(imports), "scripts": results}
+        notes: list[str] = []
         if ok:
             result["refreshed"] = self._refresh_and_wait()
-            result["note"] = ("The game loads a compiled script only when it starts, and a script already running in a "
-                              "save keeps its old code: test on a new game or a save from before the script was used.")
+            notes.append("The game loads a compiled script only when it starts, and a script already running in a "
+                         "save keeps its old code: test on a new game or a save from before the script was used.")
             if anonymize:
-                result["note"] += (f" The compiler writes the Windows user name and the computer's name into every .pex; "
-                                   f"they were replaced with '{pex.ANONYMOUS}' in the scripts marked anonymized "
-                                   "(anonymize=false keeps them).")
+                notes.append(f"The compiler writes the Windows user name and the computer's name into every .pex; "
+                             f"they were replaced with '{pex.ANONYMOUS}' in the scripts marked anonymized "
+                             "(anonymize=false keeps them).")
+        if left_out:
+            result["decompiled_left_out"] = left_out
+            notes.append(f"{left_out} decompiled source(s) were left out. {DECOMPILED_LEFT_OUT}")
+        if notes:
+            result["note"] = " ".join(notes)
         return result
 
     def decompile_papyrus(self, args: dict[str, Any]) -> Any:
@@ -5000,7 +5018,8 @@ class Mo2Tools:
             Tool("compile_papyrus", "Compile Papyrus scripts of one mod with the game's own compiler (installed with the "
                  "Creation Kit) and return its errors by line. mod: the mod that holds the sources (Source\\Scripts or "
                  "Scripts\\Source); the .pex files are written to its Scripts folder. scripts: names (with or without "
-                 ".psc), or all=true for every source in the mod. Other scripts' sources are found in the enabled mods "
+                 ".psc), or all=true for every source in the mod except files made by decompile_papyrus (those are "
+                 "only compiled when named). Other scripts' sources are found in the enabled mods "
                  "by priority, Overwrite and the game's Data folder, as in MO2's virtual folder. A mod installed from a "
                  "download is refused unless allow_downloaded=true. optimize: the compiler's -op. The compiler writes the "
                  "Windows user name and the computer's name into every .pex: they are replaced with 'anonymous' in the "

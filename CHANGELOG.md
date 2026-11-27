@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.47.1
+
+- `compile_papyrus` with `all` no longer compiles files made by `decompile_papyrus`. Those sources are there so your own scripts can be compiled against them; compiled, they became loose `.pex` files that can override the original mod's scripts while your mod is enabled. They are counted in `decompiled_left_out`, and the note says how to compile them anyway.
+  - A decompiled source that is named in `scripts` is still compiled, with a warning on that script that its `.pex` can override the original.
+  - A mod whose sources are all decompiled files: `all` compiles nothing and says why.
+
 ## 0.47.0
 
 - New tool **`lint_papyrus`** (62 tools): checks one mod's script sources for likely mistakes with Papyrus Analyzer's linter. Examples: a variable never read, `GoToState` with a state that doesn't exist, an event or callback name one typo away from a real one, `RegisterForUpdate` that can pile up, unreachable code.
