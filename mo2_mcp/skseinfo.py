@@ -75,7 +75,7 @@ def _exports(data: bytes) -> tuple[dict[str, int], list[tuple[int, int, int]]]:
     (magic,) = struct.unpack_from("<H", data, opt)
     dirs = opt + (112 if magic == 0x20B else 96)
     (n_dirs,) = struct.unpack_from("<I", data, dirs - 4)
-    export_rva, export_size = struct.unpack_from("<II", data, dirs) if n_dirs else (0, 0)
+    export_rva, _export_size = struct.unpack_from("<II", data, dirs) if n_dirs else (0, 0)
     sections = []
     for i in range(n_sections):
         h = opt + opt_size + 40 * i

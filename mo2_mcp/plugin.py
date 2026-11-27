@@ -95,7 +95,7 @@ class McpPlugin(mobase.IPlugin):
         return [
             mobase.PluginSetting("port", "Local TCP port (127.0.0.1) for the MCP bridge", 52525),
             mobase.PluginSetting("extra_instructions", "Extra text appended to the instructions the AI client receives (e.g. your build's rules)", ""),
-            mobase.PluginSetting("papyrus_analyzer", "Full path of papyrus_analyzer.exe for decompile_papyrus (leave empty to look in a 'Papyrus Analyzer' folder beside MO2's program folder)", ""),
+            mobase.PluginSetting("papyrus_analyzer", "Full path of papyrus_analyzer.exe for decompile_papyrus and lint_papyrus (leave empty to look in a 'Papyrus Analyzer' folder beside MO2's program folder)", ""),
             mobase.PluginSetting("lol_token", "Load Order Library API token for share_load_order (leave empty for anonymous uploads). Never shown to the AI.", ""),
         ]
 

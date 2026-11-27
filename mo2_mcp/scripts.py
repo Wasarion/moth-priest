@@ -34,12 +34,6 @@ def vmad_scripts(raw: bytes) -> list[tuple[str, list[str]]]:
     return [(name, [p for p, _ in props]) for name, props in _vmad(raw)]
 
 
-def vmad_strings(raw: bytes) -> list[tuple[str, dict[str, str]]]:
-    """The scripts of a record's VMAD and the text properties (type 2) it sets on each: lower-case property
-    name -> value. Other properties are left out."""
-    return [(name, {p.lower(): v for p, v in props if isinstance(v, str)}) for name, props in _vmad(raw)]
-
-
 def vmad_values(raw: bytes) -> list[tuple[str, dict[str, str | int | float | bool]]]:
     """The scripts of a record's VMAD and the plain values (text, int, float, bool) it sets on each:
     lower-case property name -> value. Objects and arrays are left out."""

@@ -119,7 +119,7 @@ DECOMPILED_MARK = "; DECOMPILED from"  # how every file Papyrus Analyzer decompi
 def is_decompiled(path: str) -> bool:
     """Whether a .psc is a decompiled file (it starts with Papyrus Analyzer's header), not a hand-written source."""
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             return f.read(200).lstrip("\ufeff \t\r\n").startswith(DECOMPILED_MARK)
     except OSError:
         return False

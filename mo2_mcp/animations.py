@@ -74,7 +74,7 @@ def oar_folders_without_config(paths: Iterable[str]) -> list[str]:
 
 def oar_config_paths(paths: Iterable[str]) -> list[str]:
     """Every config.json and user.json under OAR."""
-    return sorted(p for p in paths if OAR in p and (p.endswith("\\config.json") or p.endswith("\\user.json")))
+    return sorted(p for p in paths if OAR in p and p.endswith(("\\config.json", "\\user.json")))
 
 
 def dar_folders_without_conditions(paths: Iterable[str]) -> list[str]:

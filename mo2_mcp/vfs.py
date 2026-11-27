@@ -140,11 +140,12 @@ def build(inp: VfsInput) -> Vfs:
         for e in entries:
             files.setdefault(e.path, []).append(Source("bsa", owner, path, e.size, when))
 
-    for name in game_archives(inp.game_ini):
+    game = game_archives(inp.game_ini)
+    for name in game:
         path = phys.get(name.lower())
         if path:
             add_archive(path, name)
-    used = {n.lower() for n in game_archives(inp.game_ini)}
+    used = {n.lower() for n in game}
     for plugin in inp.plugins:
         stem = os.path.splitext(plugin)[0].lower()
         mine = [n for n in (stem + ".bsa", stem + " - textures.bsa") if n in phys and n not in used]

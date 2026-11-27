@@ -107,6 +107,6 @@ def flags(path: str, info: DdsInfo) -> list[str]:
         out.append("not_power_of_two")
     stem = path.rsplit(".", 1)[0]
     # BC1 is how vanilla stores normal maps without specular, so only one- and two-channel formats are flagged
-    if (stem.endswith("_n") or stem.endswith("_msn")) and info.format in ("BC4", "BC5"):
+    if stem.endswith(("_n", "_msn")) and info.format in ("BC4", "BC5"):
         out.append("normal_map_format")
     return out

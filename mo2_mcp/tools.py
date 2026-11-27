@@ -10,17 +10,17 @@ import codecs
 import collections
 import configparser
 import datetime
+import fnmatch
 import json
 import locale
-import fnmatch
 import logging
 import os
 import re
-import sys
 import shutil
-import tempfile
 import struct
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 from typing import Any, Callable, Mapping
@@ -32,7 +32,9 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTree
 
 from .mcp import Tool, ToolError
 from .espm import light_verdict, read_plugin
-from . import animations, archives, assets, backups, bsa, hotkeys, cksession, cksettings, crashlog, crashpatterns, dialogs, dumps, facegen, fomod, installs, dds, interface, lol, loot, menus, modcompare, nexus, nif, outputs, papyrus, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs
+from . import (animations, archives, assets, backups, bsa, cksession, cksettings, crashlog, crashpatterns, dds, dialogs,
+               dumps, facegen, fomod, hotkeys, installs, interface, lol, loot, menus, modcompare, nexus, nif, outputs,
+               papyrus, patches, pex, records, saves, scripts, seq, skseinfo, snapshots, swf, toollogs, vfs)
 from .cshaders import ini_version, parse_cs_log
 from .procs import RunTracker
 from .skse import dll_file_version, parse_skse_log
@@ -140,6 +142,11 @@ def _installed_file_ids(mod_path: str) -> list[int]:
         if fid > 0 and fid not in out:
             out.append(fid)
     return out
+
+
+def _unreadable_archives(index: vfs.Vfs) -> list[dict[str, str]]:
+    """The archives the virtual-folder index could not read, for a tool's answer (file name, owner, error)."""
+    return [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]} for u in index.unreadable]
 
 
 def _flag(state: Any, flag: Any) -> bool:
@@ -824,8 +831,7 @@ class Mo2Tools:
         if len(orphaned) > self.MAX_ORPHANS:
             out["orphaned_more"] = len(orphaned) - self.MAX_ORPHANS
         if index.unreadable:
-            out["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
-                                          for u in index.unreadable]
+            out["archives_unreadable"] = _unreadable_archives(index)
         base = sorted({o["script"] for o in orphaned} & self.BASE_SCRIPTS)
         if base:
             out["warning"] = (f"Built-in scripts look orphaned ({', '.join(base)}): the Data folder could not be read in "
@@ -857,8 +863,7 @@ class Mo2Tools:
         if len(paths) > limit:
             result["more"] = len(paths) - limit
         if index.unreadable:
-            result["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
-                                             for u in index.unreadable]
+            result["archives_unreadable"] = _unreadable_archives(index)
         return result
 
     def check_animations(self, args: dict[str, Any]) -> Any:
@@ -948,8 +953,7 @@ class Mo2Tools:
             if len(unreadable) > 50:
                 result["unreadable_more"] = len(unreadable) - 50
         if index.unreadable:
-            result["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
-                                             for u in index.unreadable]
+            result["archives_unreadable"] = _unreadable_archives(index)
         result["note"] = ("Every animation file (.hkx) the game sees, by the mod or archive that wins it. formats: se (works), "
                           "le (Oldrim 32-bit: crashes SE), xml (the game can't load it), tagfile (works). classes: game "
                           "(Bethesda's own, counted only), replaces_game, new, oar, dar. oar/dar: folders the replacers "
@@ -1439,8 +1443,7 @@ class Mo2Tools:
             if len(unreadable) > 50:
                 result["unreadable_more"] = len(unreadable) - 50
         if index.unreadable:
-            result["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
-                                             for u in index.unreadable]
+            result["archives_unreadable"] = _unreadable_archives(index)
         result["note"] = ("Every interface file (.swf) the game sees, by the mod or archive that wins it: class (game = "
                           "Bethesda's own, counted only; replaces_game; new), compression and SWF version. as3: menus made "
                           "for ActionScript 3, which Skyrim can't run. lost_skyui: a menu built on SkyUI that another mod's "
@@ -1577,8 +1580,7 @@ class Mo2Tools:
             if len(unreadable) > 50:
                 result["unreadable_more"] = len(unreadable) - 50
         if index.unreadable:
-            result["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
-                                             for u in index.unreadable]
+            result["archives_unreadable"] = _unreadable_archives(index)
         result["note"] = ("overrides: scripts more than one mod provides where the winning copy lacks properties, states or "
                           "functions another copy has (set_by_records: lacking properties that plugin records still set). "
                           "properties: script properties the winning records set that the winning script (with its parents) "
@@ -1788,8 +1790,7 @@ class Mo2Tools:
         if unreadable:
             result["unreadable"] = unreadable
         if index.unreadable:
-            result["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
-                                             for u in index.unreadable]
+            result["archives_unreadable"] = _unreadable_archives(index)
         result["note"] = ("Every texture the game sees (loose and in BSAs), by the mod or archive that wins it, largest "
                           "estimated video memory first. vram_bytes is an estimate from the header (all mip levels, six "
                           "faces for cubemaps). Flags (textures\\ only; not for generated LOD, terrain, facegen or flowmap "
@@ -1825,7 +1826,7 @@ class Mo2Tools:
         try:
             mesh = nif.read(vfs.read(inp, rel, src))
         except (OSError, KeyError, ValueError) as e:
-            raise ToolError(f"Could not read '{rel}' from {src.owner}: {e}")
+            raise ToolError(f"Could not read '{rel}' from {src.owner}: {e}") from e
 
         def texture(t: nif.TexSlot) -> dict[str, Any]:
             path = assets.asset_path(t.path.encode("cp1252", "replace"), "textures")
@@ -2026,7 +2027,7 @@ class Mo2Tools:
             return {"old": old, "new": new,
                     "old_dir": ml.getMod(old).absolutePath(), "new_dir": ml.getMod(new).absolutePath(),
                     "old_enabled": _flag(ml.state(old), mobase.ModState.ACTIVE),
-                    "order": [n for n in ml.allModsByProfilePriority()], "vfs": vfs_in,
+                    "order": list(ml.allModsByProfilePriority()), "vfs": vfs_in,
                     "active": [(p, self.org.resolvePath(p)) for p in active],
                     "game_version": game.gameVersion(),
                     "skse_log": os.path.join(game.documentsDirectory().absolutePath(), "SKSE", "skse64.log")}
@@ -2121,7 +2122,7 @@ class Mo2Tools:
             with open(st["skse_log"], encoding="utf-8", errors="replace") as f:
                 log_skse = parse_skse_log(f.read()).skse_version
         address_files = {k.rsplit("\\", 1)[-1] for k in index.files if k.startswith("skse\\plugins\\") and k.endswith(".bin")}
-        dlls = {k: v for k, v in (("old", old_files), ("new", new_files))}
+        dlls = {"old": old_files, "new": new_files}
         dll_names = {side: {r.rsplit("/", 1)[-1]: e for r, e in files.items() if r.startswith("skse/plugins/")
                             and r.endswith(".dll") and e.path} for side, files in dlls.items()}
         real = {side: {os.path.basename(e.path).lower(): os.path.basename(e.path) for e in d.values()}
@@ -2881,7 +2882,7 @@ class Mo2Tools:
                     have = seq.read(vfs.read(inp, rel, found[0], cache))
                 except (OSError, ValueError, KeyError) as e:
                     error = str(e)
-            verdict, lacking, extra = seq.compare(need, have)
+            verdict, lacking, _extra = seq.compare(need, have)
             if error:
                 verdict = "unreadable"
             lack = set(lacking)
@@ -3121,7 +3122,7 @@ class Mo2Tools:
             row: dict[str, Any] = {"script": script}
             try:
                 cmd = papyrus.command(compiler, source, imports, out_dir, bool(args.get("optimize")))
-                code, text = self.run_process(cmd, os.path.dirname(compiler), timeout)
+                _code, text = self.run_process(cmd, os.path.dirname(compiler), timeout)
             except ValueError as e:
                 raise ToolError(f"{e} Nothing was compiled.") from e
             except subprocess.TimeoutExpired:
@@ -3895,8 +3896,7 @@ class Mo2Tools:
         if unreadable:
             result["unreadable"] = unreadable
         if index.unreadable:
-            result["archives_unreadable"] = [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]}
-                                             for u in index.unreadable]
+            result["archives_unreadable"] = _unreadable_archives(index)
         if args.get("nif_textures", True):
             cache: dict[str, dict[str, Any]] = {}
             # the base game's archives, and those of Bethesda's plugins (Creation Club)
@@ -3963,7 +3963,7 @@ class Mo2Tools:
         kinds = {n: outputs.detect_kind(path) for n, path, _ in mods if "output" in n.lower()}
         if chosen is not None:
             kinds |= {n: outputs.detect_kind(path) for n, path, _ in mods if n in chosen}
-        targets = chosen if chosen is not None else [n for n in kinds]
+        targets = chosen if chosen is not None else list(kinds)
 
         def fmt(t: float) -> str:
             return time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
@@ -4565,7 +4565,7 @@ class Mo2Tools:
         window opens, when another window waits for the user, or after wait_seconds (installs.py)."""
         path = str(args["archive"])
         if not os.path.isabs(path):
-            path = os.path.join(self.invoke(lambda: self.org.downloadsPath(), 30), path)
+            path = os.path.join(self.invoke(self.org.downloadsPath, 30), path)
         if not os.path.isfile(path):
             raise ToolError(f"Archive not found: {path}")
         busy = self.installs.running()
@@ -5181,7 +5181,8 @@ class Mo2Tools:
                  timeout=REFRESH_WAIT + 400),
             Tool("rename_mod", "Rename a mod or separator (a separator keeps its separator status).",
                  {"name": s, "new_name": s}, self.rename_mod, ["name", "new_name"], writes=True, backs_up=True),
-            Tool("run_executable", "Start an MO2 executable by title (e.g. 'SSEEdit', 'LOOT') with the VFS. Returns at once with a run_id. Optional args replace the configured arguments.",
+            Tool("run_executable", "Start an MO2 executable by title (e.g. 'SSEEdit', 'LOOT') with the VFS. Returns at "
+                 "once with a run_id. Optional args replace the configured arguments.",
                  {"executable": s, "args": names, "cwd": s}, self.run_executable, ["executable"], writes=True, backs_up=True),
             Tool("wait_for_run", f"Wait (max {MAX_WAIT} s per call) for a started program to finish; refreshes MO2 afterwards unless refresh=false.",
                  {"run_id": {"type": "integer"}, "timeout_seconds": {"type": "integer"}, "refresh": b},
@@ -5192,23 +5193,38 @@ class Mo2Tools:
                  "shows LOOT's last messages and what its last sort moved.",
                  {"executable": s, "dry_run": b, "timeout_seconds": {"type": "integer"}},
                  self.loot_sort, writes=True, backs_up=True, main_thread=False, timeout=MAX_WAIT + 200),
-            Tool("install_mod", "Install an archive from the downloads folder (or an absolute path). ONLY after the user approved this exact install in chat; MO2 also asks them to confirm. Comes back when done (installed mod, install_id), when MO2's FOMOD installer opens (status fomod with its first page: then show the user the page, propose options and wait for their OK before calling fomod), when another MO2 window waits for the user (status dialog), or after wait_seconds (default 60; then wait_for_install).",
+            Tool("install_mod", "Install an archive from the downloads folder (or an absolute path). ONLY after the "
+                 "user approved this exact install in chat; MO2 also asks them to confirm. Comes back when done "
+                 "(installed mod, install_id), when MO2's FOMOD installer opens (status fomod with its first page: then "
+                 "show the user the page, propose options and wait for their OK before calling fomod), when another MO2 "
+                 "window waits for the user (status dialog), or after wait_seconds (default 60; then wait_for_install).",
                  {"archive": s, "name": s, "wait_seconds": {"type": "integer"}}, self.install_mod, ["archive"],
                  writes=True, backs_up=True, main_thread=False, timeout=MAX_WAIT + 60),
-            Tool("fomod", "Drive the FOMOD installer window of an install started with install_mod. Without select/unselect/action it reads the current page. select / unselect: option names on the current page (case-insensitive; \"Group/Option\" when a name is in two groups); action: next, back, install (last page only) or cancel. NEVER choose an option the user didn't approve in chat. Comes back with the next page, or with the install's result after install.",
+            Tool("fomod", "Drive the FOMOD installer window of an install started with install_mod. Without "
+                 "select/unselect/action it reads the current page. select / unselect: option names on the current page "
+                 "(case-insensitive; \"Group/Option\" when a name is in two groups); action: next, back, install (last "
+                 "page only) or cancel. NEVER choose an option the user didn't approve in chat. Comes back with the "
+                 "next page, or with the install's result after install.",
                  {"install_id": {"type": "integer"}, "select": {"type": "array", "items": s},
                   "unselect": {"type": "array", "items": s}, "action": {"type": "string", "enum": ["next", "back", "install", "cancel"]}},
                  self.fomod_step, ["install_id"], writes=True, on_fomod=True, main_thread=False, timeout=120),
             Tool("wait_for_install", f"Wait (max {INSTALL_WAIT_MAX} s) for an install started with install_mod: its result, or its FOMOD page / open window.",
                  {"install_id": {"type": "integer"}, "timeout_seconds": {"type": "integer"}},
                  self.wait_for_install, ["install_id"], main_thread=False, timeout=MAX_WAIT + 60),
-            Tool("download_mod", "Download a Nexus file into MO2's downloads folder through MO2's own Nexus login (needs Premium). ONLY after the user approved this exact file (mod name, file name, Nexus page) in chat. Get mod_id and file_id with nexus_files. Waits up to wait_seconds (default 300) and returns the archive name for install_mod.",
+            Tool("download_mod", "Download a Nexus file into MO2's downloads folder through MO2's own Nexus login "
+                 "(needs Premium). ONLY after the user approved this exact file (mod name, file name, Nexus page) in "
+                 "chat. Get mod_id and file_id with nexus_files. Waits up to wait_seconds (default 300) and returns the "
+                 "archive name for install_mod.",
                  {"mod_id": {"type": "integer"}, "file_id": {"type": "integer"}, "wait_seconds": {"type": "integer"}},
                  self.download_mod, ["mod_id", "file_id"], writes=True, main_thread=False, timeout=MAX_WAIT + 70),
             Tool("wait_for_download", f"Wait (max {MAX_WAIT} s per call) for a download started with download_mod to finish.",
                  {"download_id": {"type": "integer"}, "timeout_seconds": {"type": "integer"}},
                  self.wait_for_download, ["download_id"], main_thread=False, timeout=MAX_WAIT + 70),
-            Tool("nexus_files", "A Nexus mod's details (name, version, author, last update, page) and its files with the file_id that download_mod needs: main, update and optional files first, newest first; old and archived files only with all=true. Also which installed MO2 mods come from this Nexus page, with their version and installed file_ids, to spot an update. Reads only public Nexus data through Nexus's GraphQL API: no API key, no account. mod_id is the number in the mod page's address.",
+            Tool("nexus_files", "A Nexus mod's details (name, version, author, last update, page) and its files with "
+                 "the file_id that download_mod needs: main, update and optional files first, newest first; old and "
+                 "archived files only with all=true. Also which installed MO2 mods come from this Nexus page, with "
+                 "their version and installed file_ids, to spot an update. Reads only public Nexus data through Nexus's "
+                 "GraphQL API: no API key, no account. mod_id is the number in the mod page's address.",
                  {"mod_id": {"type": "integer"}, "all": b}, self.nexus_files, ["mod_id"], main_thread=False,
                  open_world=True, timeout=60),
         ]
