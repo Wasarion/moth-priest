@@ -154,3 +154,67 @@ def script_sources(folders: list[str]) -> dict[str, str]:
             if n.lower().endswith(".psc"):
                 found.setdefault(n[:-4].lower(), folder)
     return found
+
+
+@dataclass
+class Finding:
+    file: str
+    line: int
+    column: int
+    level: str     # "error" | "warning"
+    lint: str      # the lint's name, e.g. unused-local
+    message: str
+
+
+def _toml_path(path: str) -> str:
+    """A path as a TOML string: forward slashes, so only a quote and control characters need escaping."""
+    out = []
+    for ch in path.replace("\\", "/"):
+        if ch == '"':
+            out.append('\\"')
+        elif ord(ch) < 0x20 or ord(ch) == 0x7F:
+            out.append(f"\\u{ord(ch):04X}")
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
+
+
+def lint_manifest(sources: list[str], imports: list[str], flags: str | None) -> str:
+    """A papyrus.toml that tells Papyrus Analyzer's linter where the scripts are: the folders being checked, the
+    folders of the other scripts they use, and the flags file. Without it the linter only knows the base game."""
+    lines = ['[package]', 'name = "mo2-mcp-lint"', 'version = "0.0.0"', '', '[build]',
+             'sources = [' + ", ".join(_toml_path(p) for p in sources) + ']',
+             'imports = [' + ", ".join(_toml_path(p) for p in imports) + ']']
+    if flags:
+        lines.append('flags = ' + _toml_path(flags))
+    return "\n".join(lines) + "\n"
+
+
+def lint_command(analyzer: str, paths: list[str], pedantic: bool = False) -> list[str]:
+    """Papyrus Analyzer's command line to check scripts or folders. Never --fix: the tool only reads."""
+    args = [analyzer, "lint"] + (["-W", "pedantic"] if pedantic else []) + paths
+    if sum(len(a) + 3 for a in args) > MAX_COMMAND:
+        raise ValueError(f"Too many scripts for one command line ({len(paths)}).")
+    return args
+
+
+def read_lint_output(text: str) -> tuple[list[Finding], list[str], int | None]:
+    """The linter's findings ("path(line,col): warning[lint]: message"), the other lines it printed, and the
+    number of scripts it says it checked ("E errors, W warnings in N scripts"; None without that line)."""
+    findings: list[Finding] = []
+    notes: list[str] = []
+    checked: int | None = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        m = re.match(r"^(.+)\((\d+),(\d+)\): (error|warning)\[([\w-]+)\]: (.*)$", line)
+        if m:
+            findings.append(Finding(m.group(1), int(m.group(2)), int(m.group(3)), m.group(4), m.group(5), m.group(6)))
+            continue
+        s = re.match(r"^\d+ errors?, \d+ warnings? in (\d+) scripts?$", line)
+        if s:
+            checked = int(s.group(1))
+        else:
+            notes.append(line)
+    return findings, notes, checked

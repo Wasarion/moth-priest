@@ -1244,6 +1244,35 @@ def papyrus_pure():
           pp.read_decompile_output(dout_) == {"broken": "invalid magic number 0x6E6F7420 at offset 0"}
           and pp.read_decompile_output("decompiled 2 of 2 files of x into y\n") == {}
           and pp.read_decompile_output("C:\\in\\A.pex: bad import of b.pex: missing\n") == {"a": "bad import of b.pex: missing"})
+    man_ = pp.lint_manifest(["C:\\Mods\\powerofthree's Tweaks\\Source\\Scripts"], ["C:\\Mods\\A \"quoted\" one\\Scripts\\Source", "D:\\Data\\Source\\Scripts"],
+                            "D:\\Data\\Source\\Scripts\\TESV_Papyrus_Flags.flg")
+    import tomllib as tl_
+    mt_ = tl_.loads(man_)
+    check("linter: the papyrus.toml is valid TOML with sources, imports and the flags file, also with quotes in a path",
+          mt_["build"]["sources"] == ["C:/Mods/powerofthree's Tweaks/Source/Scripts"]
+          and mt_["build"]["imports"] == ['C:/Mods/A "quoted" one/Scripts/Source', "D:/Data/Source/Scripts"]
+          and mt_["build"]["flags"] == "D:/Data/Source/Scripts/TESV_Papyrus_Flags.flg" and mt_["package"]["name"])
+    check("linter: without a flags file the papyrus.toml has none", "flags" not in tl_.loads(pp.lint_manifest(["a"], [], None))["build"])
+    check("linter: the command line never asks for fixes; pedantic is a warning group",
+          pp.lint_command("C:\\T\\pa.exe", ["C:\\M\\Source\\Scripts"], False) == ["C:\\T\\pa.exe", "lint", "C:\\M\\Source\\Scripts"]
+          and pp.lint_command("pa.exe", ["a", "b"], True) == ["pa.exe", "lint", "-W", "pedantic", "a", "b"])
+    lout_ = ("C:\\M\\Source\\Scripts\\My Quest(2).psc(7,6): warning[unused-local]: `unused` is never read\n"
+             "C:\\M\\Source\\Scripts\\Other.psc(11,12): error[index-out-of-bounds]: index 5 of an array of 3 (see x(1,2): y)\n"
+             "C:\\tmp\\papyrus.toml: unknown key `bild`\n\n0 errors, 2 warnings in 7 scripts\n")
+    lf_, ln_, lsum_ = pp.read_lint_output(lout_)
+    check("linter: findings are read with file, line, column, level, lint and message; other lines are notes; the summary is read",
+          [(f.file, f.line, f.column, f.level, f.lint, f.message) for f in lf_] == [
+              ("C:\\M\\Source\\Scripts\\My Quest(2).psc", 7, 6, "warning", "unused-local", "`unused` is never read"),
+              ("C:\\M\\Source\\Scripts\\Other.psc", 11, 12, "error", "index-out-of-bounds", "index 5 of an array of 3 (see x(1,2): y)")]
+          and ln_ == ["C:\\tmp\\papyrus.toml: unknown key `bild`"] and lsum_ == 7)
+    check("linter: output without a summary gives no script count", pp.read_lint_output("error: boom\n") == ([], ["error: boom"], None))
+    odd_ = tl_.loads(pp.lint_manifest(["C:\\M\\a\x7fb\tc\\Å"], [], None))["build"]["sources"]
+    check("linter: control characters and non-ASCII in a path still give valid TOML with the same path", odd_ == ["C:/M/a\x7fb\tc/Å"])
+    import mo2_mcp.tools as tdec_
+    check("program output: UTF-8 is read as UTF-8 (Rust programs), anything else in the PC's own encoding, never an error",
+          tdec_._decode_output("C:\\mods\\Översättning\\x.psc(1,2): warning[a]: b".encode("utf-8")) == "C:\\mods\\Översättning\\x.psc(1,2): warning[a]: b"
+          and "vers" in tdec_._decode_output(b"C:\\mods\\\xd6vers\\x.psc") and "\ufffd" not in tdec_._decode_output("Ö".encode("cp1252")).replace("Ö", "")
+          and tdec_._decode_output(b"") == "")
     sd_ = tempfile.mkdtemp()
     os.makedirs(os.path.join(sd_, "a")); os.makedirs(os.path.join(sd_, "b"))
     for f_ in ("a/Actor.psc", "a/notes.txt", "b/MCM_ConfigBase.PSC"):
@@ -1975,7 +2004,9 @@ def client():
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
         nxt_ = next((t_ for t_ in r["result"]["tools"] if t_["name"] == "nexus_files"), {}).get("annotations", {})
         check("nexus_files reaches a website: open world, not read-only", nxt_.get("openWorldHint") is True and nxt_.get("readOnlyHint") is False)
-        check("tools/list has 61 tools", len(names)==61 and "decompile_papyrus" in names and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        lt_ = next((t_ for t_ in r["result"]["tools"] if t_["name"] == "lint_papyrus"), {}).get("annotations", {})
+        check("lint_papyrus is read-only", lt_.get("readOnlyHint") is True)
+        check("tools/list has 62 tools", len(names)==62 and "lint_papyrus" in names and "decompile_papyrus" in names and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -4109,6 +4140,84 @@ def client():
             org.pl.order.remove("DcMenus.esp"); del org.pl.st["DcMenus.esp"]
             for n_ in ("Dc Menus", "Dc Loose", "Dc Base", "Dc Mine", "Dc Theirs", "Dc Foreign", "Dc Backup"):
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
+        # -- lint_papyrus --
+        lroot_ = os.path.join(tmp, "mods")
+        def lw_(mod, rel, text=""):
+            p_ = os.path.join(lroot_, mod, *rel.split("/")); os.makedirs(os.path.dirname(p_), exist_ok=True)
+            with open(p_, "w") as f: f.write(text)
+        lw_("Lint Mine", "Source/Scripts/LintGood.psc", "Scriptname LintGood\n"); lw_("Lint Mine", "Source/Scripts/LintBad.psc", "Scriptname LintBad\n")
+        lw_("Lint Mine", "Source/Scripts/SKI_Base.psc", "; DECOMPILED from SKI_Base.pex by papyrus_analyzer: not the original source.\nScriptName SKI_Base\n")
+        lw_("Lint Base", "Source/Scripts/TESV_Papyrus_Flags.flg"); lw_("Lint Empty", "readme.txt")
+        for n_, cls_ in (("Lint Mine", Mod), ("Lint Base", Mod), ("Lint Empty", Mod)):
+            org.ml.order.append(n_); org.ml.mods[n_] = cls_(n_, os.path.join(lroot_, n_)); org.ml.active.add(n_)
+        lsrc_ = os.path.join(lroot_, "Lint Mine", "Source", "Scripts")
+        lcalls_ = []
+        def fake_linter_(cmd, cwd, timeout):
+            with open(os.path.join(cwd, "papyrus.toml"), encoding="utf-8") as fh_: lcalls_.append((cmd, fh_.read()))
+            return 0, (f"{os.path.join(lsrc_, 'LintBad.psc')}(7,6): warning[unused-local]: `unused` is never read\n"
+                       f"{os.path.join(lsrc_, 'LintBad.psc')}(11,12): error[index-out-of-bounds]: index 5 of an array of 3\n"
+                       f"{os.path.join(lsrc_, 'LintBad.psc')}(12,1): warning[unused-local]: `x` is never read\n"
+                       f"{os.path.join(lsrc_, 'SKI_Base.psc')}(10,6): warning[unused-script-variable]: `_locked` is never read\n"
+                       "\nsome note from the linter\n1 errors, 3 warnings in 3 scripts\n")
+        real_run_ = plug._tools.run_process; plug._tools.run_process = fake_linter_
+        try:
+            e,t = call("lint_papyrus", {"mod": "Lint Mine"})
+            check("lint_papyrus: without Papyrus Analyzer it says where to put it", e and "papyrus_analyzer.exe" in t and "nexusmods.com" in t and not lcalls_)
+            org.papyrus_analyzer = pa_
+            e,t = call("lint_papyrus", {"mod": "Lint Empty"}); check("lint_papyrus: a mod without sources is refused", e and "no script sources" in t)
+            e,t = call("lint_papyrus", {"mod": "Lint Mine", "scripts": ["Nope"]}); check("lint_papyrus: an unknown script is refused, naming the mod's sources", e and "LintBad, LintGood" in t)
+            e,t = call("lint_papyrus", {"mod": "Lint Mine"}); r = json.loads(t) if not e else {}
+            if e: print("lint_papyrus error:", t)
+            import tomllib as tl2_
+            mt_ = tl2_.loads(lcalls_[0][1]) if lcalls_ else {}
+            check("lint_papyrus: the findings of the mod's own scripts, by script, line and lint; decompiled files are left out",
+                  not e and r["scripts_checked"] == 2 and r["errors"] == 1 and r["warnings"] == 2 and r["decompiled_left_out"] == 1
+                  and r["findings"] == [
+                      {"script": "LintBad", "line": 7, "column": 6, "level": "warning", "lint": "unused-local", "message": "`unused` is never read"},
+                      {"script": "LintBad", "line": 11, "column": 12, "level": "error", "lint": "index-out-of-bounds", "message": "index 5 of an array of 3"},
+                      {"script": "LintBad", "line": 12, "column": 1, "level": "warning", "lint": "unused-local", "message": "`x` is never read"}]
+                  and r["by_lint"] == {"unused-local": 2, "index-out-of-bounds": 1} and r["notes"] == ["some note from the linter"])
+            check("lint_papyrus: the linter gets the mod's source folder, never --fix, and a papyrus.toml with the other mods' sources",
+                  lcalls_[0][0] == [pa_, "lint", lsrc_] and mt_["build"]["sources"] == [lsrc_.replace("\\", "/")]
+                  and os.path.join(lroot_, "Lint Base", "Source", "Scripts").replace("\\", "/") in mt_["build"]["imports"]
+                  and mt_["build"]["flags"].endswith("TESV_Papyrus_Flags.flg") and "--fix" not in lcalls_[0][0])
+            e,t = call("lint_papyrus", {"mod": "Lint Mine", "include_decompiled": True, "pedantic": True, "max_findings": 2}); r = json.loads(t) if not e else {}
+            check("lint_papyrus: decompiled files on request, pedantic on, and the list cut at max_findings with the full counts kept",
+                  not e and r["scripts_checked"] == 3 and r["warnings"] == 3 and len(r["findings"]) == 2 and r["findings_not_shown"] == 2
+                  and "decompiled_left_out" not in r and lcalls_[-1][0][:4] == [pa_, "lint", "-W", "pedantic"])
+            e,t = call("lint_papyrus", {"mod": "Lint Mine", "scripts": ["lintgood.psc"]}); r = json.loads(t) if not e else {}
+            check("lint_papyrus: only the named script's findings are kept",
+                  not e and r["scripts_checked"] == 1 and r["errors"] == 0 and r["warnings"] == 0 and r["findings"] == [])
+            def odd_linter_(cmd, cwd, timeout):
+                return 0, ("\\\\?\\" + os.path.join(lsrc_, "LINTBAD.PSC") + "(7,6): warning[unused-local]: `unused` is never read\n"
+                           + os.path.join(lroot_, "Somewhere Else", "Elsewhere.psc") + "(1,1): warning[unused-local]: `y` is never read\n"
+                           + os.path.join(lsrc_, "SKI_Base.psc") + "(10,6): warning[unused-script-variable]: `_locked` is never read\n"
+                           + "".join(f"note number {i_}\n" for i_ in range(14)) + "0 errors, 3 warnings in 1 scripts\n")
+            plug._tools.run_process = odd_linter_
+            org.ml.active.discard("Lint Base")
+            e,t = call("lint_papyrus", {"mod": "Lint Mine"}); r = json.loads(t) if not e else {}
+            org.ml.active.add("Lint Base"); plug._tools.run_process = fake_linter_
+            check("lint_papyrus: a finding is matched by its script's name, however the linter spells the path",
+                  not e and r["warnings"] == 1 and r["findings"][0]["script"] == "LintBad")
+            check("lint_papyrus: findings in files that weren't asked for are counted, not silently dropped; decompiled ones are expected",
+                  not e and r["findings_in_other_files"] == 1)
+            check("lint_papyrus: it says when the linter checked fewer scripts than asked, when the flags file is missing, and how many notes are cut",
+                  not e and "fewer" in r["note"] and "TESV_Papyrus_Flags.flg" in r["note"] and len(r["notes"]) == 10 and r["notes_not_shown"] == 4)
+            def nothing_mine_(cmd, cwd, timeout):
+                return 0, os.path.join(lroot_, "Somewhere Else", "Elsewhere.psc") + "(1,1): warning[unused-local]: `y` is never read\n0 errors, 1 warnings in 2 scripts\n"
+            plug._tools.run_process = nothing_mine_
+            e,t = call("lint_papyrus", {"mod": "Lint Mine"}); r = json.loads(t) if not e else {}
+            plug._tools.run_process = fake_linter_
+            check("lint_papyrus: findings only in other files are never reported as 'No findings'",
+                  not e and r["findings"] == [] and r["findings_in_other_files"] == 1 and "No findings" not in r.get("note", ""))
+            import subprocess as sp3_
+            def lslow_(cmd, cwd, timeout): raise sp3_.TimeoutExpired(cmd, timeout)
+            plug._tools.run_process = lslow_
+            e,t = call("lint_papyrus", {"mod": "Lint Mine"}); check("lint_papyrus: a linter that hangs is a clear error", e and "did not finish" in t)
+        finally:
+            plug._tools.run_process = real_run_; org.papyrus_analyzer = ""
+            for n_ in ("Lint Mine", "Lint Base", "Lint Empty"):
+                org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
         # -- ck_changes --
         from fixtures import make_plugin as ck_mp
         ckz_ = lambda t: t.encode() + b"\0"
@@ -4520,7 +4629,7 @@ def client():
             for n_ in hk_mods_:
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             if os.path.exists(custom_): os.remove(custom_)
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==61)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==62)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

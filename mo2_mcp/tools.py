@@ -6,10 +6,12 @@ approach of Antiarc123's "MCP - MO2" plugin (Nexus Mods site mod 2549, GPL-3.0-o
 
 from __future__ import annotations
 
+import codecs
 import collections
 import configparser
 import datetime
 import json
+import locale
 import fnmatch
 import logging
 import os
@@ -49,6 +51,7 @@ MAX_BACKUPS_LISTED = 50
 MAX_WAIT = 600  # seconds one wait_for_run or wait_for_download call may block
 DECOMPILE_MAX = 300      # scripts one decompile_papyrus call may decompile, needed ones included
 DECOMPILE_TIMEOUT = 120  # seconds for Papyrus Analyzer to decompile them
+LINT_TIMEOUT = 120       # seconds for Papyrus Analyzer to check a mod's scripts
 DUMP_LOG_WINDOW = 300  # seconds: a Crash Logger log this close to a dump's time counts as written for the same crash
 REFRESH_WAIT = 120  # seconds to wait for MO2 to finish a refresh
 BAD_NAME = re.compile(r'[\\/:*?"<>|]')
@@ -65,6 +68,34 @@ def _size(path: str) -> int:
 
 def _local_time(mtime: float) -> str:
     return datetime.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _decode_output(raw: bytes) -> str:
+    """What a console program printed, as text. Rust programs (Papyrus Analyzer) print UTF-8, older ones (the
+    Papyrus compiler) the PC's own code page: text that is valid UTF-8 is read as that, anything else in the PC's
+    encoding. With a path such as "Översättning" a wrong guess would garble the path and lose its findings."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        own = locale.getpreferredencoding(False) or "cp1252"
+        if codecs.lookup(own).name == "utf-8":      # not valid UTF-8, so it is some 8-bit code page
+            own = "cp1252"
+        text = raw.decode(own, errors="replace")
+    return text.replace("\r\n", "\n")
+
+
+def _papyrus_analyzer(setting: str, app_dir: str) -> str:
+    """The path of papyrus_analyzer.exe: the plugin setting (a file or its folder), else a 'Papyrus Analyzer' folder
+    beside MO2's program folder. It is a program the user installs; a ToolError says how when it isn't there."""
+    path = setting or os.path.join(os.path.dirname(os.path.normpath(app_dir)), papyrus.ANALYZER_FOLDER, papyrus.ANALYZER)
+    if os.path.isdir(path):
+        path = os.path.join(path, papyrus.ANALYZER)
+    if not os.path.isfile(path):
+        raise ToolError(f"Papyrus Analyzer was not found at {path}. The user downloads it from "
+                        f"{papyrus.ANALYZER_PAGE} and puts {papyrus.ANALYZER} in a folder '{papyrus.ANALYZER_FOLDER}' "
+                        "beside MO2's program folder, or sets its full path in MO2: Settings > Plugins > "
+                        "Claude MCP Server > papyrus_analyzer. Nothing was done.")
+    return path
 
 
 def _anonymize_pex(path: str) -> bool:
@@ -3027,9 +3058,9 @@ class Mo2Tools:
     @staticmethod
     def _run_process(cmd: list[str], cwd: str, timeout: float) -> tuple[int, str]:
         """Run a console program without a window; (exit code, everything it printed)."""
-        done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace", timeout=timeout,
+        done = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=timeout,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return done.returncode, (done.stdout or "") + "\n" + (done.stderr or "")
+        return done.returncode, _decode_output(done.stdout or b"") + "\n" + _decode_output(done.stderr or b"")
 
     def compile_papyrus(self, args: dict[str, Any]) -> Any:
         def facts() -> tuple[str, str, bool, str, vfs.VfsInput]:
@@ -3286,14 +3317,7 @@ class Mo2Tools:
                 result["failed"] = unreadable
             return result | {"note": "Nothing to decompile."}
 
-        analyzer = setting or os.path.join(os.path.dirname(os.path.normpath(app_dir)), papyrus.ANALYZER_FOLDER, papyrus.ANALYZER)
-        if os.path.isdir(analyzer):
-            analyzer = os.path.join(analyzer, papyrus.ANALYZER)
-        if not os.path.isfile(analyzer):
-            raise ToolError(f"Papyrus Analyzer was not found at {analyzer}. The user downloads it from "
-                            f"{papyrus.ANALYZER_PAGE} and puts {papyrus.ANALYZER} in a folder '{papyrus.ANALYZER_FOLDER}' "
-                            "beside MO2's program folder, or sets its full path in MO2: Settings > Plugins > "
-                            "Claude MCP Server > papyrus_analyzer. Nothing was written.")
+        analyzer = _papyrus_analyzer(setting, app_dir)
 
         new_dir = own_sources[0] if own_sources else os.path.join(folder, "Source", "Scripts")
         done: list[dict[str, Any]] = []
@@ -3347,6 +3371,106 @@ class Mo2Tools:
         if not enabled:
             result["note"] += (f" '{into}' is disabled: enable it, or compile_papyrus won't find these sources when it "
                                "compiles scripts of another mod.")
+        return result
+
+    def lint_papyrus(self, args: dict[str, Any]) -> Any:
+        """Likely mistakes in a mod's script sources, found by Papyrus Analyzer's linter. Reads only."""
+        def facts() -> tuple[str, str, str, str, vfs.VfsInput]:
+            name = self._mod_name(str(args["mod"]))
+            mod = self.org.modList().getMod(name)
+            setting = str(self.org.pluginSetting(PLUGIN_NAME, "papyrus_analyzer") or "").strip()
+            return name, mod.absolutePath(), setting, QCoreApplication.applicationDirPath(), self._vfs_input()
+
+        mod, folder, setting, app_dir, inp = self.invoke(facts, 60)
+        analyzer = _papyrus_analyzer(setting, app_dir)
+        everything = papyrus.all_sources(folder)
+        if not everything:
+            raise ToolError(f"'{mod}' has no script sources (.psc in Source\\Scripts or Scripts\\Source).")
+        wanted = [str(n) for n in args.get("scripts") or []]
+        if wanted:
+            sources = []
+            for name in wanted:
+                path = papyrus.find_source(folder, name)
+                if path is None:
+                    have = ", ".join(os.path.basename(p)[:-4] for p in everything[:20])
+                    raise ToolError(f"No source for '{name}' in '{mod}'. Sources there: {have}.")
+                if path not in sources:
+                    sources.append(path)
+        else:
+            sources = everything
+        left_out = 0
+        if not args.get("include_decompiled") and not wanted:   # a named script is checked whatever it is
+            kept = [p for p in sources if not papyrus.is_decompiled(p)]
+            left_out, sources = len(sources) - len(kept), kept
+        own = papyrus.source_folders(folder)
+        imports = papyrus.import_folders([], inp.mods, inp.overwrite, inp.data_dir)
+        imports = [p for p in imports if os.path.normcase(os.path.normpath(p)) not in
+                   {os.path.normcase(os.path.normpath(o)) for o in own}]
+        flags = next((os.path.join(p, papyrus.FLAGS) for p in own + imports
+                      if os.path.isfile(os.path.join(p, papyrus.FLAGS))), None)
+        result: dict[str, Any] = {"mod": mod, "scripts_checked": len(sources)}
+        if left_out:
+            result["decompiled_left_out"] = left_out
+        if not sources:
+            return result | {"errors": 0, "warnings": 0, "findings": [],
+                             "note": "Every source in this mod is a decompiled file; give include_decompiled=true to check them."}
+        try:
+            cmd = papyrus.lint_command(analyzer, sources if wanted else own, bool(args.get("pedantic")))
+        except ValueError as e:
+            raise ToolError(str(e)) from None
+        with tempfile.TemporaryDirectory(prefix="mo2mcp_lint_", ignore_cleanup_errors=True) as tmp:
+            try:
+                with open(os.path.join(tmp, "papyrus.toml"), "w", encoding="utf-8") as f:
+                    f.write(papyrus.lint_manifest(own, imports, flags))
+            except OSError as e:
+                raise ToolError(f"The linter's temporary papyrus.toml could not be written: "
+                                f"{e.strerror or type(e).__name__}.") from None
+            try:
+                _, text = self.run_process(cmd, tmp, LINT_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                raise ToolError(f"Papyrus Analyzer did not finish in {LINT_TIMEOUT} s.") from None
+            except OSError as e:
+                raise ToolError(f"Papyrus Analyzer could not be run: {e.strerror or type(e).__name__}.") from None
+        found, notes, checked = papyrus.read_lint_output(text)
+
+        def stem_of(path: str) -> str:
+            return path.replace("/", "\\").rsplit("\\", 1)[-1].lower()
+
+        # Matched by file name, not by the whole path: the linter may spell a path its own way (\\?\ prefix, case).
+        asked = {stem_of(p): os.path.basename(p)[:-4] for p in sources}   # file name -> the script's name
+        expected_extra = {stem_of(p) for p in everything} - set(asked)   # the mod's other sources: left out on purpose
+        mine = [f for f in found if stem_of(f.file) in asked]
+        strays = [f for f in found if stem_of(f.file) not in asked and stem_of(f.file) not in expected_extra]
+        given = args.get("max_findings")
+        limit = 200 if given is None else max(1, int(given))
+        result |= {"errors": sum(f.level == "error" for f in mine), "warnings": sum(f.level == "warning" for f in mine),
+                   "by_lint": dict(collections.Counter(f.lint for f in mine).most_common()),
+                   "findings": [{"script": asked[stem_of(f.file)], "line": f.line,
+                                 "column": f.column, "level": f.level, "lint": f.lint, "message": f.message}
+                                for f in mine[:limit]]}
+        if len(mine) > limit:
+            result["findings_not_shown"] = len(mine) - limit
+        if strays:
+            result["findings_in_other_files"] = len(strays)
+        if notes:
+            result["notes"] = notes[:10]
+            if len(notes) > 10:
+                result["notes_not_shown"] = len(notes) - 10
+        remarks = []
+        if checked is None:
+            remarks.append("The linter didn't print its summary line: it may not have run properly; see notes.")
+        elif checked < len(sources):
+            remarks.append(f"The linter says it checked {checked} script(s), fewer than the {len(sources)} asked for: "
+                           "some may not have been read; see notes.")
+        if strays:
+            remarks.append(f"{len(strays)} finding(s) were in files that are not this mod's scripts and are not listed.")
+        if flags is None:
+            remarks.append(f"{papyrus.FLAGS} was not found in any script source folder (the base game's sources are "
+                           "missing), so the linter knew fewer scripts and may have missed or misjudged things.")
+        if not mine and not strays and checked:
+            remarks.append("No findings. The linter looks for likely mistakes; it doesn't replace compiling.")
+        if remarks:
+            result["note"] = " ".join(remarks)
         return result
 
     def _ck_output_places(self) -> list[tuple[str, str]]:
@@ -4895,6 +5019,16 @@ class Mo2Tools:
                  "decompiled (it works without Papyrus Analyzer).",
                  {"scripts": names, "into": s, "with_needed": b, "replace": b, "dry_run": b},
                  self.decompile_papyrus, ["scripts", "into"], writes=True, main_thread=False, timeout=DECOMPILE_TIMEOUT + 120),
+            Tool("lint_papyrus", "Check one mod's script sources (.psc) for likely mistakes with Papyrus Analyzer's linter "
+                 "(a program the user installs, as for decompile_papyrus): a variable never read, GoToState with a state "
+                 "that doesn't exist, an event or callback name one typo away from a real one, RegisterForUpdate that can "
+                 "pile up, unreachable code, a constant index outside an array. Gives the findings by script, line and "
+                 "lint, with counts. scripts: names (default: every source in the mod). pedantic=true adds the optional "
+                 "checks (unchecked casts and call results, Game.GetPlayer() in a loop). Files made by decompile_papyrus "
+                 "are left out unless they are named in scripts or include_decompiled=true. Reads only: it never fixes or "
+                 "changes a script.",
+                 {"mod": s, "scripts": names, "pedantic": b, "include_decompiled": b, "max_findings": {"type": "integer"}},
+                 self.lint_papyrus, ["mod"], main_thread=False, timeout=LINT_TIMEOUT + 120),
             Tool("ck_changes", "What the Creation Kit wrote: the files written since it last started (from CKPE's start-up "
                  "log; or in the last 'minutes') in its output mod and Overwrite, by kind (plugins, FaceGen meshes and "
                  "tints, voice and lip files, compiled scripts, SEQ files...). Each plugin among them is read against "

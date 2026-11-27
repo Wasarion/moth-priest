@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.47.0
+
+- New tool **`lint_papyrus`** (62 tools): checks one mod's script sources for likely mistakes with Papyrus Analyzer's linter. Examples: a variable never read, `GoToState` with a state that doesn't exist, an event or callback name one typo away from a real one, `RegisterForUpdate` that can pile up, unreachable code.
+  - It gives the findings by script, line, column and lint, with counts per lint.
+  - `scripts` names the scripts to check; the default is every source in the mod. `pedantic` adds the optional checks. `max_findings` (default 200) cuts the list, and the counts stay complete.
+  - Files made by `decompile_papyrus` are left out unless they are named or `include_decompiled` is given.
+  - Findings are matched to scripts by file name, so the way the linter spells a path doesn't matter. Findings in files that weren't asked for are counted, never silently dropped, and "No findings" is only said when the linter really checked the scripts.
+  - The linter sees the same other scripts as `compile_papyrus`: the tool writes a temporary `papyrus.toml` with the enabled mods' source folders.
+  - It reads only: `--fix` is never passed.
+- Papyrus Analyzer is found as for `decompile_papyrus` (shared helper).
+- The output of console programs is now read as UTF-8 when it is valid UTF-8 (Papyrus Analyzer), else in the PC's own code page (the Papyrus compiler). Before, a mod folder with å, ä or ö would have garbled Papyrus Analyzer's paths.
+
 ## 0.46.0
 
 - New tool **`decompile_papyrus`** (61 tools): makes script sources (`.psc`) for scripts that only exist compiled (`.pex`), so `compile_papyrus` can build against another mod's scripts whose sources aren't installed (MCM Helper's `MCM_ConfigBase`, SkyUI's `SKI_ConfigBase`).
