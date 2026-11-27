@@ -119,7 +119,8 @@ class Org:
     def profileName(s): return s.profile_name
     def profilePath(s): return os.path.join(s.root,"profiles",s.profile_name)
     lol_token = ""
-    def pluginSetting(s,p,k): return {"port": 52599, "extra_instructions": "Follow the Step guide.", "lol_token": s.lol_token}[k]
+    papyrus_analyzer = ""
+    def pluginSetting(s,p,k): return {"port": 52599, "extra_instructions": "Follow the Step guide.", "lol_token": s.lol_token, "papyrus_analyzer": s.papyrus_analyzer}[k]
     def onUserInterfaceInitialized(s,cb): return True
     profile_hooks = []
     def onProfileChanged(s,cb): s.profile_hooks.append(cb); return True
@@ -1233,6 +1234,24 @@ def papyrus_pure():
             return str(e_)
     check("pex anonymize: a file that isn't a script, or is cut short, is refused",
           "not a compiled Papyrus script" in perr_(lambda: px_.anonymize(b"hello world, not pex")) and perr_(lambda: px_.anonymize(raw_[:20])) != "")
+
+    from mo2_mcp import papyrus as pp
+    dc_ = pp.decompile_command("C:\\T\\papyrus_analyzer.exe", "C:\\tmp\\in", "C:\\tmp\\out")
+    check("decompiler: the command line", dc_ == ["C:\\T\\papyrus_analyzer.exe", "decompile", "-o", "C:\\tmp\\out", "C:\\tmp\\in"])
+    dout_ = ("C:\\tmp\\in\\Broken.pex: invalid magic number 0x6E6F7420 at offset 0\n"
+             "decompiled 3 of 4 files of C:\\tmp\\in into C:\\tmp\\out\n\n")
+    check("decompiler: failures are read by script, with the decompiler's own words",
+          pp.read_decompile_output(dout_) == {"broken": "invalid magic number 0x6E6F7420 at offset 0"}
+          and pp.read_decompile_output("decompiled 2 of 2 files of x into y\n") == {}
+          and pp.read_decompile_output("C:\\in\\A.pex: bad import of b.pex: missing\n") == {"a": "bad import of b.pex: missing"})
+    sd_ = tempfile.mkdtemp()
+    os.makedirs(os.path.join(sd_, "a")); os.makedirs(os.path.join(sd_, "b"))
+    for f_ in ("a/Actor.psc", "a/notes.txt", "b/MCM_ConfigBase.PSC"):
+        open(os.path.join(sd_, *f_.split("/")), "w").close()
+    check("decompiler: which scripts already have a source, by lower-case name, first folder wins",
+          pp.script_sources([os.path.join(sd_, "a"), os.path.join(sd_, "b"), os.path.join(sd_, "missing")])
+          == {"actor": os.path.join(sd_, "a"), "mcm_configbase": os.path.join(sd_, "b")})
+    shutil.rmtree(sd_, ignore_errors=True)
     from mo2_mcp import papyrus as pp
     d_ = tempfile.mkdtemp(); P_ = lambda *n: os.path.join(d_, *n)
     def mk_(*parts, files=()):
@@ -1956,7 +1975,7 @@ def client():
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
         nxt_ = next((t_ for t_ in r["result"]["tools"] if t_["name"] == "nexus_files"), {}).get("annotations", {})
         check("nexus_files reaches a website: open world, not read-only", nxt_.get("openWorldHint") is True and nxt_.get("readOnlyHint") is False)
-        check("tools/list has 60 tools", len(names)==60 and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 61 tools", len(names)==61 and "decompile_papyrus" in names and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -3924,6 +3943,172 @@ def client():
             plug._tools.run_process = real_run_
             for n_ in ("WIP Mine", "Pap Base", "Pap Downloaded", "Pap Empty"):
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
+        # -- decompile_papyrus --
+        from fixtures import make_bsa as dc_bsa, make_pex as dc_pex
+        droot_ = os.path.join(tmp, "mods")
+        def dw_(mod, rel, data=b""):
+            p_ = os.path.join(droot_, mod, *rel.split("/")); os.makedirs(os.path.dirname(p_), exist_ok=True)
+            with open(p_, "wb") as f: f.write(data)
+        dw_("Dc Menus", "DcMenus.esp")
+        dc_bsa(os.path.join(droot_, "Dc Menus", "DcMenus.bsa"), {
+            "scripts\\dc_configbase.pex": dc_pex("DC_ConfigBase", "DC_QuestBase", extra_strings=["DC_Helper", "Debug", "DC_Broken", "OnInit"]),
+            "scripts\\dc_questbase.pex": dc_pex("DC_QuestBase", "Quest"),
+            "scripts\\dc_unrelated.pex": dc_pex("DC_Unrelated", "Quest")}, compress=True)
+        dw_("Dc Loose", "scripts/dc_helper.pex", dc_pex("DC_Helper", "Form"))
+        dw_("Dc Loose", "scripts/dc_broken.pex", b"not a pex at all")
+        dw_("Dc Loose", "scripts/debug.pex", dc_pex("Debug"))
+        dw_("Dc Loose", "scripts/quest.pex", dc_pex("Quest", "Form")); dw_("Dc Loose", "scripts/form.pex", dc_pex("Form"))
+        dw_("Dc Base", "Source/Scripts/Debug.psc"); dw_("Dc Base", "Source/Scripts/Quest.psc"); dw_("Dc Base", "Source/Scripts/Form.psc")
+        dw_("Dc Base", "Source/Scripts/TESV_Papyrus_Flags.flg")
+        dw_("Dc Loose", "scripts/dc_child.pex", dc_pex("DC_Child", "DC_LowParent"))
+        hidden_ = dc_pex("Zz", "Form").replace(b"\x00\x06Zz.psc", b"\x00\x06Qq.psc")   # a header name that isn't the script's
+        dw_("Dc Loose", "scripts/dc_lowparent.pex", hidden_)
+        dw_("Dc Foreign", "readme.txt")
+        class ForeignMod(OwnMod):
+            def isForeign(s): return True
+        class BackupMod(OwnMod):
+            def isBackup(s): return True
+        dw_("Dc Backup", "readme.txt")
+        for n_, cls_ in (("Dc Foreign", ForeignMod), ("Dc Backup", BackupMod)):
+            org.ml.order.append(n_); org.ml.mods[n_] = cls_(n_, os.path.join(droot_, n_)); org.ml.active.add(n_)
+        dw_("Dc Mine", "readme.txt"); dw_("Dc Theirs", "readme.txt")
+        for n_, cls_ in (("Dc Menus", Mod), ("Dc Loose", Mod), ("Dc Base", Mod), ("Dc Mine", OwnMod), ("Dc Theirs", Mod)):
+            org.ml.order.append(n_); org.ml.mods[n_] = cls_(n_, os.path.join(droot_, n_)); org.ml.active.add(n_)
+        org.pl.order.append("DcMenus.esp"); org.pl.st["DcMenus.esp"] = mobase.PluginState.ACTIVE
+        dcalls_ = []
+        def fake_decompiler_(cmd, cwd, timeout):
+            dcalls_.append(cmd)
+            in_, out_ = cmd[4], cmd[3]; lines_ = []; ok_ = 0; files_ = sorted(os.listdir(in_))
+            for f_ in files_:
+                with open(os.path.join(in_, f_), "rb") as fh_: raw_ = fh_.read()
+                if not raw_.startswith(b"\xfa\x57\xc0\xde"):
+                    lines_.append(f"{os.path.join(in_, f_)}: invalid magic number 0x6E6F7420 at offset 0"); continue
+                with open(os.path.join(out_, f_[:-4] + ".psc"), "w") as fh_:
+                    fh_.write(f"; DECOMPILED from {f_} by papyrus_analyzer: not the original source.\nScriptName {f_[:-4]}\n")
+                ok_ += 1
+            lines_.append(f"decompiled {ok_} of {len(files_)} files of {in_} into {out_}")
+            return (0 if ok_ == len(files_) else 1), "\n".join(lines_) + "\n"
+        real_run_ = plug._tools.run_process; plug._tools.run_process = fake_decompiler_
+        try:
+            e,t = call("decompile_papyrus", {"scripts": ["DC_Unrelated", "dc_unrelated.pex"], "into": "Dc Mine", "dry_run": True}); r = json.loads(t) if not e else {}
+            check("decompile_papyrus: a dry run works before Papyrus Analyzer is installed; a script named twice is listed once",
+                  not e and [x["script"] for x in r["would_decompile"]] == ["DC_Unrelated"])
+            e,t = call("decompile_papyrus", {"scripts": ["DC_ConfigBase"], "into": "Dc Mine"})
+            check("decompile_papyrus: without Papyrus Analyzer it says where to put it and where to get it",
+                  e and "papyrus_analyzer.exe" in t and "Papyrus Analyzer" in t and "nexusmods.com" in t and not dcalls_)
+            pa_ = os.path.join(tmp, "tools", "papyrus_analyzer.exe"); os.makedirs(os.path.dirname(pa_), exist_ok=True); open(pa_, "w").close()
+            org.papyrus_analyzer = pa_
+            e,t = call("decompile_papyrus", {"scripts": ["DC_ConfigBase"], "into": "Dc Theirs"})
+            check("decompile_papyrus: a mod installed from a download is refused as the target", e and "someone else's mod" in t and not dcalls_)
+            for bad_ in ("Dc Foreign", "Dc Backup"):
+                e,t = call("decompile_papyrus", {"scripts": ["DC_ConfigBase"], "into": bad_, "replace": True})
+                check(f"decompile_papyrus: {bad_} (not a normal mod of MO2's) is refused as the target", e and "not a mod of your own" in t and not dcalls_)
+            org.ml.active.discard("Dc Base")
+            e,t = call("decompile_papyrus", {"scripts": ["DC_ConfigBase"], "into": "Dc Mine"})
+            check("decompile_papyrus: without the base game's sources nothing is decompiled (every vanilla script would look needed)",
+                  e and "TESV_Papyrus_Flags.flg" in t and "with_needed" in t and not dcalls_)
+            org.ml.active.add("Dc Base")
+            e,t = call("decompile_papyrus", {"scripts": ["DC_Child"], "into": "Dc Mine", "dry_run": True}); r = json.loads(t) if not e else {}
+            check("decompile_papyrus: a needed script keeps the spelling its user wrote when its own header gives no name",
+                  not e and [x["script"] for x in r["would_decompile"]] == ["DC_Child", "DC_LowParent"])
+            import mo2_mcp.tools as tm_
+            max0_ = tm_.DECOMPILE_MAX; tm_.DECOMPILE_MAX = 2
+            e,t = call("decompile_papyrus", {"scripts": ["DC_ConfigBase"], "into": "Dc Mine", "dry_run": True}); r = json.loads(t) if not e else {}
+            tm_.DECOMPILE_MAX = max0_
+            check("decompile_papyrus: stopping at the limit is said, not silent", not e and len(r["would_decompile"]) == 2 and "limit" in r.get("truncated", ""))
+            import mo2_mcp.vfs as vm_
+            vread0_ = vm_.read
+            def vbad_(inp, rel, src, cache=None, limit=None):
+                if rel.endswith("dc_helper.pex"): raise ValueError("bad LZ4 block")
+                return vread0_(inp, rel, src, cache, limit)
+            vm_.read = vbad_
+            e,t = call("decompile_papyrus", {"scripts": ["DC_ConfigBase"], "into": "Dc Mine", "dry_run": True}); r = json.loads(t) if not e else {}
+            vm_.read = vread0_
+            check("decompile_papyrus: a needed script that can't be read is reported and the rest goes on",
+                  not e and "DC_Helper" not in [x["script"] for x in r["would_decompile"]] and "DC_QuestBase" in [x["script"] for x in r["would_decompile"]]
+                  and r["failed"] == [{"script": "DC_Helper", "from": "Dc Loose", "needed_by": "DC_ConfigBase", "error": "could not be read: bad LZ4 block"}])
+            e,t = call("decompile_papyrus", {"into": "Dc Mine"}); check("decompile_papyrus: scripts are needed", e and "scripts" in t)
+            e,t = call("decompile_papyrus", {"scripts": ["dc_configbase.pex", "Debug", "DC_Nowhere"], "into": "Dc Mine", "dry_run": True}); r = json.loads(t) if not e else {}
+            if e: print("decompile_papyrus error:", t)
+            check("decompile_papyrus dry run: the script, what it needs, what has a source, what isn't found; nothing run or written",
+                  not e and [x["script"] for x in r["would_decompile"]] == ["DC_ConfigBase", "DC_Broken", "DC_Helper", "DC_QuestBase"]
+                  and r["already_have_source"] == [{"script": "Debug", "source_in": "Dc Base"}] and r["not_found"] == ["DC_Nowhere"]
+                  and not dcalls_ and not os.path.isdir(os.path.join(droot_, "Dc Mine", "Source")))
+            by_ = {x["script"]: x for x in r.get("would_decompile", [])}
+            check("decompile_papyrus: where each script comes from and what needed it",
+                  by_["DC_ConfigBase"]["from"] == "DcMenus.bsa (Dc Menus)" and "needed_by" not in by_["DC_ConfigBase"]
+                  and by_["DC_Helper"] == {"script": "DC_Helper", "from": "Dc Loose", "needed_by": "DC_ConfigBase"}
+                  and by_["DC_QuestBase"]["needed_by"] == "DC_ConfigBase")
+            before_ = org.refreshed
+            e,t = call("decompile_papyrus", {"scripts": ["DC_ConfigBase"], "into": "Dc Mine"}); r = json.loads(t) if not e else {}
+            if e: print("decompile_papyrus error:", t)
+            out_dir_ = os.path.join(droot_, "Dc Mine", "Source", "Scripts")
+            check("decompile_papyrus: sources are written into the mod's Source\\Scripts with their proper names; a damaged script is reported",
+                  not e and sorted(os.listdir(out_dir_)) == ["DC_ConfigBase.psc", "DC_Helper.psc", "DC_QuestBase.psc"]
+                  and [x["script"] for x in r["decompiled"]] == ["DC_ConfigBase", "DC_Helper", "DC_QuestBase"]
+                  and r["failed"] == [{"script": "DC_Broken", "from": "Dc Loose", "needed_by": "DC_ConfigBase", "error": "invalid magic number 0x6E6F7420 at offset 0"}]
+                  and r["output_folder"] == out_dir_ and r["refreshed"] and org.refreshed == before_ + 1
+                  and "not the original" in r["note"] and len(dcalls_) == 1 and dcalls_[0][0] == pa_ and dcalls_[0][1] == "decompile")
+            with open(os.path.join(out_dir_, "DC_ConfigBase.psc")) as f: check("decompile_papyrus: the file keeps the decompiler's header", "DECOMPILED" in f.read())
+            e,t = call("decompile_papyrus", {"scripts": ["DC_ConfigBase", "DC_Unrelated"], "into": "Dc Mine", "with_needed": False}); r = json.loads(t) if not e else {}
+            check("decompile_papyrus: a script that now has a source is skipped; with_needed=false adds nothing",
+                  not e and [x["script"] for x in r["decompiled"]] == ["DC_Unrelated"]
+                  and r["already_have_source"] == [{"script": "DC_ConfigBase", "source_in": "Dc Mine"}] and "failed" not in r)
+            org.ml.active.discard("Dc Mine")
+            with open(os.path.join(out_dir_, "DC_Helper.psc"), "w") as f: f.write("my own edit")
+            e,t = call("decompile_papyrus", {"scripts": ["DC_Helper"], "into": "Dc Mine", "with_needed": False}); r = json.loads(t) if not e else {}
+            with open(os.path.join(out_dir_, "DC_Helper.psc")) as f: kept_ = f.read()
+            check("decompile_papyrus: a source already in the target mod is kept unless replace",
+                  not e and r["already_have_source"] == [{"script": "DC_Helper", "source_in": "Dc Mine"}] and kept_ == "my own edit" and "decompiled" not in r)
+            e,t = call("decompile_papyrus", {"scripts": ["DC_Helper"], "into": "Dc Mine", "with_needed": False, "replace": True}); r = json.loads(t) if not e else {}
+            with open(os.path.join(out_dir_, "DC_Helper.psc")) as f: kept_ = f.read()
+            check("decompile_papyrus: replace=true never replaces a source that isn't a decompiled file",
+                  not e and kept_ == "my own edit" and "decompiled" not in r and r["already_have_source"][0]["script"] == "DC_Helper"
+                  and "not a decompiled file" in r["already_have_source"][0]["kept"] and len(dcalls_) == 2)
+            with open(os.path.join(out_dir_, "DC_Helper.psc"), "w") as f: f.write("; DECOMPILED from DC_Helper.pex by papyrus_analyzer: not the original source.\nold text\n")
+            e,t = call("decompile_papyrus", {"scripts": ["DC_Helper"], "into": "Dc Mine", "with_needed": False, "replace": True}); r = json.loads(t) if not e else {}
+            with open(os.path.join(out_dir_, "DC_Helper.psc")) as f: new_ = f.read()
+            check("decompile_papyrus: replace=true writes a decompiled file anew; a disabled target mod is pointed out",
+                  not e and [x["script"] for x in r["decompiled"]] == ["DC_Helper"] and "old text" not in new_ and "DECOMPILED" in new_
+                  and "disabled" in r["note"])
+            old_dir_ = os.path.join(droot_, "Dc Mine", "Scripts", "Source"); os.makedirs(old_dir_)
+            os.replace(os.path.join(out_dir_, "DC_Helper.psc"), os.path.join(old_dir_, "DC_Helper.psc"))
+            with open(os.path.join(old_dir_, "DC_Helper.psc"), "w") as f: f.write("; DECOMPILED from DC_Helper.pex by papyrus_analyzer\nold layout\n")
+            e,t = call("decompile_papyrus", {"scripts": ["DC_Helper"], "into": "Dc Mine", "with_needed": False, "replace": True}); r = json.loads(t) if not e else {}
+            with open(os.path.join(old_dir_, "DC_Helper.psc")) as f: new2_ = f.read()
+            check("decompile_papyrus: a replaced source is rewritten where it lies, not copied to a second folder",
+                  not e and "old layout" not in new2_ and not os.path.exists(os.path.join(out_dir_, "DC_Helper.psc")))
+            os.replace(os.path.join(old_dir_, "DC_Helper.psc"), os.path.join(out_dir_, "DC_Helper.psc")); os.rmdir(old_dir_); os.rmdir(os.path.dirname(old_dir_))
+            org.ml.active.add("Dc Mine")
+            for f_ in ("DC_Unrelated.psc", "DC_QuestBase.psc"):
+                with open(os.path.join(out_dir_, f_), "w") as f: f.write("; DECOMPILED from x by papyrus_analyzer\n")
+            import shutil as sh2_
+            cp0_ = sh2_.copyfile
+            def bad_cp_(a, b, *x, **k):
+                if str(b).endswith("DC_QuestBase.psc"): raise PermissionError(13, "Permission denied")
+                return cp0_(a, b, *x, **k)
+            sh2_.copyfile = bad_cp_; before_ = org.refreshed
+            e,t = call("decompile_papyrus", {"scripts": ["DC_Unrelated", "DC_QuestBase"], "into": "Dc Mine", "with_needed": False, "replace": True}); r = json.loads(t) if not e else {}
+            sh2_.copyfile = cp0_
+            check("decompile_papyrus: a file that can't be written is reported; the others are written and MO2 is refreshed",
+                  not e and [x["script"] for x in r["decompiled"]] == ["DC_Unrelated"] and r["failed"][0]["script"] == "DC_QuestBase"
+                  and "Permission denied" in r["failed"][0]["error"] and org.refreshed == before_ + 1)
+            def refuse_(cmd, cwd, timeout): return 2, "error: unexpected argument '-o' found\n\nUsage: papyrus_analyzer decompile\n"
+            plug._tools.run_process = refuse_
+            e,t = call("decompile_papyrus", {"scripts": ["DC_Unrelated"], "into": "Dc Mine", "with_needed": False, "replace": True}); r = json.loads(t) if not e else {}
+            plug._tools.run_process = fake_decompiler_
+            check("decompile_papyrus: when the program writes nothing at all, its own words are shown",
+                  not e and "decompiled" not in r and r["output"][0] == "error: unexpected argument '-o' found" and "refreshed" not in r)
+            import subprocess as sp2_
+            def dslow_(cmd, cwd, timeout): raise sp2_.TimeoutExpired(cmd, timeout)
+            plug._tools.run_process = dslow_
+            e,t = call("decompile_papyrus", {"scripts": ["DC_Unrelated"], "into": "Dc Mine", "replace": True})
+            check("decompile_papyrus: a decompiler that hangs is a clear error", e and "did not finish" in t)
+        finally:
+            plug._tools.run_process = real_run_; org.papyrus_analyzer = ""
+            org.pl.order.remove("DcMenus.esp"); del org.pl.st["DcMenus.esp"]
+            for n_ in ("Dc Menus", "Dc Loose", "Dc Base", "Dc Mine", "Dc Theirs", "Dc Foreign", "Dc Backup"):
+                org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
         # -- ck_changes --
         from fixtures import make_plugin as ck_mp
         ckz_ = lambda t: t.encode() + b"\0"
@@ -4335,7 +4520,7 @@ def client():
             for n_ in hk_mods_:
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             if os.path.exists(custom_): os.remove(custom_)
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==60)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==61)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

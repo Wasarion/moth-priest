@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.46.0
+
+- New tool **`decompile_papyrus`** (61 tools): makes script sources (`.psc`) for scripts that only exist compiled (`.pex`), so `compile_papyrus` can build against another mod's scripts whose sources aren't installed (MCM Helper's `MCM_ConfigBase`, SkyUI's `SKI_ConfigBase`).
+  - It runs the decompiler of **Papyrus Analyzer** (SARDONYX, MIT / Apache-2.0), a program you install yourself. The tool looks for `papyrus_analyzer.exe` in a `Papyrus Analyzer` folder beside MO2's program folder, or at the path in the new plugin setting `papyrus_analyzer`.
+  - Each script is found as MO2's virtual folder has it, loose or inside a BSA.
+  - With `with_needed` (default), the scripts it builds on are decompiled too when they have no source either: the parent, and scripts named in its string table.
+  - Sources go to the `Source\Scripts` folder of a mod of your own; a mod installed from a download is refused.
+  - Sources never go into Overwrite, a backup, or files MO2 doesn't manage (such as the game's own Data folder).
+  - A script that already has a source anywhere is skipped. `replace` only rewrites a **decompiled** file in the target mod, where it lies; a hand-written source is never replaced.
+  - `dry_run` lists what would be decompiled, and works before Papyrus Analyzer is installed.
+  - It refuses to add needed scripts when the base game's sources aren't unpacked, because every vanilla script would then look needed.
+  - A script that can't be read or written is reported and the others go on. Stopping at the limit of 300 scripts is said.
+  - Decompiled files keep Papyrus Analyzer's "DECOMPILED … not the original source" header.
+- New plugin setting `papyrus_analyzer`.
+
 ## 0.45.0
 
 - **`compile_papyrus` removes your names from the scripts it compiles.** The official compiler writes the Windows user name and the computer's name into the header of every `.pex`. They are now replaced with `anonymous` in each script the call compiled; `anonymize: false` keeps them.

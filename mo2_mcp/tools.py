@@ -16,6 +16,7 @@ import os
 import re
 import sys
 import shutil
+import tempfile
 import struct
 import subprocess
 import threading
@@ -23,7 +24,7 @@ import time
 from typing import Any, Callable, Mapping
 
 import mobase
-from PyQt6.QtCore import QSettings, Qt, QTimer
+from PyQt6.QtCore import QCoreApplication, QSettings, Qt, QTimer
 from PyQt6.QtGui import QAction, QTextDocument
 from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QMainWindow, QTreeWidget
 
@@ -46,6 +47,8 @@ BACKUP_FOLDER = "mo2mcp_backups"
 MENU_STATE = "mo2mcp_menus.json"  # in the profile folder: the menus check_menus saw last time
 MAX_BACKUPS_LISTED = 50
 MAX_WAIT = 600  # seconds one wait_for_run or wait_for_download call may block
+DECOMPILE_MAX = 300      # scripts one decompile_papyrus call may decompile, needed ones included
+DECOMPILE_TIMEOUT = 120  # seconds for Papyrus Analyzer to decompile them
 DUMP_LOG_WINDOW = 300  # seconds: a Crash Logger log this close to a dump's time counts as written for the same crash
 REFRESH_WAIT = 120  # seconds to wait for MO2 to finish a refresh
 BAD_NAME = re.compile(r'[\\/:*?"<>|]')
@@ -3123,6 +3126,229 @@ class Mo2Tools:
                                    "(anonymize=false keeps them).")
         return result
 
+    def decompile_papyrus(self, args: dict[str, Any]) -> Any:
+        """Script sources (.psc) for scripts that only exist compiled, made with Papyrus Analyzer's decompiler."""
+        def stem(name: str) -> str:
+            n = str(name).strip()
+            return n[:-4] if n.lower().endswith((".pex", ".psc")) else n
+
+        wanted: list[str] = []
+        for n in args.get("scripts") or []:
+            if stem(n) and stem(n).lower() not in (w.lower() for w in wanted):
+                wanted.append(stem(n))
+        if not wanted:
+            raise ToolError("Give 'scripts': the names of the scripts to decompile (with or without .pex).")
+
+        def facts() -> tuple[str, str, bool, bool, bool, str, str, vfs.VfsInput]:
+            ml = self.org.modList()
+            name = self._mod_name(str(args["into"]))
+            mod = ml.getMod(name)
+            special = mod.isSeparator() or mod.isOverwrite() or mod.isForeign() or mod.isBackup()
+            downloaded = mod.nexusId() > 0 or bool(mod.installationFile())
+            setting = str(self.org.pluginSetting(PLUGIN_NAME, "papyrus_analyzer") or "").strip()
+            return (name, mod.absolutePath(), special, downloaded, _flag(ml.state(name), mobase.ModState.ACTIVE), setting,
+                    QCoreApplication.applicationDirPath(), self._vfs_input())
+
+        into, folder, special, downloaded, enabled, setting, app_dir, inp = self.invoke(facts, 60)
+        if special or into.endswith("_separator"):
+            raise ToolError(f"'{into}' is not a mod of your own that MO2 manages (it is a separator, Overwrite, a backup or "
+                            "files MO2 doesn't manage, such as the game's own). Give a normal mod as 'into'. "
+                            "Nothing was written.")
+        if downloaded:
+            raise ToolError(f"'{into}' was installed from a download, so it is someone else's mod: decompiled sources "
+                            "don't belong in it. Give a mod of your own as 'into'. Nothing was written.")
+        with_needed = args.get("with_needed", True) is not False
+        own_sources = papyrus.source_folders(folder)
+        imports = papyrus.import_folders(own_sources, inp.mods, inp.overwrite, inp.data_dir)
+        if with_needed and not any(os.path.isfile(os.path.join(p, papyrus.FLAGS)) for p in imports):
+            raise ToolError(f"{papyrus.FLAGS} was not found in any script source folder: the base game's script sources "
+                            "are missing, so every vanilla script would look as if it needed decompiling. Unpack the "
+                            "Creation Kit's Data\\Scripts.zip first, or give with_needed=false. Nothing was written.")
+        index = vfs.build(inp)
+        have = papyrus.script_sources(imports)
+        replace = bool(args.get("replace"))
+        mod_of = {os.path.normcase(os.path.normpath(f)): n for n, f in inp.mods}
+
+        def inside(path: str, root: str) -> bool:
+            a, b = os.path.normcase(os.path.normpath(path)), os.path.normcase(os.path.normpath(root))
+            return a == b or a.startswith(b + os.sep)
+
+        def owner_of(path: str) -> str:
+            if inside(path, folder):
+                return into
+            if inside(path, inp.overwrite):
+                return "Overwrite"
+            for root, name in mod_of.items():
+                if inside(path, root):
+                    return name
+            return "the game's Data folder"
+
+        def came_from(src: vfs.Source) -> str:
+            if src.kind == "bsa" and src.archive:
+                return f"{os.path.basename(src.archive)} ({owner_of(src.archive)})"
+            return {"overwrite": "Overwrite", "data": "the game's Data folder"}.get(src.kind, src.owner)
+
+        def existing(key: str) -> str | None:
+            """The path of the script's source file, if it has one in a script source folder."""
+            where = have.get(key)
+            if where is None:
+                return None
+            try:
+                return next((os.path.join(where, n) for n in os.listdir(where) if n.lower() == key + ".psc"), None)
+            except OSError:
+                return None
+
+        def blocked(key: str) -> dict[str, str] | None:
+            """Why a script that has a source is left alone; None if it has none, or replace may rewrite it:
+            only a decompiled file in the target mod is ever rewritten."""
+            path = existing(key)
+            if path is None:
+                return None
+            if not (replace and inside(path, folder)):
+                return {"source_in": owner_of(path)}
+            if not papyrus.is_decompiled(path):
+                return {"source_in": into, "kept": "not a decompiled file, so replace leaves it"}
+            return None
+
+        already: list[dict[str, str]] = []
+        not_found: list[str] = []
+        unreadable: list[dict[str, Any]] = []
+        rows: dict[str, dict[str, Any]] = {}      # lower-case script name -> what to decompile
+        data_of: dict[str, bytes] = {}
+        cache: dict[str, dict[str, bsa.BsaEntry]] = {}
+        queue: collections.deque[tuple[str, str | None]] = collections.deque((w, None) for w in wanted)
+        seen: set[str] = set()
+        while queue and len(rows) < DECOMPILE_MAX:
+            shown, needed_by = queue.popleft()
+            key = shown.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            rel = f"scripts\\{key}.pex"
+            sources = index.files.get(rel)
+            why = blocked(key)
+            if why is not None:
+                if needed_by is None:
+                    already.append({"script": shown} | why)
+                continue
+            if not sources:
+                if needed_by is None:
+                    not_found.append(shown)
+                continue
+            row: dict[str, Any] = {"script": shown, "from": came_from(sources[0])}
+            if needed_by:
+                row["needed_by"] = needed_by
+            try:
+                data = vfs.read(inp, rel, sources[0], cache)
+            except (OSError, KeyError, ValueError, struct.error) as e:
+                unreadable.append(row | {"error": f"could not be read: {e if str(e) else type(e).__name__}"})
+                continue
+            script = None
+            try:
+                script = pex.read(data)
+                head = pex.header(data).source.replace("/", "\\").rsplit("\\", 1)[-1]
+                if head.lower() == key + ".psc":
+                    row["script"] = head[:-4]            # the name as its author spelled it
+            except (pex.PexError, struct.error):
+                pass                                    # the decompiler will say what is wrong with it
+            rows[key], data_of[key] = row, data
+            if with_needed and script is not None:
+                spelled: dict[str, str] = {}            # the string table has the parent too, as it was written
+                for text in script.strings:
+                    k = text.lower()
+                    if k not in spelled or (spelled[k] == k and text != k):
+                        spelled[k] = text
+                for k in sorted(spelled):
+                    if k and k not in seen and f"scripts\\{k}.pex" in index.files and blocked(k) is None:
+                        queue.append((spelled[k], row["script"]))
+        left = len({q[0].lower() for q in queue} - seen)
+        first = [w.lower() for w in wanted]
+        keys = [k for k in first if k in rows] + sorted((k for k in rows if k not in first),
+                                                         key=lambda k: rows[k]["script"].lower())
+        ordered = [rows[k] for k in keys]
+
+        result: dict[str, Any] = {"into": into}
+        if already:
+            result["already_have_source"] = already
+        if not_found:
+            result["not_found"] = not_found
+        if left:
+            result["truncated"] = (f"Stopped at the limit of {DECOMPILE_MAX} scripts in one call; {left} more needed "
+                                   "script(s) were not looked at. Run it again for the rest.")
+        if args.get("dry_run"):
+            if ordered:
+                result["would_decompile"] = ordered
+            if unreadable:
+                result["failed"] = unreadable
+            return result | {"dry_run": True, "note": "Nothing was written."}
+        if not ordered:
+            if unreadable:
+                result["failed"] = unreadable
+            return result | {"note": "Nothing to decompile."}
+
+        analyzer = setting or os.path.join(os.path.dirname(os.path.normpath(app_dir)), papyrus.ANALYZER_FOLDER, papyrus.ANALYZER)
+        if os.path.isdir(analyzer):
+            analyzer = os.path.join(analyzer, papyrus.ANALYZER)
+        if not os.path.isfile(analyzer):
+            raise ToolError(f"Papyrus Analyzer was not found at {analyzer}. The user downloads it from "
+                            f"{papyrus.ANALYZER_PAGE} and puts {papyrus.ANALYZER} in a folder '{papyrus.ANALYZER_FOLDER}' "
+                            "beside MO2's program folder, or sets its full path in MO2: Settings > Plugins > "
+                            "Claude MCP Server > papyrus_analyzer. Nothing was written.")
+
+        new_dir = own_sources[0] if own_sources else os.path.join(folder, "Source", "Scripts")
+        done: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = list(unreadable)
+        tail: list[str] = []
+        with tempfile.TemporaryDirectory(prefix="mo2mcp_decompile_", ignore_cleanup_errors=True) as tmp:
+            in_dir, tmp_out = os.path.join(tmp, "in"), os.path.join(tmp, "out")
+            try:
+                os.makedirs(in_dir)
+                os.makedirs(tmp_out)
+                for key, row in rows.items():
+                    with open(os.path.join(in_dir, row["script"] + ".pex"), "wb") as f:
+                        f.write(data_of[key])
+                _, text = self.run_process(papyrus.decompile_command(analyzer, in_dir, tmp_out), tmp, DECOMPILE_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                raise ToolError(f"Papyrus Analyzer did not finish in {DECOMPILE_TIMEOUT} s. Nothing was written.") from None
+            except OSError as e:
+                raise ToolError(f"Papyrus Analyzer could not be run: {e.strerror or type(e).__name__}. "
+                                "Nothing was written.") from None
+            errors = papyrus.read_decompile_output(text)
+            for key in keys:
+                row = rows[key]
+                made = os.path.join(tmp_out, row["script"] + ".psc")
+                if not os.path.isfile(made):
+                    failed.append(row | {"error": errors.get(key, "the decompiler wrote no file for it")})
+                    continue
+                old = existing(key)                      # a decompiled file being replaced is rewritten where it lies
+                target = old if old is not None and inside(old, folder) else os.path.join(new_dir, row["script"] + ".psc")
+                try:
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    shutil.copyfile(made, target)
+                    done.append(row)
+                except OSError as e:
+                    failed.append(row | {"error": f"could not be written: {e.strerror or type(e).__name__}"})
+            if not done:
+                tail = [ln for ln in text.splitlines() if ln.strip()][-15:]
+        log.info(f"decompile_papyrus: {len(done)} of {len(ordered)} script(s) decompiled into '{into}'")
+        if done:
+            result["decompiled"] = done
+        if failed:
+            result["failed"] = failed
+        if tail:
+            result["output"] = tail      # nothing was made: what the program itself said
+        result["output_folder"] = new_dir
+        if done:
+            result["refreshed"] = self._refresh_and_wait()
+        result["note"] = ("Decompiled sources are not the original sources: comments and formatting are lost, and each file "
+                          "says so in its first lines. They are for compiling against (compile_papyrus finds them when the "
+                          "mod is enabled) and for reading. Don't share another author's decompiled scripts without "
+                          "their permission.")
+        if not enabled:
+            result["note"] += (f" '{into}' is disabled: enable it, or compile_papyrus won't find these sources when it "
+                               "compiles scripts of another mod.")
+        return result
+
     def _ck_output_places(self) -> list[tuple[str, str]]:
         """(name, folder) of where the Creation Kit's files land: the mod set as "create files in mod instead of
         overwrite" for the Creation Kit executable in this profile (if any), then Overwrite."""
@@ -4658,6 +4884,17 @@ class Mo2Tools:
                  {"mod": s, "scripts": names, "all": b, "optimize": b, "allow_downloaded": b, "anonymize": b,
                   "timeout_seconds": {"type": "integer"}},
                  self.compile_papyrus, ["mod"], writes=True, main_thread=False, timeout=MAX_WAIT + 200),
+            Tool("decompile_papyrus", "Make script sources (.psc) for scripts that only exist compiled (.pex), with Papyrus "
+                 "Analyzer's decompiler (a program the user installs; MO2 setting papyrus_analyzer, or a 'Papyrus Analyzer' "
+                 "folder beside MO2's). For when compile_papyrus can't find another mod's script, e.g. MCM_ConfigBase or "
+                 "SKI_ConfigBase. scripts: names; each is found loose or in a BSA as MO2's virtual folder has it. "
+                 "into: a mod of the user's own (never one installed from a download); the sources go to its "
+                 "Source\\Scripts. With with_needed (default true) the scripts those build on are decompiled too, when "
+                 "they have no source either. A script that already has a source anywhere is skipped; replace=true only "
+                 "rewrites decompiled sources in the target mod, never a hand-written one. dry_run=true lists what would be "
+                 "decompiled (it works without Papyrus Analyzer).",
+                 {"scripts": names, "into": s, "with_needed": b, "replace": b, "dry_run": b},
+                 self.decompile_papyrus, ["scripts", "into"], writes=True, main_thread=False, timeout=DECOMPILE_TIMEOUT + 120),
             Tool("ck_changes", "What the Creation Kit wrote: the files written since it last started (from CKPE's start-up "
                  "log; or in the last 'minutes') in its output mod and Overwrite, by kind (plugins, FaceGen meshes and "
                  "tints, voice and lip files, compiled scripts, SEQ files...). Each plugin among them is read against "

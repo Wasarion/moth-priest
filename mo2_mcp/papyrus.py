@@ -107,3 +107,50 @@ def read_output(text: str) -> tuple[list[Issue], bool]:
     batch = _BATCH.search(text)
     ok = bool(batch) and int(batch.group(3)) == 0 and int(batch.group(2)) > 0
     return issues, ok
+
+
+# -- Papyrus Analyzer (github.com/SARDONYX-sard/papyrus_analyzer): a program the user installs; used to decompile --
+ANALYZER = "papyrus_analyzer.exe"
+ANALYZER_FOLDER = "Papyrus Analyzer"   # looked for beside MO2's program folder when the plugin setting is empty
+ANALYZER_PAGE = "https://www.nexusmods.com/skyrimspecialedition/mods/196862"
+DECOMPILED_MARK = "; DECOMPILED from"  # how every file Papyrus Analyzer decompiles begins
+
+
+def is_decompiled(path: str) -> bool:
+    """Whether a .psc is a decompiled file (it starts with Papyrus Analyzer's header), not a hand-written source."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            return f.read(200).lstrip("\ufeff \t\r\n").startswith(DECOMPILED_MARK)
+    except OSError:
+        return False
+
+
+def decompile_command(analyzer: str, in_dir: str, out_dir: str) -> list[str]:
+    """Papyrus Analyzer's command line to decompile every .pex of in_dir into out_dir (<file name>.psc each)."""
+    return [analyzer, "decompile", "-o", out_dir, in_dir]
+
+
+def read_decompile_output(text: str) -> dict[str, str]:
+    """The decompiler's failures: lower-case script name -> its message. It prints "<path>.pex: <message>" for a
+    file it can't read, then "decompiled N of M files ..."."""
+    failed: dict[str, str] = {}
+    for line in text.splitlines():
+        m = re.match(r"^(.+?\.pex): (.+)$", line.strip(), re.IGNORECASE)
+        if m:
+            name = m.group(1).replace("/", "\\").rsplit("\\", 1)[-1]
+            failed[name[:-4].lower()] = m.group(2).strip()
+    return failed
+
+
+def script_sources(folders: list[str]) -> dict[str, str]:
+    """Which scripts have a source: lower-case script name -> the first of `folders` that holds its .psc."""
+    found: dict[str, str] = {}
+    for folder in folders:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for n in names:
+            if n.lower().endswith(".psc"):
+                found.setdefault(n[:-4].lower(), folder)
+    return found

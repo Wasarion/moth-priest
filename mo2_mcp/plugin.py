@@ -27,7 +27,7 @@ from .tools import Mo2Tools, PLUGIN_NAME
 # MO2's log handler prints the raw message without %-formatting, so log with f-strings.
 log = logging.getLogger("mo2_mcp")
 
-VERSION = "0.45.0"
+VERSION = "0.46.0"
 HERE = Path(__file__).resolve().parent
 CONNECTION_FILE = HERE / "connection.json"   # port + token, read by bridge.ps1
 TOOLS_CACHE = HERE / "tools.json"            # tool list for the bridge while MO2 is closed
@@ -95,6 +95,7 @@ class McpPlugin(mobase.IPlugin):
         return [
             mobase.PluginSetting("port", "Local TCP port (127.0.0.1) for the MCP bridge", 52525),
             mobase.PluginSetting("extra_instructions", "Extra text appended to the instructions the AI client receives (e.g. your build's rules)", ""),
+            mobase.PluginSetting("papyrus_analyzer", "Full path of papyrus_analyzer.exe for decompile_papyrus (leave empty to look in a 'Papyrus Analyzer' folder beside MO2's program folder)", ""),
             mobase.PluginSetting("lol_token", "Load Order Library API token for share_load_order (leave empty for anonymous uploads). Never shown to the AI.", ""),
         ]
 
