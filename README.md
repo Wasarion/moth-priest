@@ -201,7 +201,9 @@ Requirements: Windows, Mod Organizer 2 **2.5.x** (with its Python plugin support
 
 1. Download this repository and copy the `mo2_mcp` folder to `<MO2 install>\plugins\mo2_mcp`.
 2. Start MO2. **Moth Priest** is now in MO2's **Tools** menu (the puzzle-piece button), and its light is at the right end of the status bar. The plugin writes `connection.json` and `tools.json` next to itself (`connection.json` is removed again when MO2 closes).
-3. Add the bridge to your MCP client. **Tools → Moth Priest → Connect** shows the exact lines for your PC, with a Copy button. For the Claude desktop app, open its config (*Settings → Developer → Edit Config*; in some versions *Settings → Desktop app → Extensions*) and add them inside `"mcpServers"`. They look like this:
+3. Connect your AI app. In MO2: **Tools → Moth Priest → Connect**.
+   - **Claude desktop app:** click **Connect the Claude app for me**. MO2 asks first, then adds Moth Priest to the app's list of tools. It changes nothing else in the app's settings and keeps a copy of them as they were. It finds the settings of the normal app and of the Microsoft Store version.
+   - **Another AI app, or by hand:** the same page shows the exact lines for your PC, with a Copy button. They go into the app's list of MCP servers (for the Claude app: *Settings → Desktop app → Extensions*, in older versions *Settings → Developer → Edit Config*, inside `"mcpServers"`, with a comma between them and the entry before). They look like this:
 
    ```json
    "moth-priest": {
@@ -210,9 +212,7 @@ Requirements: Windows, Mod Organizer 2 **2.5.x** (with its Python plugin support
               "C:\\path\\to\\Mod Organizer\\plugins\\mo2_mcp\\bridge.ps1"]
    }
    ```
-
-   Note: the Microsoft Store/MSIX build of the Claude app may keep its config under `%LOCALAPPDATA%\Claude-Data\…\claude_desktop_config.json` instead of `%APPDATA%\Claude\`. Use the app's own "Edit config" button to find it.
-4. Fully quit and restart the client.
+4. Quit the AI app completely (also from the system tray) and start it again. Moth Priest's tools then appear in it.
 
 ### Programs some tools use
 

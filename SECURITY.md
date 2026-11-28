@@ -35,6 +35,10 @@ The trust boundary is your Windows user account: a program running as you can re
 
 One thing the plugin can't protect is its own folder. If MO2 is installed where other accounts on the PC may write (a folder made directly under `C:\` or on another drive often is), such an account could change the plugin's files, or any other file of MO2. On a PC you share with people you don't trust, keep MO2 in a folder only you can write to.
 
+### The Claude app's settings
+
+"Connect the Claude app for me" (Tools → Moth Priest → Connect) writes into another program's settings file, `claude_desktop_config.json`. It does so only after you say Yes in MO2, changes only the app's list of MCP servers, keeps everything else, makes a backup copy next to the file first, and never touches a file it can't read (it says so instead). The AI can't press this button: no tool does it.
+
 ### Your Load Order Library token
 
 The token is kept in `%LOCALAPPDATA%\Moth Priest\kept.json`, in your own Windows profile, not in MO2's settings: MO2 shows every plugin setting as plain text in its Settings window and writes it to `ModOrganizer.ini`, a file people post when they ask for help. Moth Priest's panel takes a new token but never shows a saved one. No tool returns the token, and it is sent only to Load Order Library, in the request's `Authorization` header.

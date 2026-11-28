@@ -32,11 +32,10 @@ Install
        <MO2>\\plugins\\mo2_mcp
    with plugin.py, bridge.ps1 and the other files in it. When you update, let the new files replace the old ones.
 3. Start Mod Organizer 2. "Moth Priest" is listed under Settings > Plugins.
-4. Tell your AI app to start the bridge. Any MCP client that can start a local (stdio) server works:
-       command:    powershell.exe
-       arguments:  -NoProfile -ExecutionPolicy Bypass -File "<MO2>\\plugins\\mo2_mcp\\bridge.ps1"
-   The README has the exact text for the Claude desktop app.
-5. Quit the AI app fully and start it again. Do that after every update too.
+4. Connect your AI app: in MO2 open Tools > Moth Priest > Connect.
+   - Claude desktop app: click "Connect the Claude app for me". MO2 asks first.
+   - Another AI app: the same page shows the exact lines to add, with a Copy button.
+5. Quit the AI app completely (also from the system tray) and start it again. Do that after every update too.
 
 Needs Windows and Mod Organizer 2 2.5.x.
 The full guide, the safety notes and the list of tools: https://github.com/Wasarion/mo2-mcp

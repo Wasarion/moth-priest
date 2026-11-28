@@ -13,13 +13,16 @@ from typing import Any, Callable
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFontDatabase, QGuiApplication, QIcon
-from PyQt6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-                             QPlainTextEdit, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                             QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
-from .questionui import moth
+from . import clientconfig
+from .mcp import Ask
+from .questionui import QuestionDialog, moth
 
 SERVER_NAME = "moth-priest"  # the name of the entry in the AI app's list of MCP servers
-WIDTH = 640
+WIDTH = 660
+HEIGHT = 640  # a page that needs more scrolls instead of squeezing its parts together
 
 
 @dataclass
@@ -59,8 +62,10 @@ class Panel(QDialog):
         self.setObjectName("mothPanel")
         self.setWindowTitle("Moth Priest")
         self.setMinimumWidth(WIDTH)
+        self.resize(WIDTH, HEIGHT)
         self._values, self._status, self._save = values, status, save
         self._bridge = bridge
+        self._ask: Callable[[Ask], str] = self._question
         pix = moth()
         if pix is not None:
             self.setWindowIcon(QIcon(pix))
@@ -83,8 +88,8 @@ class Panel(QDialog):
         head.addLayout(title, 1)
 
         self.pages = QTabWidget(self)
-        self.pages.addTab(self._connect_page(), "Connect")
-        self.pages.addTab(self._settings_page(), "Settings")
+        self.pages.addTab(self._scrolled(self._connect_page()), "Connect")
+        self.pages.addTab(self._scrolled(self._settings_page()), "Settings")
 
         close = QPushButton("Close", self)
         close.clicked.connect(self.close)
@@ -99,20 +104,49 @@ class Panel(QDialog):
         whole.addLayout(foot)
         self.refresh()
 
+    def _scrolled(self, page: QWidget) -> QScrollArea:
+        area = QScrollArea(self)
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setWidget(page)
+        return area
+
     # -- Connect -------------------------------------------------------------------
     def _connect_page(self) -> QWidget:
         page = QWidget(self)
         box = QVBoxLayout(page)
         box.setSpacing(10)
-        box.addWidget(_text("Your AI app reaches MO2 through a small bridge script. Add these lines to the app's list of "
-                            "MCP servers", page))
-        box.addWidget(_text("(e.g. the Claude desktop app: Settings > Developer > Edit Config, inside \"mcpServers\").", page))
+        heading = _text("The Claude desktop app", page)
+        font = heading.font()
+        font.setBold(True)
+        heading.setFont(font)
+        box.addWidget(heading)
+        box.addWidget(_text("One click adds Moth Priest to the app's list of tools. MO2 asks you first, and keeps a copy "
+                            "of the app's settings as they were.", page))
+        row = QHBoxLayout()
+        self.connect_button = QPushButton("Connect the Claude app for me", page)
+        self.connect_button.setObjectName("mothConnectClaude")
+        self.connect_button.clicked.connect(self._connect_claude)
+        row.addWidget(self.connect_button)
+        row.addStretch(1)
+        box.addLayout(row)
+        self.connect_state = _text("", page, "mothConnectState")
+        box.addWidget(self.connect_state)
+        other = _text("Another AI app, or doing it by hand", page)
+        other.setFont(font)
+        other.setContentsMargins(0, 10, 0, 0)
+        box.addWidget(other)
+        box.addWidget(_text("Add these lines to the app's list of MCP servers, the way its own help describes. In the "
+                            "Claude desktop app the file is opened from Settings > Desktop app > Extensions (older "
+                            "versions: Settings > Developer > Edit Config); the lines go inside \"mcpServers\", with a comma "
+                            "between them and the entry before.", page))
         self.connect = QPlainTextEdit(page)
         self.connect.setObjectName("mothConnectText")
         self.connect.setReadOnly(True)
         self.connect.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         self.connect.setPlainText(connect_text(self._bridge))
-        self.connect.setFixedHeight(190)
+        self.connect.setMinimumHeight(150)
+        self.connect.setMaximumHeight(170)
         box.addWidget(self.connect)
         row = QHBoxLayout()
         self.copy = QPushButton("Copy", page)
@@ -122,13 +156,47 @@ class Panel(QDialog):
         row.addWidget(self.copy)
         row.addWidget(self.copied, 1)
         box.addLayout(row)
-        box.addWidget(_text("Then quit the AI app completely and start it again. Do the same after every update of "
-                            "Moth Priest.", page))
-        box.addWidget(_text("Another MCP client: let it start a local (stdio) server with the command powershell.exe and "
-                            f"the arguments  -NoProfile -ExecutionPolicy Bypass -File \"{self._bridge}\"", page,
-                            "mothOtherClient"))
+        box.addWidget(_text("Then quit the AI app completely (also from the system tray) and start it again. Do the same "
+                            "after every update of Moth Priest.", page))
         box.addStretch(1)
         return page
+
+    def _question(self, question: Ask) -> str:
+        box = QuestionDialog(self, question)
+        box.exec()
+        return box.answer()
+
+    def _connect_claude(self) -> None:
+        """Add the bridge to the Claude app's settings file, after asking (see clientconfig.py)."""
+        path = clientconfig.find()
+        if path is None:
+            self.connect_state.setText("No Claude desktop app was found on this PC. If you use another AI app, use the "
+                                       "lines below.")
+            return
+        plan = clientconfig.plan(path, self._bridge)
+        if plan.state == "already":
+            self.connect_state.setText(f"The Claude app is already connected (its entry \"{plan.name}\"). If its tools don't "
+                                       "show, quit the Claude app completely and start it again.")
+            return
+        if plan.state == "broken":
+            self.connect_state.setText(f"Nothing was changed: {plan.problem}. The file: {path}")
+            return
+        rows = [("Settings file", path), ("Entry", f"\"{plan.name}\", which starts {self._bridge}"),
+                ("Backup", "a copy of the file as it is now, next to it" if plan.existed else "none needed: the file is new")]
+        question = Ask("Moth Priest – change the Claude app's settings?", "Add Moth Priest to the Claude app?",
+                       "Only the list of MCP servers in the Claude app's settings file is changed; everything else in it "
+                       "stays as it is.", rows, "Afterwards, quit the Claude app completely and start it again.")
+        if self._ask(question) not in ("yes", "again"):
+            self.connect_state.setText("Nothing was changed.")
+            return
+        try:
+            backup = clientconfig.write(plan)
+        except (OSError, ValueError) as e:
+            self.connect_state.setText(f"Nothing was changed: the file could not be written ({type(e).__name__}).")
+            return
+        kept = f" The old settings are kept in {backup}." if backup else ""
+        self.connect_state.setText(f"Done.{kept} Now quit the Claude app completely (also from the system tray) and start "
+                                   "it again: Moth Priest's tools then appear in it.")
 
     def _copy(self) -> None:
         clipboard = QGuiApplication.clipboard()

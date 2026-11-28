@@ -1,4 +1,4 @@
-import json, logging, os, shutil, struct, sys, threading, time, tempfile, urllib.request, configparser
+import json, logging, os, re, shutil, struct, sys, threading, time, tempfile, urllib.request, configparser
 os.environ["QT_QPA_PLATFORM"]="offscreen"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import mobase
@@ -2286,7 +2286,10 @@ def client():
         named_ = []
         for f_ in sorted(glob_.glob(os.path.join(os.path.dirname(P.__file__), "*.py"))) + [os.path.join(os.path.dirname(P.__file__), "bridge.ps1")]:
             for n_, line_ in enumerate(open(f_, encoding="utf-8").read().splitlines(), 1):
-                if "claude" in line_.lower() and "e.g. the Claude desktop app" not in line_ and "the Claude desktop app, for one" not in line_:
+                # The Claude desktop app may be named (as one example, and by the button that connects that one app);
+                # Claude as "the AI" may not.
+                rest_ = re.sub(r"Claude (desktop )?app|claude_desktop_config|Claude-Data|claude_[*<]|claude_\w+|\\\\+Claude\b|\"Claude\"|[Cc]onnect_?[Cc]laude", "", line_)
+                if "claude" in rest_.lower():
                     named_.append(f"{os.path.basename(f_)}:{n_}")
         print("lines naming Claude:", named_[:12])
         check("no text in the plugin speaks of Claude as the AI (it may be named as one example of an AI app)", named_ == [])
@@ -5681,6 +5684,76 @@ def client():
               len(made_) == 2 and isinstance(made_[0], P.McpPlugin) and isinstance(made_[1], P.PanelTool) and not hasattr(PKG_, "createPlugin")
               and made_[1].master() == made_[0].name() and made_[1].name() != made_[0].name() and made_[1].displayName() == "Moth Priest"
               and made_[1].settings() == [] and not made_[1].icon().isNull() and plug._invoker.invoke(tool_opens_, 20))
+        # -- "Connect the Claude app for me" (clientconfig.py and the panel's button) --
+        from mo2_mcp import clientconfig as CC_
+        cc_root_ = os.path.join(tmp, "claudecfg"); os.makedirs(cc_root_, exist_ok=True)
+        cc_app_ = os.path.join(cc_root_, "Roaming"); cc_local_ = os.path.join(cc_root_, "Local")
+        store_ = os.path.join(cc_local_, "Claude-Data", "claude_pzs8sxrjxfjjc"); os.makedirs(os.path.join(store_, "rpm"), exist_ok=True)
+        normal_ = os.path.join(cc_app_, "Claude"); os.makedirs(normal_, exist_ok=True)
+        env_ = {"APPDATA": cc_app_, "LOCALAPPDATA": cc_local_}
+        open(os.path.join(store_, "rpm", "claude_desktop_config.json"), "w").write("{}")
+        check("Claude app's settings file: none yet, but the app's folders exist: the normal app's folder is offered (a new file is made there)",
+              CC_.find(env_) == os.path.join(normal_, "claude_desktop_config.json"))
+        open(os.path.join(store_, "claude_desktop_config.json"), "w").write("{}"); os.utime(os.path.join(store_, "claude_desktop_config.json"), (2e9, 2e9))
+        open(os.path.join(normal_, "claude_desktop_config.json"), "w").write("{}"); os.utime(os.path.join(normal_, "claude_desktop_config.json"), (1e9, 1e9))
+        check("Claude app's settings file: the Microsoft Store version (LOCALAPPDATA\\Claude-Data\\claude_…) is found too, never a copy deeper down; of two, the one written last",
+              CC_.find(env_) == os.path.join(store_, "claude_desktop_config.json"))
+        check("Claude app's settings file: no Claude app on the PC at all gives None", CC_.find({"APPDATA": os.path.join(tmp, "nothing1"), "LOCALAPPDATA": os.path.join(tmp, "nothing2")}) is None)
+        bridge_ = "C:\\Modding\\MO2_Test\\plugins\\mo2_mcp\\bridge.ps1"
+        other_ = {"mcpServers": {"devbench-se": {"command": "x.exe", "args": ["--install", "y"]}}, "coworkUserFilesPath": "C:\\Users\\u\\Claude",
+                  "preferences": {"menuBarEnabled": True, "list": [1, 2, {"ü": "ö"}]}}
+        cfg_ = os.path.join(store_, "claude_desktop_config.json"); raw_ = json.dumps(other_, indent=2, ensure_ascii=False)
+        open(cfg_, "w", encoding="utf-8").write(raw_)
+        pl_ = CC_.plan(cfg_, bridge_)
+        check("connect plan: the entry is added as 'moth-priest' with the exact bridge command, and nothing else in the file changes (other servers, preferences, key order, letters like ü)",
+              pl_.state == "add" and pl_.name == "moth-priest" and json.loads(pl_.text)["mcpServers"]["moth-priest"] == {"command": "powershell.exe", "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", bridge_]}
+              and {k_: v_ for k_, v_ in json.loads(pl_.text).items() if k_ != "mcpServers"} == {k_: v_ for k_, v_ in other_.items() if k_ != "mcpServers"}
+              and list(json.loads(pl_.text)) == list(other_) and list(json.loads(pl_.text)["mcpServers"]) == ["devbench-se", "moth-priest"] and "ü" in pl_.text)
+        made_bk_ = CC_.write(pl_)
+        check("connect write: a backup of the file as it was is made next to it first, then the new file is written and reads back as valid JSON",
+              open(made_bk_, encoding="utf-8").read() == raw_ and os.path.dirname(made_bk_) == store_ and "backup" in os.path.basename(made_bk_)
+              and json.loads(open(cfg_, encoding="utf-8").read()) == json.loads(pl_.text))
+        again_ = CC_.plan(cfg_, bridge_)
+        check("connect plan: done twice, the second time says it is already connected (and names the entry), and changes nothing", again_.state == "already" and again_.name == "moth-priest" and again_.text == "")
+        mine_ = json.loads(open(cfg_, encoding="utf-8").read()); mine_["mcpServers"] = {"mo2": {"command": "powershell.exe", "args": ["-File", bridge_.upper()]}}
+        open(cfg_, "w", encoding="utf-8").write(json.dumps(mine_)); old_ = CC_.plan(cfg_, bridge_)
+        check("connect plan: an entry under another name that already starts this same bridge (letter case aside) counts as connected", old_.state == "already" and old_.name == "mo2")
+        mine_["mcpServers"] = {"moth-priest": {"command": "powershell.exe", "args": ["-File", "H:\\Other MO2\\plugins\\mo2_mcp\\bridge.ps1"]}}
+        open(cfg_, "w", encoding="utf-8").write(json.dumps(mine_)); two_ = CC_.plan(cfg_, bridge_)
+        check("connect plan: 'moth-priest' already used by another MO2's bridge: the new entry gets a name of its own, and the other is left alone",
+              two_.state == "add" and two_.name == "moth-priest-2" and json.loads(two_.text)["mcpServers"]["moth-priest"]["args"][-1].startswith("H:"))
+        broken_ = '{\n  "mcpServers": {\n    "a": {}\n  },\n}\n'
+        open(cfg_, "w", encoding="utf-8").write(broken_); bad_ = CC_.plan(cfg_, bridge_)
+        check("connect plan: a file that is already broken is never changed: it says so, with the line, and that the app may have stopped reading it",
+              bad_.state == "broken" and re.search(r"at line [45], column \d+", bad_.problem) is not None and "ignoring it" in bad_.problem and open(cfg_, encoding="utf-8").read() == broken_)
+        for odd_ in ('{"mcpServers": []}', '[1, 2]'):
+            open(cfg_, "w", encoding="utf-8").write(odd_)
+            check(f"connect plan: an unexpected shape ({odd_}) is refused, nothing written", CC_.plan(cfg_, bridge_).state == "broken" and open(cfg_, encoding="utf-8").read() == odd_)
+        os.remove(cfg_); os.remove(os.path.join(normal_, "claude_desktop_config.json"))
+        new_ = CC_.plan(os.path.join(normal_, "claude_desktop_config.json"), bridge_); nb_ = CC_.write(new_)
+        check("connect: no settings file yet: a new one is made with only this entry, and there is nothing to back up",
+              new_.state == "add" and nb_ == "" and json.load(open(os.path.join(normal_, "claude_desktop_config.json"))) == {"mcpServers": {"moth-priest": {"command": "powershell.exe", "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", bridge_]}}})
+        bom_ = os.path.join(normal_, "claude_desktop_config.json"); open(bom_, "wb").write(b"\xef\xbb\xbf" + json.dumps(other_).encode("utf-8"))
+        check("connect plan: a file saved with a BOM (Notepad does that) is read all the same", CC_.plan(bom_, bridge_).state == "add")
+        # the button in the panel
+        asked_c_ = []; env0_ = dict(os.environ); os.environ.update(env_)
+        try:
+            open(bom_, "w", encoding="utf-8").write(json.dumps(other_))
+            def connect_(answer_):
+                p_ = plug._panel or (plug.show_panel(), plug._panel)[1]
+                p_._ask = lambda q_: (asked_c_.append(q_), answer_)[1]
+                p_.connect_button.click(); return p_.connect_state.text()
+            said_no_ = plug._invoker.invoke(lambda: connect_("no"), 20); after_no_ = open(bom_, encoding="utf-8").read()
+            said_yes_ = plug._invoker.invoke(lambda: connect_("yes"), 20); after_yes_ = json.load(open(bom_, encoding="utf-8"))
+            said_again_ = plug._invoker.invoke(lambda: connect_("yes"), 20)
+            plug._invoker.invoke(lambda: plug._panel.close(), 10)
+        finally:
+            os.environ.clear(); os.environ.update(env0_)
+        check("the panel's 'Connect the Claude app for me': it asks first in MO2 (with the file, the entry and the backup); a No changes nothing",
+              asked_c_ and asked_c_[0].headline == "Add Moth Priest to the Claude app?" and any(n_ == "Settings file" and bom_ in v_ for n_, v_ in asked_c_[0].rows)
+              and any(n_ == "Backup" for n_, _ in asked_c_[0].rows) and "Nothing was changed" in said_no_ and after_no_ == json.dumps(other_))
+        check("the panel's button: a Yes adds the entry and tells the user to quit and restart the Claude app; a second click says it is already connected, without asking again",
+              "moth-priest" in after_yes_["mcpServers"] and "quit the Claude app" in said_yes_ and "already connected" in said_again_ and len(asked_c_) == 2)
         # -- the release zip (tools/build_release.py) --
         import hashlib as rh_, importlib.util as iu_, subprocess as sp_, zipfile as zf_
         repo_ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

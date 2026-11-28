@@ -390,7 +390,9 @@ class ChangeTools(ToolsBase):
         else:
             candidates = [e for e in exes if os.path.basename(str(e["binary"])).lower() == "loot.exe"]
         if not candidates:
-            raise ToolError("No standalone LOOT is configured in MO2's executables (binary LOOT.exe)."
+            raise ToolError("No standalone LOOT is set up in MO2's executables (a program LOOT.exe). The user can add it: "
+                            "install LOOT, then in MO2 click Executables (the gear icon), add LOOT.exe, and try again. "
+                            "Nothing was changed."
                             if not wanted else f"No MO2 executable titled '{wanted}'.")
         if len(candidates) > 1:
             shown = ", ".join(f"'{e['title']}'" for e in candidates)

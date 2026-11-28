@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.56.0
+
+Connecting the AI app without touching its settings file. Found when installing from the release zip on a fresh MO2, as a new user would: pasting lines into the Claude app's JSON settings by hand went wrong twice (a missing comma, then one too many), and the app then ignores the whole file.
+
+- **"Connect the Claude app for me"** on the panel's Connect page (Tools → Moth Priest → Connect). MO2 asks first, showing which file it changes and where the backup goes. Then it adds Moth Priest to the app's list of MCP servers.
+  - Only that list is changed. Everything else in the file (the app's preferences, folder access, other servers) stays exactly as it was.
+  - A backup copy of the file is made next to it first.
+  - A file that already has an error is never changed; the panel says where the error is.
+  - Already connected (also under another name, such as an older `mo2` entry): it says so and changes nothing.
+  - It finds the normal Claude app's settings (`%APPDATA%\Claude`) and the Microsoft Store version's (`%LOCALAPPDATA%\Claude-Data\claude_…`).
+- The Copy text for other AI apps stays, with plainer words and the Claude app's current menu path (Settings → Desktop app → Extensions).
+- `loot_sort` without LOOT now says how to add it to MO2's executables.
+- The panel's pages scroll instead of squeezing their contents.
+
 ## 0.55.0
 
 A panel of its own in MO2, and a better home for your Load Order Library token.
