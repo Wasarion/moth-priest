@@ -22,7 +22,8 @@ from .invoker import MainThreadInvoker
 from . import dialogs, fomod, menusui, statusui
 from .mcp import McpServer, Tool, ToolError
 from .procs import RunTracker
-from .tools import Mo2Tools, PLUGIN_NAME
+from .tools import Mo2Tools
+from .tools_base import PLUGIN_NAME
 
 # MO2's log handler prints the raw message without %-formatting, so log with f-strings.
 log = logging.getLogger("mo2_mcp")
