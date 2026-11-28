@@ -38,7 +38,7 @@ Install
 5. Quit the AI app completely (also from the system tray) and start it again. Do that after every update too.
 
 Needs Windows and Mod Organizer 2 2.5.x.
-The full guide, the safety notes and the list of tools: https://github.com/Wasarion/mo2-mcp
+The full guide, the safety notes and the list of tools: https://github.com/Wasarion/moth-priest
 Licence: see LICENSE.txt.
 """
 

@@ -1,10 +1,10 @@
 <p align="center"><img src="docs/img/moth-priest-priestess.png" width="240" alt="A priestess in a hood with a blindfold, a pale moth resting on it, holding an open scroll: an ink drawing on old parchment"></p>
 
-<h1 align="center"><img src="docs/img/moth-priest-icon.png" width="36" height="36" align="top" alt="Icon: a moth drawn in ink on parchment, the veins of its wings like circuit lines"> Moth Priest (mo2-mcp)</h1>
+<h1 align="center"><img src="docs/img/moth-priest-icon.png" width="36" height="36" align="top" alt="Icon: a moth drawn in ink on parchment, the veins of its wings like circuit lines"> Moth Priest</h1>
 
 **Let your AI assistant work together with you in Mod Organizer 2 when modding Skyrim Special Edition.**
 
-mo2-mcp is a small plugin for [Mod Organizer 2](https://github.com/ModOrganizer2/modorganizer) (MO2). It lets an AI assistant that speaks [MCP](https://modelcontextprotocol.io), such as the Claude desktop app, see and use your running MO2 directly, instead of you clicking through it or sending screenshots.
+Moth Priest is a small plugin for [Mod Organizer 2](https://github.com/ModOrganizer2/modorganizer) (MO2). It lets an AI assistant that speaks [MCP](https://modelcontextprotocol.io), such as the Claude desktop app, see and use your running MO2 directly, instead of you clicking through it or sending screenshots.
 
 You can ask things like:
 
@@ -271,7 +271,7 @@ Where the code is: `mo2_mcp/plugin.py` is the plugin MO2 loads, `mcp.py` the sma
 
 The test starts the real plugin and HTTP server against a fake organizer (`tests/mobase.py` is a tiny runtime stand-in for `mobase`) and exercises every tool over HTTP.
 
-Every tool has also run against a live MO2 2.5.2 with Skyrim SE 1.7.104; the results are in [issue #6](https://github.com/Wasarion/mo2-mcp/issues/6). `fomod` drove a 3-page FOMOD installer (AI Overhaul) live on 24 Nov 2026. The status light and the tab that lists the tool calls (then called "Claude", now "Moth Priest") were checked in the real MO2 window the same day (grey, blue while a call ran, a refused call in red). `compare_mods` compared Vanilla Script (micro)Optimizations with Ultimate Optimized Scripts Compilation on the live build (about 600 mods) in 5 s, and `list_skse_plugins`' game check matched what SKSE loaded (every DLL that loaded fits 1.7.104). `check_archives` checked all 183 archives (33 GB) of the build in about a second.
+Every tool has also run against a live MO2 2.5.2 with Skyrim SE 1.7.104. `fomod` drove a 3-page FOMOD installer (AI Overhaul) live on 24 Nov 2026. The status light and the tab that lists the tool calls (then called "Claude", now "Moth Priest") were checked in the real MO2 window the same day (grey, blue while a call ran, a refused call in red). `compare_mods` compared Vanilla Script (micro)Optimizations with Ultimate Optimized Scripts Compilation on the live build (about 600 mods) in 5 s, and `list_skse_plugins`' game check matched what SKSE loaded (every DLL that loaded fits 1.7.104). `check_archives` checked all 183 archives (33 GB) of the build in about a second.
 
 What ran live, and what did not yet:
 
