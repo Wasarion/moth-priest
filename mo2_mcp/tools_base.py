@@ -1,0 +1,215 @@
+"""What every group of tools shares: the plugin's state, and small helpers used by more than one group.
+
+The tools themselves are in the tools_*.py files, one file per group (the same groups as in the README). Each group
+is a class that builds on ToolsBase; tools.py joins them into Mo2Tools and lists the tools for the AI.
+
+The wait-for-refresh helper (_refresh_and_wait) follows the approach of Antiarc123's "MCP - MO2" plugin (Nexus Mods
+site mod 2549, GPL-3.0-or-later).
+"""
+from __future__ import annotations
+
+import codecs
+import locale
+import logging
+import os
+import re
+import subprocess
+import threading
+from typing import Any, Callable
+
+import mobase
+from PyQt6.QtCore import QSettings
+from PyQt6.QtWidgets import QMainWindow
+
+from . import installs, records, vfs
+from .mcp import ToolError
+from .procs import RunTracker
+
+log = logging.getLogger("mo2_mcp")
+
+PLUGIN_NAME = "Claude MCP Server"  # plugin.py returns this as name(); settings are stored under it
+BACKUP_FOLDER = "mo2mcp_backups"
+MAX_WAIT = 600  # seconds one wait_for_run or wait_for_download call may block
+REFRESH_WAIT = 120  # seconds to wait for MO2 to finish a refresh
+OFFICIAL = re.compile(r"^(skyrim|update|dawnguard|hearthfires|dragonborn)\.esm$|^cc.*\.es[ml]$|^_resourcepack\.esl$",
+                      re.IGNORECASE)
+
+
+def _decode_output(raw: bytes) -> str:
+    """What a console program printed, as text. Rust programs (Papyrus Analyzer) print UTF-8, older ones (the
+    Papyrus compiler) the PC's own code page: text that is valid UTF-8 is read as that, anything else in the PC's
+    encoding. With a path such as "Översättning" a wrong guess would garble the path and lose its findings."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        own = locale.getpreferredencoding(False) or "cp1252"
+        if codecs.lookup(own).name == "utf-8":      # not valid UTF-8, so it is some 8-bit code page
+            own = "cp1252"
+        text = raw.decode(own, errors="replace")
+    return text.replace("\r\n", "\n")
+
+
+def _flag(state: Any, flag: Any) -> bool:
+    return (int(state) & int(flag)) != 0
+
+
+def _child_dir(path: str, *names: str) -> str | None:
+    """path/names... matched case-insensitively (mods ship 'SKSE/Plugins', 'skse/plugins', ...)."""
+    for name in names:
+        try:
+            match = next((e for e in os.listdir(path) if e.lower() == name.lower()), None)
+        except OSError:
+            return None
+        if match is None:
+            return None
+        path = os.path.join(path, match)
+    return path if os.path.isdir(path) else None
+
+
+def _pick(name: str, candidates: list[str], what: str, suffix_ok: str = "") -> str | None:
+    """The one candidate `name` means: its exact full name, else the only case-insensitive fit
+    (also `name` + `suffix_ok`). None when nothing fits; ToolError when more than one does."""
+    if name in candidates:
+        return name
+    want = {name.lower()} | ({name.lower() + suffix_ok.lower()} if suffix_ok else set())
+    fits = [c for c in candidates if c.lower() in want]
+    if len(fits) == 1:
+        return fits[0]
+    if not fits:
+        return None
+    if suffix_ok and len(fits) == 2 and sum(f.lower().endswith(suffix_ok.lower()) for f in fits) == 1:
+        sep = next(f for f in fits if f.lower().endswith(suffix_ok.lower()))
+        other = next(f for f in fits if f is not sep)
+        raise ToolError(f"'{name}' is both a {what} and a separator: use '{other}' for the {what} or '{sep}' for "
+                        "the separator. Nothing was changed.")
+    shown = ", ".join(f"'{f}'" for f in fits)
+    raise ToolError(f"'{name}' fits more than one {what}: {shown}. Use the exact name. Nothing was changed.")
+
+
+class ToolsBase:
+    """State and helpers shared by all groups of tools."""
+
+    def __init__(
+        self,
+        organizer: mobase.IOrganizer,
+        runs: RunTracker,
+        confirm_install: Callable[[str, str], bool],
+        invoke: Callable[[Callable[[], Any], float], Any],
+        main_window: Callable[[], QMainWindow | None] = lambda: None,
+        post: Callable[[Callable[[], Any]], None] | None = None,
+    ):
+        self.org = organizer
+        self.main_window = main_window  # MO2's window, once its UI is up (for the profile box)
+        self.runs = runs
+        self.confirm_install = confirm_install
+        self.invoke = invoke  # run something on the GUI thread (for worker-thread tools)
+        self.post = post or self._no_post  # run something on the GUI thread later, without waiting
+        self.installs = installs.Installs()
+        self.pump_ticks = 0  # times the install's lock pump has run (see install_mod)
+        # Downloads started by download_mod, keyed by our own id: (mod_id, file_id, start time, downloads folder).
+        # MO2's own download ids are not stable (its list is re-sorted), so finished archives are found by their .meta.
+        self._dl_lock = threading.Lock()
+        self._nexus_games: dict[str, int] = {}  # Nexus game id by domain, looked up once per MO2 session
+        self._downloads: dict[int, tuple[int, int, float, str]] = {}
+        self.run_process = self._run_process  # runs a console program and returns its output (tests swap it)
+
+    def _mod_name(self, name: str) -> str:
+        mods = list(self.org.modList().allMods())
+        picked = _pick(name, mods, "mod", "_separator")
+        if picked is None:
+            raise ToolError(f"No mod named '{name}'. Use list_mods to see exact names.")
+        return picked
+
+    def _plugin_name(self, name: str) -> str:
+        names = list(self.org.pluginList().pluginNames())
+        lower = {p.lower(): p for p in names}
+        if name.lower() in lower:
+            return lower[name.lower()]
+        raise ToolError(f"No plugin named '{name}'. Use list_plugins to see exact names.")
+
+    def _ini_path(self) -> str:
+        return os.path.join(self.org.basePath(), "ModOrganizer.ini")
+
+    def _refresh_and_wait(self, timeout: float = REFRESH_WAIT) -> bool:
+        """Start a refresh and wait until MO2 has finished it. Worker threads only."""
+        done = threading.Event()
+
+        def start() -> None:
+            self.org.onNextRefresh(done.set, False)
+            self.org.refresh(True)
+
+        self.invoke(start, 60)
+        return done.wait(timeout)
+
+    def _vfs_input(self) -> vfs.VfsInput:
+        """MO2 state the virtual Data folder index needs (GUI thread: call through self.invoke)."""
+        ml, pl = self.org.modList(), self.org.pluginList()
+        mods = []
+        for name in ml.allModsByProfilePriority():
+            mod = ml.getMod(name)
+            if mod is None or not _flag(ml.state(name), mobase.ModState.ACTIVE):
+                continue
+            if mod.isSeparator() or mod.isOverwrite() or mod.isBackup() or mod.isForeign():
+                continue
+            mods.append((name, mod.absolutePath()))
+        plugins = sorted((p for p in pl.pluginNames() if pl.state(p) == mobase.PluginState.ACTIVE), key=pl.priority)
+        game = self.org.managedGame()
+        if self.org.profile().localSettingsEnabled():
+            ini = os.path.join(self.org.profilePath(), "skyrim.ini")
+        else:
+            ini = os.path.join(game.documentsDirectory().absolutePath(), "Skyrim.ini")
+        return vfs.VfsInput(mods, self.org.overwritePath(), game.dataDirectory().absolutePath(), plugins,
+                            ini if os.path.isfile(ini) else None)
+
+    @staticmethod
+    def _run_process(cmd: list[str], cwd: str, timeout: float) -> tuple[int, str]:
+        """Run a console program without a window; (exit code, everything it printed)."""
+        done = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=timeout,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return done.returncode, _decode_output(done.stdout or b"") + "\n" + _decode_output(done.stderr or b"")
+
+    def _plugin_sources(self, ignore: set[str] | None = None) -> tuple[list[records.Source], dict[str, str], list[dict[str, str]]]:
+        """Active plugins in load order as record sources, the mod each comes from, and those that can't be read."""
+        def collect() -> list[tuple[str, str, str]]:
+            pl = self.org.pluginList()
+            active = [p for p in pl.pluginNames() if pl.state(p) == mobase.PluginState.ACTIVE]
+            return [(p, pl.origin(p), self.org.resolvePath(p)) for p in sorted(active, key=pl.priority)]
+
+        sources: list[records.Source] = []
+        origin: dict[str, str] = {}
+        unreadable: list[dict[str, str]] = []
+        for name, mod, path in self.invoke(collect, 60):
+            if ignore and name.lower() in ignore:
+                continue
+            src = records.Source(name, path, bool(OFFICIAL.match(name)))
+            why = "File not found through MO2's virtual Data folder." if not path or not os.path.isfile(path) else records.probe(src)
+            if why:
+                unreadable.append({"plugin": name, "error": why})
+                continue
+            sources.append(src)
+            origin[name] = mod
+        return sources, origin, unreadable
+
+    def _plugin_names_lower(self, names: Any) -> set[str]:
+        """Exact plugin names, lower case (GUI thread: for worker-thread tools)."""
+        wanted = list(names or [])
+        return self.invoke(lambda: {self._plugin_name(n).lower() for n in wanted}, 60) if wanted else set()
+
+    def list_executables(self, args: dict[str, Any]) -> Any:
+        s = QSettings(self._ini_path(), QSettings.Format.IniFormat)
+        out = []
+        size = s.beginReadArray("customExecutables")
+        for i in range(size):
+            s.setArrayIndex(i)
+            out.append({
+                "title": s.value("title", ""),
+                "binary": s.value("binary", ""),
+                "arguments": s.value("arguments", ""),
+                "working_dir": s.value("workingDirectory", ""),
+            })
+        s.endArray()
+        return out
+
+    @staticmethod
+    def _no_post(fn: Callable[[], Any]) -> None:
+        raise ToolError("Installing needs MO2's thread (no post function was given).")

@@ -1328,7 +1328,7 @@ def papyrus_pure():
     check("linter: output without a summary gives no script count", pp.read_lint_output("error: boom\n") == ([], ["error: boom"], None))
     odd_ = tl_.loads(pp.lint_manifest(["C:\\M\\a\x7fb\tc\\Å"], [], None))["build"]["sources"]
     check("linter: control characters and non-ASCII in a path still give valid TOML with the same path", odd_ == ["C:/M/a\x7fb\tc/Å"])
-    import mo2_mcp.tools as tdec_
+    import mo2_mcp.tools_base as tdec_
     check("program output: UTF-8 is read as UTF-8 (Rust programs), anything else in the PC's own encoding, never an error",
           tdec_._decode_output("C:\\mods\\Översättning\\x.psc(1,2): warning[a]: b".encode("utf-8")) == "C:\\mods\\Översättning\\x.psc(1,2): warning[a]: b"
           and "vers" in tdec_._decode_output(b"C:\\mods\\\xd6vers\\x.psc") and "\ufffd" not in tdec_._decode_output("Ö".encode("cp1252")).replace("Ö", "")
@@ -4130,7 +4130,7 @@ def client():
             e,t = call("decompile_papyrus", {"scripts": ["DC_Child"], "into": "Dc Mine", "dry_run": True}); r = json.loads(t) if not e else {}
             check("decompile_papyrus: a needed script keeps the spelling its user wrote when its own header gives no name",
                   not e and [x["script"] for x in r["would_decompile"]] == ["DC_Child", "DC_LowParent"])
-            import mo2_mcp.tools as tm_
+            import mo2_mcp.tools_creationkit as tm_
             max0_ = tm_.DECOMPILE_MAX; tm_.DECOMPILE_MAX = 2
             e,t = call("decompile_papyrus", {"scripts": ["DC_ConfigBase"], "into": "Dc Mine", "dry_run": True}); r = json.loads(t) if not e else {}
             tm_.DECOMPILE_MAX = max0_
