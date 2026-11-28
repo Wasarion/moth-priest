@@ -88,7 +88,7 @@ What is installed, switched on and loaded.
 
 | Tool | What it does |
 |---|---|
-| `get_status` | MO2/game versions, paths, profile, mod and plugin counts, files in Overwrite, running tools |
+| `get_status` | MO2/game versions, paths, profile, mod and plugin counts, files in Overwrite, running tools; a note when the game or MO2 version is one the plugin has never run on |
 | `list_mods` | Left pane in priority order; filter by text, enabled, or one separator |
 | `list_plugins` | Right pane with load order, flags (master/light/medium/no records) and providing mod |
 | `get_mod` | Version, Nexus id, notes, plugins and (optionally) file list of one mod |

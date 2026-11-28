@@ -42,7 +42,8 @@ class Mo2Tools(LookTools, FilesTools, BackupTools, ChecksTools, LogsTools, Chang
         b = {"type": "boolean"}
         names = {"type": "array", "items": {"type": "string"}}
         return [
-            Tool("get_status", "Overview: MO2/game versions, paths, active profile, mod and plugin counts, files in Overwrite, running tools.",
+            Tool("get_status", "Overview: MO2/game versions, paths, active profile, mod and plugin counts, files in Overwrite, running tools. "
+                 "untested: set when the game or MO2 version is one this plugin has never run on.",
                  {}, self.get_status),
             Tool("list_mods", "Left pane in priority order. Optional filters: substring, enabled only, or only mods under one separator.",
                  {"filter": s, "enabled_only": b, "separator": s}, self.list_mods),

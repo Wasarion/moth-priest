@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.50.1
+
+- `get_status` says when the plugin runs on a setup it was never tested on. The plugin has only run on Skyrim Special Edition 1.7.104 with Mod Organizer 2.5.2; on another game, game version (a downgraded 1.5.97 or 1.6.1170, say) or MO2 version, the answer gets an `untested` note naming what differs, so the AI can tell you once. On the tested versions nothing changes.
+
 ## 0.50.0
 
 - `check_hotkeys` reads the hotkeys that plain SkyUI menus keep in the save. It reads the newest save of the profile, finds the menu scripts in it (scripts that build on SkyUI's `SKI_ConfigBase`, not MCM Helper's) and lists their whole-number variables that are named like a hotkey and hold a key code, as `menu: variable`.

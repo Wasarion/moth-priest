@@ -2201,6 +2201,24 @@ def client():
               and plug._activity.light()[0] == "red")
         e,t = call("get_status")
         check("get_status counts", not e and s["mods"]=={"total":4,"enabled":3,"separators":2} and s["plugins"]["enabled"]==3)
+        # the plugin has only ever run on one game version and one MO2 version: get_status says so elsewhere
+        check("get_status: a game version this plugin never ran on is named in 'untested'; the MO2 version (tested) is not",
+              "game version 1.6.1170" in s.get("untested", "") and "1.7.104" in s["untested"] and "Mod Organizer 2.5.2" in s["untested"]
+              and "here: Mod Organizer" not in s["untested"])
+        gv0_, av0_, gn0_ = Game.gameVersion, Org.appVersion, Game.gameName
+        try:
+            Game.gameVersion = lambda s: "1.7.104.0"
+            e,t = call("get_status"); s1_ = json.loads(t)
+            Org.appVersion = lambda s: mobase.VersionInfo("2.6.0")
+            e,t = call("get_status"); s2_ = json.loads(t)
+            Game.gameName = lambda s: "Fallout 4"
+            e,t = call("get_status"); s3_ = json.loads(t)
+        finally:
+            Game.gameVersion, Org.appVersion, Game.gameName = gv0_, av0_, gn0_
+        check("get_status: on the tested game and MO2 versions there is no 'untested' note", "untested" not in s1_)
+        check("get_status: another MO2 version is named; the game version (now the tested one) is not",
+              "Mod Organizer 2.6.0" in s2_.get("untested", "") and "game version" not in s2_["untested"])
+        check("get_status: another game is named, with its version", "Fallout 4" in s3_.get("untested", "") and "Mod Organizer 2.6.0" in s3_["untested"])
         e,t = call("list_mods", {"separator":"Fixes"}); print(t)
         check("list_mods separator filter", "SSE Engine Fixes" in t and "SKSE" not in t and "- Unused" in t)
         e,t = call("list_plugins"); print(t)

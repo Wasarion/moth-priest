@@ -21,6 +21,33 @@ from .skse import dll_file_version, parse_skse_log
 from .tools_base import OFFICIAL, ToolsBase, _child_dir, _flag, _plugin_flags, _walk_visible
 
 
+# What the plugin has actually run on. get_status says so when it is started on anything else.
+TESTED_GAME = "Skyrim Special Edition"
+TESTED_GAME_VERSION = "1.7.104"
+TESTED_MO2_VERSION = "2.5.2"
+
+
+def _untested(game: str, game_version: str, mo2_version: str) -> str:
+    """A note for get_status when the game, its version or MO2's version is one the plugin never ran on;
+    "" when all three are the tested ones. Versions match by their first numbers (1.7.104 fits 1.7.104.0)."""
+    def same(version: str, tested: str) -> bool:
+        return version == tested or version.startswith(tested + ".")
+
+    here = []
+    if game != TESTED_GAME:
+        here.append(f"the game is {game} {game_version}")
+    elif not same(game_version, TESTED_GAME_VERSION):
+        here.append(f"game version {game_version}")
+    if not same(mo2_version, TESTED_MO2_VERSION):
+        here.append(f"Mod Organizer {mo2_version}")
+    if not here:
+        return ""
+    return (f"This plugin has only been tested with {TESTED_GAME} {TESTED_GAME_VERSION} and Mod Organizer "
+            f"{TESTED_MO2_VERSION}; here: {', '.join(here)}. Most tools only read files and should work the same, "
+            "but nothing has been checked on this setup: tell the user once, and when a result looks wrong, say that "
+            "this may be why.")
+
+
 class LookTools(ToolsBase):
     """Tools that read MO2's lists. They change nothing."""
 
@@ -34,8 +61,9 @@ class LookTools(ToolsBase):
         plugins = list(pl.pluginNames())
         active_plugins = [p for p in plugins if pl.state(p) == mobase.PluginState.ACTIVE]
         profile = self.org.profile()
-        return {
-            "mo2_version": self.org.appVersion().displayString(),
+        mo2_version = self.org.appVersion().displayString()
+        result: dict[str, Any] = {
+            "mo2_version": mo2_version,
             "game": game.gameName(),
             "game_version": game.gameVersion(),
             "game_dir": game.gameDirectory().absolutePath(),
@@ -52,6 +80,10 @@ class LookTools(ToolsBase):
             "overwrite_files": sum(len(f) for _, _, f in os.walk(self.org.overwritePath())),
             "runs_in_progress": [r.describe() for r in self.runs.active()],
         }
+        untested = _untested(game.gameName(), game.gameVersion(), mo2_version)
+        if untested:
+            result["untested"] = untested
+        return result
 
     def list_mods(self, args: dict[str, Any]) -> Any:
         ml = self.org.modList()
