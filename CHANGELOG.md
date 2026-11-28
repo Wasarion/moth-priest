@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.50.0
+
+- `check_hotkeys` reads the hotkeys that plain SkyUI menus keep in the save. It reads the newest save of the profile, finds the menu scripts in it (scripts that build on SkyUI's `SKI_ConfigBase`, not MCM Helper's) and lists their whole-number variables that are named like a hotkey and hold a key code, as `menu: variable`.
+  - They are guesses, in `guessed_hotkeys` with the other guesses: never counted as conflicts, with `same_key_as` naming the known uses of the same key.
+  - `save` in the answer says which save was read, or why none was. `save: false` skips the save.
+  - A menu that has not started in that save is not in it. Unbound keys (0, -1) are left out.
+  - A save that can't be read never fails the check: the reason is in `save` (`not_read`), and the rest of the answer is as before.
+- Guesses go by the name more carefully, in settings files and in the save: a setting *about* a hotkey (`iHotkeyMode`, `iHotkeyOption`, `iShortcutSlot`) or the key a script last saw (`iLastKey`, `iNumKeys`) is not a hotkey.
+- The Hotkeys tab shows the guessed hotkeys as a group of their own, each with the known uses of the same key under it, and says which save was read (or why none).
+
 ## 0.49.0
 
 - `check_hotkeys` lists guessed hotkeys of SKSE plugins it does not know (`guessed_hotkeys`). It searches the other `.ini`, `.toml` and `.json` settings files under `SKSE\Plugins` for settings whose name looks like a hotkey (`iHotkey`, `ToggleKey`, `KeyCode`, `Shortcut`, ...) and whose value is a key code, alone or several joined by `+` or commas.

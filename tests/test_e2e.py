@@ -2022,7 +2022,7 @@ def hotkeys_pure():
           and H.guessed_bindings("skse\\plugins\\a.json", b"{nope", "A") == [] and H.guessed_bindings("skse\\plugins\\b.toml", b"= = =", "B") == [])
     def gk_(text): return [(b.combo(), b.action) for b in H.guessed_bindings("skse\\plugins\\x.ini", b"[A]\n" + text.encode(), "M")]
     check("hotkeys guesses: numbers written oddly never raise (leading zeros, far too many digits, other digit scripts)",
-          gk_("iHotkey = 034\nToggleKeys = 0x2A+034\nuKey = " + "9" * 5000 + "\nMenuKey = \u0663\u0664\nOtherKey = 0x\nLastKey = 0x22") == [("G", "iHotkey"), ("Shift+G", "ToggleKeys"), ("G", "LastKey")])
+          gk_("iHotkey = 034\nToggleKeys = 0x2A+034\nuKey = " + "9" * 5000 + "\nMenuKey = \u0663\u0664\nOtherKey = 0x\nThirdKey = 0x22") == [("G", "iHotkey"), ("Shift+G", "ToggleKeys"), ("G", "ThirdKey")])
     check("hotkeys guesses: names that only contain 'key' by accident or name a setting about a key are not hotkeys; keyboard keys are",
           gk_("iMonkey = 5\niTurkey = 5\niHotkeyModifier = 42\niHotkeyCooldown = 5\niMaxKeys = 10\niGamepadHotkey = 4\nsHotkeyName = 34\n"
               "iKeyboardHotkey = 34\nuKeyboardKey = 35\nuToggleUIKey = 24\ntoggle_key = 59\nkey = 47\n")
@@ -2035,6 +2035,28 @@ def hotkeys_pure():
           and [(b.combo(), b.action) for b in H.guessed_bindings("skse\\plugins\\a.json", '{"ToggleKey": 35}'.encode("utf-16"), "A")] == [("H", "ToggleKey")])
     check("hotkeys: F13-F15 have names too, so the no-such-key rule covers them",
           [H.dik_name(c) for c in (0x64, 0x65, 0x66)] == ["F13", "F14", "F15"] and H.dik_name(0x67) == "key 0x67")
+    mem_ = [("_x", "Int"), ("::ModName_var", "String"), ("dodgekey", "Int"), ("::SneakKey_var", "Int"), ("iHotkeyOID", "Int"),
+            ("fKeyDelay", "Float"), ("unbound_key", "Int"), ("count", "Int"), ("bUseKey", "Bool"), ("names", "String[]"),
+            ("iHotkeyModifier", "Int"), ("minus_key", "Int"), ("odd_key", "Int")]
+    val_ = [1, "TK Dodge", 56, 42, 5, 0.5, 0, 34, True, ("array", "String", 3), 42, -1, 0x67]
+    sb_ = H.save_bindings("TKDodgeMCM", "TK Dodge", mem_, val_, 1, "TK Dodge SE", "Save1.ess")
+    check("hotkeys from a save: a SkyUI menu script's whole-number variables named like a hotkey, with a key code; not "
+          "SkyUI's own variables, option IDs, unbound keys (0, -1), decimals, switches, lists or codes without a key name",
+          [(b.combo(), b.action, b.source) for b in sb_]
+          == [("Left Alt", "TK Dodge: dodgekey", "save Save1.ess: TKDodgeMCM dodgekey"),
+              ("Left Shift", "TK Dodge: SneakKey", "save Save1.ess: TKDodgeMCM ::SneakKey_var")]
+          and all(b.context == "guess" and b.mod == "TK Dodge SE" and b.file == "save:TKDodgeMCM" for b in sb_)
+          and H.save_bindings("X", "X", mem_[:3], val_[:2], 1, "M", "s.ess") == [])
+    def sv_(*names): return [b.action for b in H.save_bindings("S", "M", [("_x", "Int")] + [(n_, "Int") for n_ in names], [1] + [3] * len(names), 1, "Mod", "s.ess")]
+    check("hotkeys from a save: variables about a hotkey are not hotkeys - a menu line's ID (iHotkeyOption), a state, a mode, "
+          "a slot, a count, the last or pressed key; names that say key binding are",
+          sv_("iHotkeyOption", "iHotkeyState", "iHotkeyMode", "iHotkeyAction", "iHotkeyLevel", "iShortcutSlot",
+              "iNumKeys", "iLastKey", "iPressedKey", "iSelectedKey", "_hotkeyOpt", "iHotkeyPage") == []
+          and sv_("::QLIE_KeybindingTake_var", "QLIE_KeybindingTakeAll", "dodgekey", "::MenuKey_var", "OpenMenuHotkey", "iToggleKeyCode", "ActionShortcut", "HotkeyOpenMenu", "iNumpadKey")
+              == ["M: QLIE_KeybindingTake", "M: QLIE_KeybindingTakeAll", "M: dodgekey", "M: MenuKey", "M: OpenMenuHotkey", "M: iToggleKeyCode", "M: ActionShortcut",
+                  "M: HotkeyOpenMenu", "M: iNumpadKey"])
+    check("hotkeys guesses in files: the same holds there (a mode or option of a hotkey is not a hotkey)",
+          gk_("iHotkeyMode = 3\niHotkeyOption = 4\niShortcutSlot = 5\niLastKey = 6\nPressedKey = 7\niMenuHotkey = 34\nKeybindingUse = 35\n") == [("G", "iMenuHotkey"), ("H", "KeybindingUse")])
     check("hotkeys: which settings files are searched for guesses: SKSE plugin settings, not the known plugins' own folders or files",
           [H.guess_here(p_) for p_ in ("skse\\plugins\\some.ini", "skse\\plugins\\sub\\cfg.toml", "skse\\plugins\\x.json",
                                        "skse\\plugins\\openanimationreplacer.ini", "skse\\plugins\\communityshaders\\features\\x.json",
@@ -4882,6 +4904,52 @@ def client():
                   all("inbsa" not in g["from"] for g in rg["guessed_hotkeys"]) and len(ied_) == 1 and ied_[0]["key"] == "key 0x67"
                   and "normal keyboard" in ied_[0].get("note", ""))
             org.pl.order.remove("KeyGuess.esp"); del org.pl.st["KeyGuess.esp"]
+            # hotkeys of plain SkyUI menus live in the save: the newest save's menu scripts are searched
+            from fixtures import make_ess as hk_ess, make_papyrus_data as hk_pap
+            hsave_dir_ = os.path.join(org.profilePath(), "saves"); os.makedirs(hsave_dir_, exist_ok=True)
+            hsave_ = os.path.join(hsave_dir_, "zz_hotkeys.ess")
+            with open(hsave_, "wb") as f:
+                f.write(hk_ess(["Skyrim.esm"], papyrus_block=hk_pap(
+                    [("SKI_ConfigBase", "Quest", [("::ModName_var", "String")]), ("MCM_ConfigBase", "SKI_ConfigBase", []),
+                     ("DodgeMCM", "SKI_ConfigBase", [("dodgekey", "Int"), ("count", "Int")]),
+                     ("NamelessMCM", "SKI_ConfigBase", [("::MenuKey_var", "Int")]),
+                     ("HelperMCM", "MCM_ConfigBase", [("togglekey", "Int")]), ("OtherScript", "Quest", [("somekey", "Int")])],
+                    [(0x601, "DodgeMCM", "", 0, [(2, "Dodge Menu"), (3, 199), (3, 5)]),
+                     (0x602, "HelperMCM", "", 0, [(2, "Helper"), (3, 34)]), (0x603, "OtherScript", "", 0, [(3, 35)]),
+                     (0x604, "NamelessMCM", "", 0, [(2, "$NAMELESS_TITLE"), (3, 60)])])))
+            os.utime(hsave_, (time.time() + 7200, time.time() + 7200))
+            hw_("Key Guess", "scripts/dodgemcm.pex", b"x")
+            hw_("Key Guess", "interface/translations/keyguess_english.txt", "$NAMELESS_TITLE\tNameless Menu\n".encode("utf-16"))
+            e,t = call("check_hotkeys"); rs = json.loads(t) if not e else {}
+            sg_ = {g["setting"]: g for g in rs.get("guessed_hotkeys", [])}
+            check("check_hotkeys: a plain SkyUI menu's hotkey from the newest save, with the menu's name, its mod and the uses "
+                  "of the same key; MCM Helper menus (kept in files) and other scripts are not searched",
+                  not e and sorted(sg_) == ["Dodge Menu: dodgekey", "Nameless Menu: MenuKey", "iMenuHotkey", "iOtherHotkey"]
+                  and "are guessed" in rs["not_read"]
+                  and sg_["Dodge Menu: dodgekey"]["key"] == "Home" and sg_["Dodge Menu: dodgekey"]["mod"] == "Key Guess"
+                  and sg_["Dodge Menu: dodgekey"]["from"] == "save zz_hotkeys.ess: DodgeMCM dodgekey"
+                  and sorted(x["mod"] for x in sg_["Dodge Menu: dodgekey"]["same_key_as"]) == ["Key Risa", "Key Shaders"]
+                  and sg_["Nameless Menu: MenuKey"]["key"] == "F2" and sg_["Nameless Menu: MenuKey"]["mod"] == "?"
+                  and rs["save"] == {"save": "zz_hotkeys.ess", "player": "Tester", "level": rs["save"]["level"]}
+                  and rs["summary"]["guessed"] == 4 and rs["summary"]["conflicts"] == 2)
+            e,t = call("check_hotkeys", {"save": False}); rs = json.loads(t) if not e else {}
+            check("check_hotkeys save=false does not read the save, and says the SkyUI menus' hotkeys were not read",
+                  not e and rs["summary"]["guessed"] == 2 and "save" not in rs and "not read" in rs["not_read"])
+            with open(hsave_, "wb") as f: f.write(b"not a save")
+            os.utime(hsave_, (time.time() + 7200, time.time() + 7200))
+            e,t = call("check_hotkeys"); rs = json.loads(t) if not e else {}
+            check("check_hotkeys: a save that can't be read is said, and the rest still answers",
+                  not e and "zz_hotkeys.ess" in rs.get("save", {}).get("not_read", "") and rs["summary"]["guessed"] == 2
+                  and "not read" in rs["not_read"])
+            newest0_ = plug._tools._newest_save
+            plug._tools._newest_save = lambda: (_ for _ in ()).throw(RuntimeError("boom"))
+            try:
+                e,t = call("check_hotkeys"); rs = json.loads(t) if not e else {}
+            finally:
+                plug._tools._newest_save = newest0_
+            check("check_hotkeys: an error nobody expected while reading the save does not take the answer down",
+                  not e and "boom" in rs.get("save", {}).get("not_read", "") and rs["summary"]["conflicts"] == 2)
+            os.remove(hsave_)
             org.ml.order.remove("Key Guess"); del org.ml.mods["Key Guess"]; org.ml.active.discard("Key Guess")
             f20_ = [b for b in r.get("mod_hotkeys", []) if b["key"] == "F20"]
             check("check_hotkeys: a key with no key on the keyboard is listed with a note, never a conflict",
@@ -4916,6 +4984,25 @@ def client():
                   htabs_ == ["Downloads", "Menus", "Hotkeys"] and hname_ == "mo2mcpHotkeysTree"
                   and htitles_[:3] == ["Conflicts (1)", "Mod hotkeys (4)", "Game controls (1)"] and hkids_ == [("Home", 2)]
                   and hlabel_.startswith("Checked") and "1 conflict," in hlabel_)
+            def hk_guess_():
+                hu_.result = {"summary": {"conflicts": 0, "mod_hotkeys": 0, "guessed": 1, "game_controls": 0}, "conflicts": [], "mod_hotkeys": [],
+                              "guessed_hotkeys": [{"key": "Home", "setting": "Dodge Menu: dodgekey", "mod": "Key Guess", "from": "save x.ess: DodgeMCM dodgekey",
+                                                   "same_key_as": [{"key": "Home", "action": "Risa: open", "mod": "Key Risa", "context": "global", "from": "r"}]}],
+                              "save": {"save": "x.ess", "player": "Tester", "level": 3}}
+                hu_._draw()
+                tops_ = [hu_.tree.topLevelItem(i) for i in range(hu_.tree.topLevelItemCount())]
+                g_ = next((x for x in tops_ if x.text(0).startswith("Guessed")), None)
+                rows_ = [(g_.child(i).text(0), g_.child(i).text(1), g_.child(i).text(2), g_.child(i).childCount()) for i in range(g_.childCount())] if g_ else None
+                titles_ = [x.text(0) for x in tops_]
+                hu_.result["save"] = {"not_read": "no saves in the profile"}
+                hu_._draw()
+                return (titles_, rows_, hu_._summary(hu_.result),
+                        [hu_.tree.topLevelItem(i).text(0) for i in range(hu_.tree.topLevelItemCount())][-1])
+            gtitles_, grows_, gsum_, gnot_ = plug._invoker.invoke(hk_guess_, 30)
+            check("hotkeys tab: guessed hotkeys are a group of their own, each with the known uses of the same key under it",
+                  gtitles_ == ["Mod hotkeys (0)", "Guessed hotkeys (1)", "Save read: x.ess (Tester, level 3)"]
+                  and grows_ == [("Home", "Dodge Menu: dodgekey", "Key Guess", 1)] and "1 guessed" in gsum_
+                  and gnot_ == "Save not read: no saves in the profile")
             plug._invoker.invoke(lambda: hw2_.close())
         finally:
             for n_ in hk_mods_:

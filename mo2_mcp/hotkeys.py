@@ -12,7 +12,9 @@ Sources:
 - MCM Helper menus: options of type "keymap" in MCM\\Config\\<menu>\\config.json, valued from the user's
   MCM\\Settings\\<menu>.ini, else the menu's settings.ini (SkyUI's own "Controls" keys work in its menus only);
 - MCM Helper's MCM\\Settings\\keybinds.json (keys bound to a menu action);
-- known SKSE plugin settings (KNOWN below). Hotkeys of plain SkyUI menus live in the save and are not read here.
+- known SKSE plugin settings (KNOWN below);
+- as guesses, listed apart and never counted as conflicts: settings of other SKSE plugins that look like a hotkey
+  (guessed_bindings), and the hotkeys plain SkyUI menus keep in the save (save_bindings).
 
 Each binding has a context. Two bindings collide when they have the same key and modifiers, come from
 different places and their contexts overlap: "global" (an overlay or tool key that works everywhere) overlaps
@@ -333,14 +335,32 @@ def _held(names: list[str]) -> list[str]:
 GUESS_MAX_BYTES = 256 * 1024       # larger settings files are data, not settings
 # A name that says "hotkey": one of these words anywhere, or the word Key at its end (ToggleKey, uToggleUIKey,
 # toggle_key, key) - but not letters that merely end in "key" (iMonkey).
-_GUESS_WORD = re.compile(r"hotkey|keycode|shortcut|keybind", re.IGNORECASE)
-_GUESS_END = re.compile(r"Key(s|Code|DIK)?$|(^|_)key(s|code)?$")
-# ...and is not a setting about a key: its modifier, its name, a count, a gamepad button, a time.
+_GUESS_WORD = re.compile(r"hotkey|keycode|shortcut|keybind")
+_GUESS_WORD_END = re.compile(r"(hotkey|keycode|shortcut|keybind|keybinding)s?$")
+_GUESS_END = re.compile(r"Key(s|Code|DIK)?$|(^|_)key(s|code)?$")     # in a settings file: "ToggleKey", not "iMonkey"
+_GUESS_END_SAVE = re.compile(r"key(s|code)?$")                       # script variables are often all in lower
+#                                                                      case (TK Dodge's "dodgekey")
+# ...and is not a setting about a key: its modifier, its name, a count, a gamepad button, a time,
 _GUESS_NOT = ("keyword", "enable", "delay", "speed", "time", "duration", "repeat", "count", "cooldown", "modifier",
               "name", "index", "type", "max", "gamepad", "controller", "joy")
+# or the key a script last saw ("iLastKey", "iNumKeys"),
+_GUESS_SEEN = re.compile(r"(num|last|pressed|selected|current|prev|previous)_?key(s|code)?$")
+# or, when the hotkey word is not the last one, something about the hotkey ("iHotkeyMode", "iShortcutSlot").
+# "menu" is not in this list: "HotkeyOpenMenu" is the commonest hotkey of all.
+_GUESS_ABOUT = ("opt", "state", "mode", "action", "slot", "level", "page")
 _CODE = re.compile(r"^(0x[0-9a-fA-F]{1,4}|[0-9]{1,5})$")
 _KNOWN_FILES = {f for spec in KNOWN for f in spec.files}
 _KNOWN_FOLDERS = {f.split("\\")[2] for f in _KNOWN_FILES if f.count("\\") >= 3}
+
+
+def _hotkey_name(setting: str, from_save: bool = False) -> bool:
+    """Whether a setting's (or a script variable's) name looks like a hotkey."""
+    name = setting.lower()
+    if any(word in name for word in _GUESS_NOT) or _GUESS_SEEN.search(name):
+        return False
+    if _GUESS_WORD_END.search(name) or (_GUESS_END_SAVE.search(name) if from_save else _GUESS_END.search(setting)):
+        return True
+    return bool(_GUESS_WORD.search(name)) and not any(word in name for word in _GUESS_ABOUT)
 
 
 def guess_here(path: str) -> bool:
@@ -393,8 +413,7 @@ def guessed_bindings(path: str, data: bytes, mod: str) -> list[Binding]:
             return []
     out = []
     for where, setting, value in found:
-        name = setting.lower()
-        if not (_GUESS_WORD.search(setting) or _GUESS_END.search(setting)) or any(word in name for word in _GUESS_NOT):
+        if not _hotkey_name(setting):
             continue
         if isinstance(value, list):
             parts = value
@@ -405,6 +424,25 @@ def guessed_bindings(path: str, data: bytes, mod: str) -> list[Binding]:
             continue
         names = [DIK[c] for c in codes if c is not None]
         out.append(Binding(names[-1], setting, mod, f"{path} {where}{setting}", "guess", _held(names[:-1]), path))
+    return out
+
+
+# -- guesses: the hotkeys plain SkyUI menus keep in the save ---------------------------
+def save_bindings(script: str, menu: str, members: list[tuple[str, str]], values: list, skip: int, mod: str,
+                  save_name: str) -> list[Binding]:
+    """The hotkeys a plain SkyUI menu keeps in a save: the whole-number variables of its script whose name looks
+    like a hotkey and whose value is a DirectInput key code with a name. members/values: the script instance's
+    variables in order (saves.ScriptData); skip: how many belong to SkyUI's own base script. Option IDs, unbound
+    keys (0, -1) and everything that is not a whole number are left out. A guess, like guessed_bindings."""
+    out = []
+    for (member, _kind), value in list(zip(members, values))[skip:]:
+        if isinstance(value, bool) or not isinstance(value, int) or menus.is_option_id(member, value):
+            continue
+        setting = menus.option_name(member)
+        if not _hotkey_name(setting, from_save=True) or value < 2 or value not in DIK:
+            continue
+        out.append(Binding(DIK[value], f"{menu}: {setting}", mod, f"save {save_name}: {script} {member}", "guess",
+                           [], f"save:{script}"))
     return out
 
 

@@ -21,7 +21,7 @@ from .cshaders import ini_version, parse_cs_log
 from .espm import read_plugin
 from .mcp import ToolError
 from .skse import dll_file_version
-from .tools_base import OFFICIAL, ToolsBase, _child_dir, _flag, _unreadable_archives
+from .tools_base import OFFICIAL, ToolsBase, _child_dir, _flag, _unreadable_archives, log
 
 MENU_STATE = "mo2mcp_menus.json"  # in the profile folder: the menus check_menus saw last time
 
@@ -193,6 +193,17 @@ class ChecksTools(ToolsBase):
                 if got:
                     guesses += hotkeys.guessed_bindings(path, got[0], files.holder(path) or "?")
 
+        # plain SkyUI menus keep their hotkeys in the save: the menu scripts of the newest save, as guesses too
+        save_read = False
+        if args.get("save") is None or args.get("save"):
+            try:
+                save_note = self._save_hotkeys(files, guesses)
+            except Exception as e:      # a save this code can't make sense of must not take the whole answer down
+                log.warning(f"check_hotkeys: reading the newest save failed: {e!r}")
+                save_note = f"reading the newest save failed: {e}"
+            save_read = isinstance(save_note, dict)
+            result["save"] = save_note if isinstance(save_note, dict) else {"not_read": save_note}
+
         def shown(b: hotkeys.Binding) -> dict[str, Any]:
             d: dict[str, Any] = {"key": b.combo(), "action": b.action, "mod": b.mod, "context": b.context, "from": b.source}
             if b.key in hotkeys.NO_KEY or b.key.startswith(("key 0x", "vk 0x")):
@@ -214,9 +225,17 @@ class ChecksTools(ToolsBase):
         result["guessed_hotkeys"] = guessed_rows
         if show_game:
             result["game_controls"] = [shown(b) for b in bindings[:game]]
-        result["not_read"] = ("Hotkeys set in plain SkyUI menus (no MCM Helper) live in the save. SKSE plugins not in "
-                              "the known list (" + ", ".join(k.name for k in hotkeys.KNOWN) + ") are only guessed "
-                              "(guessed_hotkeys).")
+        known = ", ".join(k.name for k in hotkeys.KNOWN)
+        if save_read:
+            result["not_read"] = ("Hotkeys of plain SkyUI menus (no MCM Helper) live in the save and SKSE plugins not in "
+                                  f"the known list ({known}) have no known settings: both are guessed "
+                                  "(guessed_hotkeys), by name.")
+        else:
+            result["not_read"] = ("Hotkeys of plain SkyUI menus (no MCM Helper) live in the save, which was not read "
+                                  f"here. SKSE plugins not in the known list ({known}) have no known settings: those "
+                                  "are only guessed (guessed_hotkeys).")
+        result["not_read"] += (" Not read at all: a hotkey an MCM Helper menu keeps in a script property instead of a "
+                               "settings file, and the keys of a SkyUI menu that hasn't started in the save.")
         result["note"] = ("Every hotkey from the game's control map (Gameplay keys), MCM Helper menus (keymap options, "
                           "keybinds.json) and known SKSE plugin settings, by key name (DirectInput and Windows key codes "
                           "are both turned into names). conflicts: the same key and modifiers from different places in "
@@ -225,9 +244,55 @@ class ChecksTools(ToolsBase):
                           "guessed_hotkeys: settings in other SKSE plugins' .ini, .toml and .json files whose name looks "
                           "like a hotkey and whose value is a key code, read as DirectInput codes. Each is a guess: the "
                           "setting may be something else, and a plugin that uses Windows key codes gets the wrong key "
-                          "name. Guesses are never counted as conflicts; same_key_as lists the known uses of that key. "
+                          "name. Guessed too, from the newest save (save: which one was read, or why none): the hotkeys "
+                          "plain SkyUI menus keep there - whole-number variables of a menu's script named like a hotkey, "
+                          "shown as 'menu: variable'; a menu that hasn't started in that save is not in it. save=false "
+                          "skips the save. Guesses are never counted as conflicts; same_key_as lists the known uses of "
+                          "that key. "
                           "game_controls=true lists the game's keys too. Reads only.")
         return result
+
+    def _save_hotkeys(self, files: menus.Files, guesses: list[hotkeys.Binding]) -> dict[str, Any] | str:
+        """Add the hotkeys the plain SkyUI menus keep in the newest save to guesses. Returns which save was read,
+        or why none was."""
+        got = self._newest_save()
+        if isinstance(got, str):
+            return got
+        save_name, sv = got
+        if not sv.papyrus:
+            return f"{save_name}: no Papyrus block"
+        try:
+            data = saves.script_data(sv.papyrus)
+        except saves.SaveError as e:
+            return f"{save_name}: {e}"
+
+        def bases(script: str) -> list[str]:
+            chain: list[str] = []
+            cur = script.lower()
+            while cur and cur in data.definitions and cur not in chain:
+                chain.append(cur)
+                cur = data.definitions[cur][0]
+            return chain
+
+        skip = len(data.members(menus.SKYUI_BASE))
+        seen: set[str] = set()
+        for ident, script in data.instances.items():
+            chain = bases(script)
+            # a menu script of SkyUI's own kind. MCM Helper menus are left out: most keep their keys in files,
+            # read above (one that ties a key to a script property is read nowhere - not_read says so)
+            if script.lower() in seen or menus.SKYUI_BASE not in chain[1:] or menus.HELPER_BASE in chain:
+                continue
+            seen.add(script.lower())
+            members = data.members(script)
+            _state, values = data.values.get(ident, ("", []))
+            title = next((v for (m, _k), v in zip(members, values) if m.lower() == "::modname_var"), None)
+            # a title written as a $KEY is looked up in the translation files; a key nobody translates
+            # is no name, so the script's name stands in
+            shown_title = menus.translate(title, files.table(script)) if isinstance(title, str) else ""
+            menu = shown_title if shown_title and not shown_title.startswith("$") else script
+            mod = files.holder(f"scripts\\{script.lower()}.pex") or "?"
+            guesses += hotkeys.save_bindings(script, menu, members, values, skip, mod, save_name)
+        return {"save": save_name, "player": sv.header.player, "level": sv.header.level}
 
     def check_menus(self, args: dict[str, Any]) -> Any:
         want_settings = args.get("settings") is not False

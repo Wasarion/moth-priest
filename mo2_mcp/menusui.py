@@ -333,7 +333,8 @@ class MenusUi(CheckTab):
 
 
 HOTKEY_COLUMNS = ["Key", "Does", "Mod", "Where"]
-CONTEXT_TEXT = {"global": "everywhere", "game": "in game", "menu": "in menus", "photo mode": "in photo mode"}
+CONTEXT_TEXT = {"global": "everywhere", "game": "in game", "menu": "in menus", "photo mode": "in photo mode",
+                "guess": "a guess"}
 
 
 class HotkeysUi(CheckTab):
@@ -347,7 +348,8 @@ class HotkeysUi(CheckTab):
     def _summary(self, result: dict[str, Any]) -> str:
         s = result.get("summary", {})
         n = s.get("conflicts", 0)
-        return (f"{n} conflict{'' if n == 1 else 's'}, {s.get('mod_hotkeys', 0)} mod hotkeys, "
+        guessed = f", {s['guessed']} guessed" if s.get("guessed") else ""
+        return (f"{n} conflict{'' if n == 1 else 's'}, {s.get('mod_hotkeys', 0)} mod hotkeys{guessed}, "
                 f"{s.get('game_controls', 0)} game keys")
 
     def _draw(self) -> None:
@@ -372,6 +374,20 @@ class HotkeysUi(CheckTab):
         for b in mods:
             group.addChild(self._row(b))
         group.setExpanded(True)
+        guessed = self.result.get("guessed_hotkeys", [])
+        if guessed:
+            group = self._group(f"Guessed hotkeys ({len(guessed)})", "Settings that look like a hotkey: in SKSE plugins "
+                                "this check doesn't know, and in the newest save for plain SkyUI menus. A guess is "
+                                "never counted as a conflict; the known uses of the same key are under it.",
+                                expanded=False)
+            for g in guessed:
+                row = self._row({"key": g["key"], "action": g["setting"], "mod": g.get("mod", ""), "context": "guess",
+                                 "from": g.get("from", "")})
+                for b in g.get("same_key_as", []):
+                    row.addChild(self._row(b))
+                group.addChild(row)
+                row.setExpanded(True)
+            group.setExpanded(True)
         game = self.result.get("game_controls", [])
         if game:
             group = self._group(f"Game controls ({len(game)})", "The game's own keys (Gameplay).", expanded=False)
@@ -380,6 +396,14 @@ class HotkeysUi(CheckTab):
         if self.result.get("not_read"):
             note = self._group("Not read", self.result["not_read"], QUIET, expanded=False)
             note.addChild(QTreeWidgetItem([self.result["not_read"], "", "", ""]))
+        save = self.result.get("save")
+        if isinstance(save, dict):          # which save the guesses for plain SkyUI menus came from, or why none
+            tip = "Plain SkyUI menus keep their hotkeys in the save: the newest one is read for the guesses."
+            if save.get("not_read"):
+                self._group(f"Save not read: {save['not_read']}", tip, QUIET, expanded=False)
+            else:
+                self._group(f"Save read: {save.get('save', '?')} ({save.get('player', '?')}, level {save.get('level', '?')})",
+                            tip, QUIET, expanded=False)
         self._fit()
 
     def _row(self, b: dict[str, Any]) -> QTreeWidgetItem:

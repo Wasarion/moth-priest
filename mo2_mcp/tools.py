@@ -77,9 +77,9 @@ class Mo2Tools(LookTools, FilesTools, BackupTools, ChecksTools, LogsTools, Chang
                  "Tweaks, Risa's All In One Menu, Crash Logger, Immersive Equipment Displays), by key name with modifiers. "
                  "conflicts: same key in overlapping contexts (global, game, menu, photo mode). guessed_hotkeys: "
                  "settings in other SKSE plugins' files that look like a hotkey (by name and value), listed apart as "
-                 "guesses, never as conflicts. game_controls=true also lists the game's keys. "
-                 "Hotkeys of plain SkyUI menus live in the save and are not read. Reads only.",
-                 {"game_controls": {"type": "boolean"}},
+                 "guesses, never as conflicts. Guessed too: the hotkeys plain SkyUI menus keep in the newest save "
+                 "(save=false skips reading the save). game_controls=true also lists the game's keys. Reads only.",
+                 {"game_controls": {"type": "boolean"}, "save": {"type": "boolean"}},
                  self.check_hotkeys, main_thread=False, timeout=300),
             Tool("check_menus", "Every settings menu in the build and how it keeps its settings: MCMs by name as shown in "
                  "game, with the mod, plugin and quest - MCM Helper menus (saved to MCM\\Settings\\<id>.ini for every "
