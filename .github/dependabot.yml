@@ -1,0 +1,12 @@
+# Dependabot keeps the GitHub Actions used by the workflows in .github/workflows up to date.
+# The plugin itself has no packages to update: it uses only Python's standard library and what MO2 ships.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    groups:
+      actions:          # one pull request for all actions that have a new version, not one for each
+        patterns:
+          - "*"
