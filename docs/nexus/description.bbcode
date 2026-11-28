@@ -1,0 +1,88 @@
+[font=Georgia][color=#e3d6b6][size=3]
+[center][size=6][color=#ecdebe][i]Let your AI assistant work together with you in Mod Organizer 2.[/i][/color][/size][/center]
+
+[b]Moth Priest[/b] is a small plugin for [b]Mod Organizer 2[/b]. It lets an AI assistant that speaks [url=https://modelcontextprotocol.io][color=#d4b97a]MCP[/color][/url], such as the Claude desktop app, see and use your running MO2 directly. You no longer have to click through everything yourself or send screenshots.
+
+[img]https://raw.githubusercontent.com/Wasarion/moth-priest/main/docs/nexus/heading-ask.png[/img]
+[list]
+[*][i]"Which mods overwrite files from SMIM, and which win over it?"[/i]
+[*][i]"The game just crashed. Which mods does the crash log point at?"[/i]
+[*][i]"I added a few mods since yesterday. Do I need to rerun Pandora, TexGen or DynDOLOD?"[/i]
+[*][i]"Did all my SKSE plugins load the last time I started the game?"[/i]
+[*][i]"How many full plugin slots am I using, and which plugins could be flagged light?"[/i]
+[*][i]"Sort with LOOT and tell me what moved."[/i]
+[*][i]"DynDOLOD is done: make a mod called DynDOLOD Output from Overwrite and put it under my LOD separator."[/i]
+[*][i]"Which menu settings will I have to set again by hand on a new character?"[/i] / [i]"Do any hotkeys collide?"[/i]
+[*][i]"I want to replace this mod with that one. What changes, and does my save survive it?"[/i]
+[*][i]"Compile my script and show me the errors."[/i]
+[/list]
+
+[img]https://raw.githubusercontent.com/Wasarion/moth-priest/main/docs/nexus/heading-tools.png[/img]
+63 tools in nine groups:
+[list]
+[*][color=#d4b97a][b]Look at the build:[/b][/color] mods, plugins, MO2's warnings, plugin headers and light-plugin candidates, SKSE plugins and whether they fit your game version.
+[*][color=#d4b97a][b]Files and conflicts:[/b][/color] which mod wins a file, what two mods change, record conflicts between plugins.
+[*][color=#d4b97a][b]Health checks:[/b][/color] missing assets, textures, archives, FaceGen, animations, scripts, Community Shaders, interface files, menus and hotkeys, and whether outputs like DynDOLOD or Pandora are out of date.
+[*][color=#d4b97a][b]Saves, crashes and logs:[/b][/color] crash logs with known crash patterns, crash dumps, saves (which plugins a save needs that are missing now), SKSE, MO2 and tool logs.
+[*][color=#d4b97a][b]Snapshots and backups:[/b][/color] what changed since a snapshot, profile backups, sharing your load order on Load Order Library.
+[*][color=#d4b97a][b]Change the mod list:[/b][/color] enable, disable and move mods and plugins, separators, rename, make a mod from Overwrite, LOOT sort, switch profile.
+[*][color=#d4b97a][b]Run programs:[/b][/color] start xEdit, DynDOLOD, Pandora and others from MO2's own list and wait until they finish.
+[*][color=#d4b97a][b]Download and install mods:[/b][/color] download from Nexus through MO2's own login (Premium), install, and click through FOMOD installers with the options you chose.
+[*][color=#d4b97a][b]Creation Kit and Papyrus:[/b][/color] compile, decompile and check scripts, Creation Kit settings and logs.
+[/list]
+The full list is on [url=https://github.com/Wasarion/moth-priest][color=#d4b97a]GitHub[/color][/url].
+
+[img]https://raw.githubusercontent.com/Wasarion/moth-priest/main/docs/nexus/heading-charge.png[/img]
+[list]
+[*]MO2 asks you, in a window the AI can't answer, before it installs a mod, downloads from Nexus, uploads your load order, starts a program, or replaces files in a mod. [b]No[/b] is the default.
+[*]New mods arrive disabled. Files are moved, never deleted.
+[*]Nothing changes while xEdit, DynDOLOD or a window in MO2 is busy.
+[*]The [b]read_only[/b] setting lets the AI only look.
+[*]Programs can only be started from MO2's own list of executables.
+[*]The server only listens on your own PC (127.0.0.1), with a new token at every MO2 start, kept in your own Windows profile.
+[*]It never reads or stores your Nexus API key: downloads go through MO2's own login.
+[/list]
+
+[img]https://raw.githubusercontent.com/Wasarion/moth-priest/main/docs/nexus/heading-requirements.png[/img]
+[list]
+[*]Windows
+[*]Mod Organizer 2 [b]2.5.x[/b]
+[*]An AI app that can use a local MCP server. Tested with the [b]Claude desktop app[/b]. Others should work, but haven't been tried.
+[/list]
+Nothing else to install: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows. A few tools use a program you may already have (LOOT, Crash Logger, the Creation Kit, Papyrus Analyzer); without it, only that tool tells you what is missing.
+
+[img]https://raw.githubusercontent.com/Wasarion/moth-priest/main/docs/nexus/heading-install.png[/img]
+[color=#e8a05a][b]Don't use "Mod Manager Download" or MO2's install button.[/b] Moth Priest is a plugin for MO2 itself, not a mod for the game.[/color]
+[list=1]
+[*]Close MO2. Download the zip with [b]Manual Download[/b].
+[*]Unpack it into MO2's [b]plugins[/b] folder, so you get [i]<MO2>\plugins\mo2_mcp[/i].
+[*]Start MO2 and open [b]Tools → Moth Priest → Connect[/b]. Click [b]Connect the Claude app for me[/b]. MO2 asks first, makes a backup of the app's settings, and changes nothing else in them.
+[*]Quit the Claude app completely (also from the system tray) and start it again.
+[*]Ask it: [i]"What is MO2 warning me about?"[/i]
+[/list]
+[b]Update:[/b] unpack the new zip over the old folder, restart MO2 and the AI app.
+[b]Uninstall:[/b] delete the [i]plugins\mo2_mcp[/i] folder, and remove the "moth-priest" entry from the AI app's MCP servers.
+
+[img]https://raw.githubusercontent.com/Wasarion/moth-priest/main/docs/nexus/heading-in-mo2.png[/img]
+A small status light at the right of MO2's status bar shows what the AI is doing: grey idle, blue working, amber waiting for your answer, red error. The [b]Moth Priest[/b] tab lists every call the AI made. The [b]Menus[/b] and [b]Hotkeys[/b] tabs show your MCM settings and every hotkey. Settings and connecting are under [b]Tools → Moth Priest[/b].
+
+[img]https://raw.githubusercontent.com/Wasarion/moth-priest/main/docs/nexus/heading-tested.png[/img]
+MO2 2.5.2, Skyrim Special Edition 1.7.104 and the Claude desktop app, on a Step SkyrimSE 3.0 build with about 600 mods. Other games MO2 manages may work but are untested.
+
+[img]https://raw.githubusercontent.com/Wasarion/moth-priest/main/docs/nexus/heading-ai.png[/img]
+The code was written by an AI (Claude, by Anthropic) working under my direction. I decided what to build, reviewed every change, and tested each tool live in my own MO2. Every change also passes over 1000 automatic checks. The pictures on this page were made with an AI image model (Nano Banana 2, through Artlist), and this page was written with AI help too.
+
+[img]https://raw.githubusercontent.com/Wasarion/moth-priest/main/docs/nexus/heading-source.png[/img]
+Open source (GPL-3.0-or-later): [url=https://github.com/Wasarion/moth-priest][color=#d4b97a]github.com/Wasarion/moth-priest[/color][/url]
+Report bugs in the Bugs tab here or as an issue on GitHub. Security problems: please report them privately, see SECURITY.md on GitHub.
+
+[img]https://raw.githubusercontent.com/Wasarion/moth-priest/main/docs/nexus/heading-credits.png[/img]
+[list]
+[*][url=https://www.nexusmods.com/site/mods/2549][color=#d4b97a]MCP - MO2[/color][/url] by Antiarc123: several tools follow its approach. A larger MO2 MCP plugin worth a look.
+[*][url=https://github.com/Phostwood/crash-analyzer][color=#d4b97a]Phostwood's Skyrim Crash Log Analyzer[/color][/url]: many of the known crash patterns take their signs and advice from it.
+[*][url=https://github.com/SARDONYX-sard/papyrus_analyzer][color=#d4b97a]Papyrus Analyzer[/color][/url] by SARDONYX: used for decompiling and checking scripts.
+[*]Ideas from [url=https://www.nexusmods.com/skyrimspecialedition/mods/200842][color=#d4b97a]MO2 Hotkey Manager[/color][/url] by MissLafka, [url=https://www.nexusmods.com/skyrimspecialedition/mods/200758][color=#d4b97a]Skyrim Vanilla Asset Auditor[/color][/url] by BaHTsIzBEdEvi, AFKPexAnon by Larry Lopez and SkyLink AI by Jarvann.
+[*]NIF layouts follow niftools' nif.xml.
+[*]The Step Modifications community.
+[/list]
+[/size][/color][/font]
