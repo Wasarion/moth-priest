@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.52.1
+
+Limits for hostile files. The plugin reads archives, plugins and DLLs inside MO2's own process, so a file made to cause trouble could freeze or crash MO2. From the security review before the first public release.
+
+- **A small file can no longer unpack to gigabytes.** A packed file in a BSA and a packed record in a plugin are never unpacked past the size they state; before, the size was only compared afterwards. A stated size above 1 GB (archive file) or 256 MB (plugin record) is refused outright. Honest files are read exactly as before.
+- **File names in a BSA that point outside the archive** (with `..`, a drive letter or a leading backslash) are left out of its index, so no tool can be led to write or read outside its folders through them. `check_archives` reports such an archive.
+- **A DLL that claims a huge table of exported names** (or sections) is treated as unreadable instead of keeping `list_skse_plugins` or `compare_mods` busy for many minutes.
+
 ## 0.52.0
 
 Safety that sits in the plugin itself. Until now several of these rules were only instructions to the AI.

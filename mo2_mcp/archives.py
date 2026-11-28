@@ -27,7 +27,8 @@ def check(path: str, deep: bool = False, max_damaged: int = 10) -> dict[str, Any
             head = f.read(12)
         if len(head) >= 8 and head[:4] == b"BSA\0":
             out["version"] = int.from_bytes(head[4:8], "little")
-        entries = bsa.read_index(path)
+        left_out: list[str] = []
+        entries = bsa.read_index(path, left_out)
     except OSError as e:
         out["problems"].append(f"unreadable: {e.strerror or type(e).__name__}")  # no path: it may hold the user name
         return out
@@ -35,6 +36,9 @@ def check(path: str, deep: bool = False, max_damaged: int = 10) -> dict[str, Any
         out["problems"].append(f"unreadable: {e}")
         return out
     out["files"] = len(entries)
+    if left_out:
+        out["problems"].append(f"{len(left_out)} file name(s) point outside the archive's folders (with '..', a drive "
+                               "or a leading backslash) and were left out: no honest archive has such names")
     if out["version"] == LE_VERSION:
         out["problems"].append("LE archive (version 104): Skyrim SE can't use it (re-pack it as an SE archive)")
     if deep:

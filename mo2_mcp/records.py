@@ -148,7 +148,7 @@ class Scanner:
                 fields: dict[str, list[bytes]] = {}
                 try:
                     if body and flags & FLAG_COMPRESSED:
-                        body = zlib.decompress(body[4:])
+                        body = inflate(body)
                     p, big = 0, None
                     while p + 6 <= len(body):
                         t = body[p:p + 4].decode("ascii", "replace")
@@ -161,12 +161,27 @@ class Scanner:
                             n, big = big, None
                         fields.setdefault(t, []).append(body[p + 6:p + 6 + n])
                         p += 6 + n
-                except (zlib.error, struct.error):
+                except (zlib.error, struct.error, ValueError):
                     self.errors[src.name] = self.errors.get(src.name, 0) + 1
                     fields = {}  # damaged record: counted, read as empty
                 edid = fields.get("EDID", [b""])[0].split(b"\0", 1)[0].decode("cp1252", "replace")
                 out[key] = Version(i, sig, fields, edid, bool(flags & FLAG_DELETED), flags)
         return out
+
+
+MAX_RECORD = 256 << 20   # no record unpacks to more than this (the largest, navmeshes and worldspace data, are a few MB)
+
+
+def inflate(body: bytes) -> bytes:
+    """A compressed record's data: four bytes with the unpacked size, then zlib data. Never unpacks past that size,
+    so a small hostile plugin can't fill the memory; ValueError when the data is longer or shorter than it says."""
+    (size,) = struct.unpack_from("<I", body, 0)
+    if size > MAX_RECORD:
+        raise ValueError(f"record says it unpacks to {size} bytes")
+    data = zlib.decompressobj().decompress(body[4:], size + 1)
+    if len(data) != size:
+        raise ValueError(f"record unpacked to {'more than ' if len(data) > size else ''}{len(data)} bytes, expected {size}")
+    return data
 
 
 PLACED = {"REFR", "ACHR", "PGRE", "PHZD", "PARW", "PBAR", "PBEA", "PCON", "PFLA", "PMIS"}  # placed references

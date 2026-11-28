@@ -260,6 +260,68 @@ def pure_tests():
     stored = (0x184D2204).to_bytes(4, "little") + bytes([0x60, 0x40, 0x82]) + (5 | 0x80000000).to_bytes(4, "little") + b"plain" + bytes(4)
     check("lz4 frame stored block", lz4.frame_decompress(stored) == b"plain")
     check("lz4 bad magic", raises(ValueError, lz4.frame_decompress, b"xxxx"))
+    # -- hostile files: a small file must never unpack to gigabytes inside MO2 --
+    import tracemalloc, zlib as zl_
+    from mo2_mcp import bsa as B_
+    def peak_(fn):
+        tracemalloc.start()
+        try:
+            try: fn(); raised = False
+            except ValueError: raised = True
+            return raised, tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+    # one LZ4 block: a single byte, then "repeat it" about 8 million times, written in 32 KB
+    bomb_blk_ = bytes([0x1F]) + b"A" + (1).to_bytes(2, "little") + bytes([255]) * 32000 + bytes([0])
+    bomb_ = (0x184D2204).to_bytes(4, "little") + bytes([0x60, 0x40, 0x82]) + len(bomb_blk_).to_bytes(4, "little") + bomb_blk_ + bytes(4)
+    r1_, p1_ = peak_(lambda: lz4.frame_decompress(bomb_, expect=1000))
+    check("lz4 frame: told the size to expect, it stops there instead of unpacking 8 MB from 32 KB",
+          r1_ and p1_ < 400_000 and len(lz4.frame_decompress(bomb_)) > 8_000_000)
+    stored2_ = (0x184D2204).to_bytes(4, "little") + bytes([0x60, 0x40, 0x82]) + (5 | 0x80000000).to_bytes(4, "little") + b"plain" + bytes(4)
+    check("lz4 frame: the expected size also bounds blocks that are stored unpacked, and a right size still works",
+          raises(ValueError, lz4.frame_decompress, stored2_, None, 3) and lz4.frame_decompress(stored2_, expect=5) == b"plain")
+    ent_ = B_.BsaEntry("meshes\\bomb.nif", 0, 0, True)
+    r2_, p2_ = peak_(lambda: B_._unpack(B_._Header(105, 0), ent_, (1000).to_bytes(4, "little") + bomb_, None))
+    zbomb_ = zl_.compress(bytes(20_000_000), 9)
+    r3_, p3_ = peak_(lambda: B_._unpack(B_._Header(104, 0), ent_, (1000).to_bytes(4, "little") + zbomb_, None))
+    check("bsa: a packed file that unpacks to more than it says is refused without unpacking it all (SE archive and LE archive)",
+          r2_ and p2_ < 400_000 and r3_ and p3_ < 400_000 and len(zbomb_) < 30_000)
+    r4_, p4_ = peak_(lambda: B_._unpack(B_._Header(105, 0), ent_, (B_.MAX_UNPACKED + 1).to_bytes(4, "little") + bomb_, None))
+    check("bsa: a file that claims to be larger than any real game file is refused before anything is unpacked", r4_ and p4_ < 400_000)
+    check("bsa: honest packed files still unpack (SE and LE), whole and with a limit",
+          B_._unpack(B_._Header(104, 0), ent_, (11).to_bytes(4, "little") + zl_.compress(b"hello world"), None) == b"hello world"
+          and B_._unpack(B_._Header(104, 0), ent_, (11).to_bytes(4, "little") + zl_.compress(b"hello world"), 5) == b"hello"
+          and B_._unpack(B_._Header(105, 0), ent_, (5).to_bytes(4, "little") + stored2_, None) == b"plain")
+    check("bsa: names that climb out of the archive's folder (.., a drive, a leading backslash) are not safe; ordinary ones are",
+          [B_.unsafe_name(n) for n in ("meshes\\..\\..\\x.nif", "..\\x.pex", "c:\\x.pex", "\\x.pex", "scripts\\a..b.pex", "scripts\\ok.pex", "ok.pex")]
+          == [True, True, True, True, False, False, False])
+    from mo2_mcp import records as R_
+    r5_, p5_ = peak_(lambda: R_.inflate((1000).to_bytes(4, "little") + zbomb_))
+    check("plugin records: a packed record that unpacks to more than it says is refused without unpacking it all; an honest one unpacks",
+          r5_ and p5_ < 400_000 and R_.inflate((11).to_bytes(4, "little") + zl_.compress(b"hello world")) == b"hello world")
+    from mo2_mcp import skseinfo as SI_
+    from fixtures import make_skse_dll as mkdll_
+    dllp_ = os.path.join(tempfile.mkdtemp(), "many.dll"); mkdll_(dllp_, exports=("SKSEPlugin_Version", "SKSEPlugin_Load", "Other"))
+    ok_dll_ = SI_.read(dllp_).kind != "none"
+    me0_, ms0_ = SI_.MAX_EXPORTS, SI_.MAX_SECTIONS
+    try:
+        SI_.MAX_EXPORTS = 2; many_names_ = raises(ValueError, SI_.read, dllp_)
+        SI_.MAX_EXPORTS = me0_; SI_.MAX_SECTIONS = 0; many_sections_ = raises(ValueError, SI_.read, dllp_)
+    finally:
+        SI_.MAX_EXPORTS, SI_.MAX_SECTIONS = me0_, ms0_
+    check("skse dll: a DLL that claims more exported names or more sections than the limits is refused as unreadable; a normal one is read",
+          ok_dll_ and many_names_ and many_sections_ and SI_.MAX_EXPORTS >= 4096 and SI_.MAX_SECTIONS >= 32)
+    from fixtures import make_bsa as mkbsa_
+    from mo2_mcp import archives as AR_
+    evil_ = os.path.join(tempfile.mkdtemp(), "evil.bsa")
+    mkbsa_(evil_, {"scripts\\..\\..\\out.pex": b"PEX!", "scripts\\fine.pex": b"PEX!"})
+    left_ = []
+    check("bsa: file names that climb out of the archive's folder are left out of its index, and the caller can ask which",
+          B_.names(evil_) == ["scripts\\fine.pex"] and [e.path for e in B_.read_index(evil_, left_)] == ["scripts\\fine.pex"]
+          and left_ == ["scripts\\..\\..\\out.pex"])
+    chk_ = AR_.check(evil_, False)
+    check("check_archives: such an archive is reported, with the number of names left out", chk_["files"] == 1
+          and any("outside the archive" in p_ and "1 " in p_ for p_ in chk_["problems"]))
     bad_tail = bytes([0xA0]) + b"0123456789" + b"\x00\x00"  # 10 literals, then a broken match (offset 0)
     lframe = (0x184D2204).to_bytes(4, "little") + bytes([0x60, 0x40, 0x82]) + len(bad_tail).to_bytes(4, "little") + bad_tail + bytes(4)
     check("lz4 frame limit stops early", lz4.frame_decompress(lframe, limit=8) == b"01234567"

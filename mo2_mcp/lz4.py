@@ -78,8 +78,10 @@ def block_decompress(data: bytes, size: int | None = None, limit: int | None = N
     return bytes(out)
 
 
-def frame_decompress(data: bytes, limit: int | None = None) -> bytes:
+def frame_decompress(data: bytes, limit: int | None = None, expect: int | None = None) -> bytes:
     """Decompress a frame; with limit, stop once the first limit bytes are out and return just those.
+    With expect (the length the caller was told to expect), the output never grows past it: ValueError instead,
+    so a small hostile file can't unpack to gigabytes.
 
     With limit, data may be only the start of the frame (a reader that wants a file's first bytes need not read the
     whole file): a block cut short is unpacked as far as it goes. ValueError when that gives fewer than limit bytes."""
@@ -102,9 +104,11 @@ def frame_decompress(data: bytes, limit: int | None = None) -> bytes:
         block = data[pos:pos + size]
         pos += size
         if stored:
+            if limit is None and expect is not None and len(out) + len(block) > expect:
+                raise ValueError(f"LZ4: more than the expected {expect} bytes")
             out += block
         else:
-            _decode(block, out, limit)
+            _decode(block, out, limit, expect if limit is None else None)
         if cut and len(out) < (limit or 0):
             raise ValueError("LZ4: truncated block")
         if flg & 0x10:

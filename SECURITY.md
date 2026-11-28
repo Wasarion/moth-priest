@@ -30,6 +30,10 @@ The AI reads text that other people wrote: mod pages on Nexus, mod names and not
 
 The trust boundary is your Windows user account: a program running as you can read `connection.json`, just as it could edit MO2's files directly.
 
+### Files from mods
+
+The reading tools open files that came with mods: archives, plugins, meshes, scripts, DLLs, saves. They are read inside MO2's process, with limits so that a file made to cause trouble can't fill the memory or keep MO2 busy: nothing is unpacked past the size it states, archive names that point outside the archive are ignored, and tables of absurd size are refused.
+
 ## Never commit
 
 `mo2_mcp/connection.json` (your token) and `mo2_mcp/tools.json`. Both are in `.gitignore`. If you ever leaked a token, delete `connection.json` and restart MO2 to get a new one.

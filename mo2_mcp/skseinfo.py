@@ -58,6 +58,12 @@ def unpack_version(v: int) -> str:
     return f"{a}.{b}.{c}" + (f".{d}" if d else "")
 
 
+# A real DLL has a handful of sections and, at the very most, a few thousand exported names. Every name is looked up
+# in every section, so a file that claims millions would keep a tool busy for a long time.
+MAX_SECTIONS = 96
+MAX_EXPORTS = 65536
+
+
 def _build_time(data: bytes) -> int:
     (pe,) = struct.unpack_from("<I", data, 0x3C)
     return struct.unpack_from("<I", data, pe + 8)[0]
@@ -71,6 +77,8 @@ def _exports(data: bytes) -> tuple[dict[str, int], list[tuple[int, int, int]]]:
     if data[pe:pe + 4] != b"PE\0\0":
         raise ValueError("not a Windows DLL (no PE header)")
     _, n_sections, _, _, _, opt_size, _ = struct.unpack_from("<HHIIIHH", data, pe + 4)
+    if n_sections > MAX_SECTIONS:
+        raise ValueError(f"the DLL claims {n_sections} sections")
     opt = pe + 24
     (magic,) = struct.unpack_from("<H", data, opt)
     dirs = opt + (112 if magic == 0x20B else 96)
@@ -86,6 +94,8 @@ def _exports(data: bytes) -> tuple[dict[str, int], list[tuple[int, int, int]]]:
         return names, sections
     e = _offset(export_rva, sections)
     n_funcs, n_names, funcs, name_ptrs, ordinals = struct.unpack_from("<IIIII", data, e + 20)
+    if n_names > MAX_EXPORTS:
+        raise ValueError(f"the DLL claims {n_names} exported names")
     f_off, n_off, o_off = (_offset(funcs, sections), _offset(name_ptrs, sections), _offset(ordinals, sections))
     for i in range(n_names):
         (name_rva,) = struct.unpack_from("<I", data, n_off + 4 * i)

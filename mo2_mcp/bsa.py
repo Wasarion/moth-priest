@@ -19,6 +19,7 @@ FLAG_COMPRESSED = 0x4
 FLAG_EMBEDDED_NAMES = 0x100
 SIZE_TOGGLE = 0x40000000  # this file's compression is the opposite of the archive default
 READ_FIRST = 4096  # packed bytes read beyond the limit when only the start of a compressed file is wanted
+MAX_UNPACKED = 1 << 30   # no file in a game archive unpacks to more than this (the largest are a few hundred MB)
 
 
 @dataclass
@@ -44,7 +45,9 @@ def _header(data: bytes) -> tuple[_Header, int, int, int, int, int]:
     return _Header(version, flags), offset, nfold, nfile, ldir, lfile
 
 
-def read_index(path: str) -> list[BsaEntry]:
+def read_index(path: str, left_out: list[str] | None = None) -> list[BsaEntry]:
+    """The archive's files. Names that point outside the archive's folder tree (unsafe_name) are not among them;
+    they are appended to left_out when the caller gives a list."""
     with open(path, "rb") as f:
         first = f.read(36)
         head, offset, nfold, nfile, ldir, lfile = _header(first)
@@ -86,9 +89,21 @@ def read_index(path: str) -> list[BsaEntry]:
             raise ValueError("BSA truncated: file data runs past the end of the archive")
         name = names[k] if names else f"{k:08x}"
         full = f"{folder}\\{name}" if folder else name
+        if unsafe_name(full):
+            if left_out is not None:
+                left_out.append(full.lower().replace("/", "\\"))
+            continue
         out.append(BsaEntry(full.lower().replace("/", "\\"), size & 0x3FFFFFFF, off,
                             default != bool(size & SIZE_TOGGLE)))
     return out
+
+
+def unsafe_name(name: str) -> bool:
+    """A file name in an archive that points outside the archive's own folder tree: a ".." part, a drive or a
+    leading backslash. The game never loads such a file, and joined into a path on disk it would leave the folder
+    it is meant for."""
+    parts = name.replace("/", "\\").split("\\")
+    return ".." in parts or ":" in name or parts[0] == ""
 
 
 def names(path: str) -> list[str]:
@@ -131,14 +146,15 @@ def _unpack(head: _Header, entry: BsaEntry, raw: bytes, limit: int | None) -> by
         return raw[:limit] if limit is not None else raw
     try:
         (original,) = struct.unpack_from("<I", raw, 0)
+        if original > MAX_UNPACKED:
+            raise ValueError(f"says it unpacks to {original} bytes, more than any game file")
         body = raw[4:]
+        # never unpack past the size the archive states: a small hostile file could otherwise fill the memory
         if head.version == 105:
-            data = lz4.frame_decompress(body, limit)
-        elif limit is not None:
-            data = zlib.decompressobj().decompress(body, limit)
+            data = lz4.frame_decompress(body, limit, original)
         else:
-            data = zlib.decompress(body)
-    except (struct.error, zlib.error, IndexError) as e:
+            data = zlib.decompressobj().decompress(body, limit if limit is not None else original + 1)
+    except (struct.error, zlib.error, IndexError, ValueError) as e:
         raise ValueError(f"BSA: {entry.path} is damaged ({e})") from e
     if limit is not None:
         return data[:limit]
