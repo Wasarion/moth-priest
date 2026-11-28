@@ -1,6 +1,6 @@
-<p align="center"><img src="docs/img/moth-priest-priestess.png" width="240" alt="A priestess in a grey hood with a blindfold, a pale moth resting on it, reading a glowing scroll"></p>
+<p align="center"><img src="docs/img/moth-priest-priestess.png" width="240" alt="A priestess in a hood with a blindfold, a pale moth resting on it, holding an open scroll: an ink drawing on old parchment"></p>
 
-<h1 align="center"><img src="docs/img/moth-priest-icon.png" width="36" height="36" align="top" alt="Icon: a pale moth with gold circuit lines on its wings"> Moth Priest (mo2-mcp)</h1>
+<h1 align="center"><img src="docs/img/moth-priest-icon.png" width="36" height="36" align="top" alt="Icon: a moth drawn in ink on parchment, the veins of its wings like circuit lines"> Moth Priest (mo2-mcp)</h1>
 
 **Let your AI assistant work together with you in Mod Organizer 2 when modding Skyrim Special Edition.**
 
