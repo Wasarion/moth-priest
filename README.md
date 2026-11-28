@@ -1,6 +1,6 @@
-<p align="center"><img src="docs/img/emblem.svg" width="200" alt="mo2-mcp emblem: an enchanted Nordic sword in the snow under an aurora"></p>
+<p align="center"><img src="docs/img/moth-priest-priestess.png" width="240" alt="A priestess in a grey hood with a blindfold, a pale moth resting on it, reading a glowing scroll"></p>
 
-<h1 align="center">mo2-mcp</h1>
+<h1 align="center"><img src="docs/img/moth-priest-icon.png" width="36" height="36" align="top" alt="Icon: a pale moth with gold circuit lines on its wings"> Moth Priest (mo2-mcp)</h1>
 
 **Let your AI assistant work together with you in Mod Organizer 2 when modding Skyrim Special Edition.**
 
@@ -297,6 +297,8 @@ Replacing the user and computer names in compiled scripts (`compile_papyrus`) fo
 The idea of reading Windows crash dumps (`read_crash_dump`) comes from [SkyLink AI](https://github.com/jarvann/SkryimMCM) by Jarvann (MIT). `dumps.py` is written from Microsoft's published minidump format; no code was copied.
 
 The known crash patterns (`crash_patterns.json`) take many of their signs and much of their advice from [Phostwood's Skyrim Crash Log Analyzer](https://github.com/Phostwood/crash-analyzer) (GPL-3.0). Its game-version-specific offsets are left out; the matching code and the wording are ours.
+
+The two pictures at the top (the priestess and the moth icon) were made with the image model Nano Banana 2, through Artlist.
 
 ## License
 
