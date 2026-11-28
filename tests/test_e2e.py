@@ -5525,6 +5525,38 @@ def client():
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             if os.path.exists(custom_): os.remove(custom_)
         cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==63)
+        # -- the release zip (tools/build_release.py) --
+        import hashlib as rh_, importlib.util as iu_, subprocess as sp_, zipfile as zf_
+        repo_ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        spec_ = iu_.spec_from_file_location("build_release", os.path.join(repo_, "tools", "build_release.py"))
+        br_ = iu_.module_from_spec(spec_); spec_.loader.exec_module(br_)
+        out_ = os.path.join(tmp, "dist"); zp_ = br_.build(out_)
+        names_ = zf_.ZipFile(zp_).namelist()
+        tracked_ = sp_.run(["git", "ls-files", "mo2_mcp"], cwd=repo_, capture_output=True, text=True).stdout.split()
+        check("release zip: named after the plugin and its version, and everything in it lies in one folder mo2_mcp (to unpack into MO2's plugins folder)",
+              os.path.basename(zp_) == f"Moth-Priest-{P.VERSION}.zip" and names_ and all(n_.startswith("mo2_mcp/") for n_ in names_))
+        check("release zip: every file of the plugin is in it (the Python files, the bridge, the xEdit script, the crash patterns), plus the licence and a short how-to-install",
+              (not tracked_ or set(tracked_) <= set(names_)) and {"mo2_mcp/__init__.py", "mo2_mcp/plugin.py", "mo2_mcp/bridge.ps1", "mo2_mcp/apply_patch_plan.pas",
+              "mo2_mcp/crash_patterns.json", "mo2_mcp/LICENSE.txt", "mo2_mcp/INSTALL.txt"} <= set(names_))
+        junk_ = os.path.join(tmp, "plugsrc"); shutil.copytree(os.path.join(repo_, "mo2_mcp"), junk_, ignore=shutil.ignore_patterns("__pycache__"))
+        os.makedirs(os.path.join(junk_, "__pycache__"))
+        for jn_ in ("connection.json", "connection.secret.json", "tools.json", "plugin.tmp", "notes.pyc", os.path.join("__pycache__", "plugin.cpython-312.pyc")):
+            open(os.path.join(junk_, jn_), "w").write('{"token":"secret"}')
+        zj_ = br_.build(os.path.join(tmp, "dist2"), source=junk_); nj_ = zf_.ZipFile(zj_).namelist()
+        check("release zip: files the plugin writes on a PC (connection files with the token, the tool list) and Python's cache never get in, even when they lie in the folder",
+              not any(("connection" in n_ and n_.endswith(".json")) or n_.endswith(("tools.json", ".tmp", ".pyc")) or "__pycache__" in n_ for n_ in nj_)
+              and sorted(nj_) == sorted(names_))
+        sha_ = lambda f_: rh_.sha256(open(f_, "rb").read()).hexdigest()
+        check("release zip: building twice gives the same file, byte for byte (so anyone can check a download against the source)", sha_(zp_) == sha_(zj_))
+        inst_ = zf_.ZipFile(zp_).read("mo2_mcp/INSTALL.txt").decode("utf-8")
+        check("release zip: the how-to-install names the version, the plugins folder and the bridge, and has no line endings Notepad can't show",
+              P.VERSION in inst_ and "plugins" in inst_ and "bridge.ps1" in inst_ and "\r\n" in inst_ and "\n" not in inst_.replace("\r\n", ""))
+        def tag_(t_):
+            try: br_.check_tag(t_); return "ok"
+            except SystemExit as ex_: return str(ex_)
+        check("release zip: a release tag must be v + the plugin's version, or nothing is built",
+              tag_("v" + P.VERSION) == "ok" and "does not match" in tag_("v9.9.9") and "does not match" in tag_(P.VERSION) and "does not match" in tag_(""))
+        check("release zip: the version being released has its section in the changelog", br_.changelog_has(P.VERSION) and not br_.changelog_has("9.9.9"))
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

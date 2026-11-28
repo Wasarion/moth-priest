@@ -1,0 +1,42 @@
+name: Release zip
+
+# When a release is published on GitHub, this builds Moth-Priest-<version>.zip and attaches it to the release.
+# The same file goes on Nexus Mods. It can also be started by hand (Actions > Release zip > Run workflow) to get
+# the zip of the current main without making a release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to attach the zip to the release
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build the zip (stops if the tag is not v + the plugin's version)
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [ -n "$TAG" ]; then
+            python tools/build_release.py --tag "$TAG"
+          else
+            python tools/build_release.py
+          fi
+      - name: Attach the zip to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/*.zip --clobber
+      - name: Keep the zip as a download of this run
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: moth-priest-zip
+          path: dist/*.zip

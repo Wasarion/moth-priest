@@ -7,3 +7,6 @@ mo2_mcp/tools.json
 __pycache__/
 *.pyc
 .venv/
+
+# The release zip built by tools/build_release.py
+dist/

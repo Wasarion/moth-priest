@@ -25,6 +25,13 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python tests/test_e2e.py
+      - name: Build the release zip
+        run: python tools/build_release.py
+      - name: Keep the zip as a download of this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: moth-priest-zip
+          path: dist/*.zip
 
   bridge:
     # The bridge is PowerShell and the server takes its port in a Windows-only way: both are tried on Windows.
