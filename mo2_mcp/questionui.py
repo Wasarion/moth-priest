@@ -21,6 +21,7 @@ ICON_SIZE = 48
 WIDTH = 520          # the window's least width; long values wrap inside it
 BREAK_AFTER = "\\/"  # a long path may wrap after these
 RUN = 48             # ... and any other unbroken run of characters after this many
+NAME_WIDTH = 170     # a detail's name wraps at this width, so a long name can't push the values far to the right
 
 
 def soft_breaks(text: str) -> str:
@@ -99,7 +100,9 @@ class QuestionDialog(QDialog):
             grid.setVerticalSpacing(6)
             grid.setContentsMargins(0, 8, 0, 0)
             for at, (name, value) in enumerate(question.rows):
-                grid.addWidget(_muted(_label(name, f"mothRowName{at}", self)), at, 0)
+                row_name = _muted(_label(name, f"mothRowName{at}", self))
+                row_name.setMaximumWidth(NAME_WIDTH)
+                grid.addWidget(row_name, at, 0)
                 grid.addWidget(_label(value, f"mothRowValue{at}", self), at, 1)
             grid.setColumnStretch(1, 1)
             text.addLayout(grid)

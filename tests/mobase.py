@@ -6,6 +6,7 @@ class PluginState(enum.IntEnum):
     MISSING=0; INACTIVE=1; ACTIVE=2
 class IPlugin:
     def __init__(self): pass
+class IPluginTool(IPlugin): pass
 class VersionInfo:
     def __init__(self, s=""): self.s=s
     def displayString(self): return self.s

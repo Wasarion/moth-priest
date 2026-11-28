@@ -129,7 +129,7 @@ def send(fields: list[tuple[str, str]], files: list[str], token: str = "", slug:
             msg = ""
         problem = f"Load Order Library refused the upload: HTTP {e.code}" + (f": {msg}" if msg else "")
         if e.code == 401:
-            problem += " Check the lol_token setting in MO2 (Settings > Plugins > Moth Priest)."
+            problem += " The Load Order Library token was refused: the user can replace it in MO2 under Tools > Moth Priest > Settings."
     except (urllib.error.URLError, OSError, ValueError) as e:
         problem = f"Could not reach Load Order Library (network): {type(e).__name__}"
     if problem:

@@ -12,10 +12,11 @@ from typing import Callable
 
 from PyQt6.QtCore import QPointF, Qt, QTimer
 from PyQt6.QtGui import QBrush, QColor, QIcon, QPainter, QPixmap, QRadialGradient
-from PyQt6.QtWidgets import (QDockWidget, QHeaderView, QMainWindow, QStatusBar, QToolButton, QTreeWidget,
-                             QTreeWidgetItem)
+from PyQt6.QtWidgets import (QCheckBox, QDockWidget, QHBoxLayout, QHeaderView, QLineEdit, QMainWindow, QMenu,
+                             QStatusBar, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .activity import Activity, Call, cut
+from .questionui import moth
 
 log = logging.getLogger("mo2_mcp")
 
@@ -62,8 +63,10 @@ def _dot(colour: str) -> QIcon:
 
 class StatusUi:
     def __init__(self, win: QMainWindow, activity: Activity, waits: Callable[[], tuple[str, str]],
-                 version: str, port: int) -> None:
+                 version: str, port: int, open_panel: Callable[[], None] | None = None) -> None:
         self.win = win
+        self.open_panel = open_panel
+        self._problems: set[int] = set()  # calls that really failed (a No from the user is not one)
         self.activity = activity
         self.waits = waits
         self.version = version
@@ -77,7 +80,30 @@ class StatusUi:
 
         self.dock = QDockWidget("Moth Priest", win)
         self.dock.setObjectName("mo2mcpActivityDock")
-        self.tree = QTreeWidget(self.dock)
+        pix = moth()
+        if pix is not None:
+            self.dock.setWindowIcon(QIcon(pix))
+        inside = QWidget(self.dock)
+        self.filter = QLineEdit(inside)
+        self.filter.setObjectName("mothFilter")
+        self.filter.setPlaceholderText("Filter: a tool or any text")
+        self.filter.setClearButtonEnabled(True)
+        self.filter.textChanged.connect(self._filter_rows)
+        self.only_problems = QCheckBox("Only problems", inside)
+        self.only_problems.setObjectName("mothOnlyProblems")
+        self.only_problems.toggled.connect(self._filter_rows)
+        above = QHBoxLayout()
+        above.setContentsMargins(4, 2, 4, 0)
+        above.addWidget(self.filter, 1)
+        above.addWidget(self.only_problems)
+        if open_panel is not None:
+            self.panel_button = QToolButton(inside)
+            self.panel_button.setObjectName("mothPanelButton")
+            self.panel_button.setText("Settings and connect…")
+            self.panel_button.setAutoRaise(True)
+            self.panel_button.clicked.connect(open_panel)
+            above.addWidget(self.panel_button)
+        self.tree = QTreeWidget(inside)
         self.tree.setColumnCount(len(COLUMNS))
         self.tree.setHeaderLabels(COLUMNS)
         self.tree.setRootIsDecorated(False)
@@ -87,7 +113,12 @@ class StatusUi:
         if header is not None:
             header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
             header.setStretchLastSection(True)
-        self.dock.setWidget(self.tree)
+        whole = QVBoxLayout(inside)
+        whole.setContentsMargins(0, 0, 0, 0)
+        whole.setSpacing(2)
+        whole.addLayout(above)
+        whole.addWidget(self.tree)
+        self.dock.setWidget(inside)
         self._place_dock()
 
         self.light: QToolButton | None = None
@@ -98,6 +129,8 @@ class StatusUi:
             self.light.setAutoRaise(True)
             self.light.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
             self.light.clicked.connect(self.toggle)
+            self.light.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            self.light.customContextMenuRequested.connect(lambda at: self.menu().exec(self.light.mapToGlobal(at)) if self.light else None)
             bar.addPermanentWidget(self.light)
 
         self.timer = QTimer(self.dock)
@@ -119,6 +152,26 @@ class StatusUi:
             logdock.raise_()  # MO2's own log stays in front; the light shows our tab
             if logdock.isHidden():  # the user hid MO2's log panel: don't pop up a panel of our own
                 self.dock.hide()
+
+    def menu(self) -> QMenu:
+        """The light's right-click menu."""
+        menu = QMenu(self.light)
+        show = menu.addAction("Show or hide the Moth Priest tab")
+        if show is not None:
+            show.triggered.connect(self.toggle)
+        if self.open_panel is not None:
+            panel = menu.addAction("Settings and connect…")
+            if panel is not None:
+                panel.triggered.connect(self.open_panel)
+        return menu
+
+    def _filter_rows(self, *_: object) -> None:
+        """Hide the rows that the filter text or "Only problems" leaves out."""
+        wanted = self.filter.text().strip().lower()
+        only = self.only_problems.isChecked()
+        for call_id, item in self._rows.items():
+            text = " ".join(item.text(col) for col in range(len(COLUMNS))).lower()
+            item.setHidden((bool(wanted) and wanted not in text) or (only and call_id not in self._problems))
 
     def toggle(self) -> None:
         if self.dock.isHidden() or self.dock.visibleRegion().isEmpty():
@@ -156,7 +209,8 @@ class StatusUi:
                 self.light.setMinimumWidth(max(floor, self.light.sizeHint().width()))
             total = calls[-1].id if calls else 0
             self.light.setToolTip(f"{text}\nMoth Priest {self.version} on 127.0.0.1:{self.port}\n"
-                                  f"{total} tool calls since MO2 started\nClick to show or hide the Moth Priest tab")
+                                  f"{total} tool calls since MO2 started\nClick to show or hide the Moth Priest tab; "
+                                  "right-click for the settings")
         self._sync_rows(calls)
 
     def _sync_rows(self, calls: list[Call]) -> None:
@@ -164,6 +218,7 @@ class StatusUi:
         for gone in [i for i in self._rows if i not in kept]:
             item = self._rows.pop(gone)
             self._pending.discard(gone)
+            self._problems.discard(gone)
             self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(item))
         added = False
         for call in calls:
@@ -181,9 +236,13 @@ class StatusUi:
                 item.setToolTip(3, call.result)
                 item.setText(4, f"{call.finished - call.started:.1f} s")
                 item.setText(5, call.backup)
+                if not call.ok and not call.declined:
+                    self._problems.add(call.id)
                 if not call.ok:
                     colour = QColor(DECLINED if call.declined else FAILED)
                     for col in range(len(COLUMNS)):
                         item.setForeground(col, QBrush(colour))
+        if self.filter.text().strip() or self.only_problems.isChecked():
+            self._filter_rows()
         if added:
             self.tree.scrollToBottom()

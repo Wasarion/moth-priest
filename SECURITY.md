@@ -35,13 +35,17 @@ The trust boundary is your Windows user account: a program running as you can re
 
 One thing the plugin can't protect is its own folder. If MO2 is installed where other accounts on the PC may write (a folder made directly under `C:\` or on another drive often is), such an account could change the plugin's files, or any other file of MO2. On a PC you share with people you don't trust, keep MO2 in a folder only you can write to.
 
+### Your Load Order Library token
+
+The token is kept in `%LOCALAPPDATA%\Moth Priest\kept.json`, in your own Windows profile, not in MO2's settings: MO2 shows every plugin setting as plain text in its Settings window and writes it to `ModOrganizer.ini`, a file people post when they ask for help. Moth Priest's panel takes a new token but never shows a saved one. No tool returns the token, and it is sent only to Load Order Library, in the request's `Authorization` header.
+
 ### Files from mods
 
 The reading tools open files that came with mods: archives, plugins, meshes, scripts, DLLs, saves. They are read inside MO2's process, with limits so that a file made to cause trouble can't fill the memory or keep MO2 busy: nothing is unpacked past the size it states, archive names that point outside the archive are ignored, and tables of absurd size are refused.
 
 ## Never commit
 
-`mo2_mcp/connection.json` (it names a folder in your Windows profile), `mo2_mcp/connection.secret.json` and `mo2_mcp/tools.json`. All are in `.gitignore`. A token that leaked stops working the next time MO2 starts.
+`mo2_mcp/connection.json` (it names a folder in your Windows profile), `mo2_mcp/connection.secret.json`, `mo2_mcp/kept.local.json` and `mo2_mcp/tools.json`. All are in `.gitignore`. A token that leaked stops working the next time MO2 starts.
 
 ## Reporting a vulnerability
 

@@ -121,7 +121,10 @@ class Org:
     lol_token = ""
     papyrus_analyzer = ""
     read_only = False; ask_downloads = True; ask_programs = True
-    def pluginSetting(s,p,k): return {"port": 52599, "extra_instructions": "Follow the Step guide.", "lol_token": s.lol_token, "papyrus_analyzer": s.papyrus_analyzer,
+    port_setting = 52599; extra = "Follow the Step guide."
+    def setPluginSetting(s,p,k,v): setattr(s, {"lol_token": "lol_token", "papyrus_analyzer": "papyrus_analyzer", "read_only": "read_only", "ask_before_downloads": "ask_downloads",
+                                                "ask_before_programs": "ask_programs", "port": "port_setting", "extra_instructions": "extra"}[k], v)
+    def pluginSetting(s,p,k): return {"port": s.port_setting, "extra_instructions": s.extra, "lol_token": s.lol_token, "papyrus_analyzer": s.papyrus_analyzer,
                                       "read_only": s.read_only, "ask_before_downloads": s.ask_downloads, "ask_before_programs": s.ask_programs}[k]
     def onUserInterfaceInitialized(s,cb): return True
     profile_hooks = []
@@ -184,6 +187,8 @@ app = QApplication([]); app.setQuitOnLastWindowClosed(False)  # test dialogs are
 tmp = tempfile.mkdtemp()
 from mo2_mcp import plugin as P
 P.CONNECTION_FILE = P.Path(tmp)/"connection.json"; P.TOOLS_CACHE=P.Path(tmp)/"tools.json"
+from mo2_mcp import keep as KEEP_
+KEEP_.FILE = P.Path(tmp)/"kept.json"   # the user's own store (the Load Order Library token) goes to the test folder
 from mo2_mcp.procs import RunTracker
 plug = P.McpPlugin()
 backend = FakeBackend(); plug._runs = RunTracker(backend)
@@ -1027,7 +1032,7 @@ def pure_tests():
     except lol.LolError as e:
         e401_ = e
     check("lol.send: 401 names the lol_token setting and never holds the token",
-          e401_ is not None and "lol_token" in str(e401_) and "SECRET-TOKEN-123" not in str(e401_) + repr(e401_)
+          e401_ is not None and "Load Order Library token" in str(e401_) and "Tools > Moth Priest" in str(e401_) and "SECRET-TOKEN-123" not in str(e401_) + repr(e401_)
           + repr(e401_.__cause__) + repr(e401_.__context__))
     fl_.status = 422; fl_.reply = {"message": "The game field is required."}
     try:
@@ -1804,6 +1809,25 @@ def status_ui_tests():
     check("status ui: only the seconds changing keeps the same width (no jumping)",
           state_("blue", "Moth Priest: working – fomod (3 s)") == state_("blue", "Moth Priest: working – fomod (12 s)")
           and state_("blue", "Moth Priest: working – fomod (3 s)") != state_("blue", "Moth Priest: working – refresh (3 s)"))
+    opened_ = []
+    uf_ = StatusUi(w, Activity(), lambda: ("", ""), "0.55.0", 52525, lambda: opened_.append(1))
+    af_ = uf_.activity
+    af_.finish(af_.start("fomod", {"select": ["X"]}), False, "boom")
+    af_.finish(af_.start("download_mod", {"mod_id": 1}), False, "The user said no in MO2.", declined=True)
+    af_.finish(af_.start("get_status", {}), True, {"profile": "Step"})
+    uf_.update()
+    shown_ = lambda: [uf_.tree.topLevelItem(i_).text(1) for i_ in range(uf_.tree.topLevelItemCount()) if not uf_.tree.topLevelItem(i_).isHidden()]
+    all_ = shown_(); uf_.filter.setText("STATUS"); by_text_ = shown_(); uf_.filter.setText("step"); by_result_ = shown_(); uf_.filter.setText("")
+    uf_.only_problems.setChecked(True); probs_ = shown_()
+    af_.finish(af_.start("list_mods", {}), True, "ok"); uf_.update(); probs2_ = shown_(); uf_.only_problems.setChecked(False)
+    check("the tab's filter: any text narrows the rows (tool, what was asked, the result; letter case ignored); 'Only problems' keeps real failures, not a No from the user, and holds for rows that come later",
+          all_ == ["fomod", "download_mod", "get_status"] and by_text_ == ["get_status"] and by_result_ == ["get_status"]
+          and probs_ == ["fomod"] and probs2_ == ["fomod"] and shown_() == ["fomod", "download_mod", "get_status", "list_mods"])
+    acts_ = [a_.text() for a_ in uf_.menu().actions()]; uf_.panel_button.click()
+    check("the tab and the light lead to the panel: a 'Settings and connect…' button above the rows, the same entry in the light's right-click menu, and the moth on the tab",
+          opened_ == [1] and acts_ == ["Show or hide the Moth Priest tab", "Settings and connect…"] and not uf_.dock.windowIcon().isNull()
+          and [a_.text() for a_ in ui.menu().actions()] == ["Show or hide the Moth Priest tab"] and "right-click" in uf_.light.toolTip())
+    uf_.timer.stop()
     ui.timer.stop(); ui2.timer.stop(); w.close()
     w3 = QMainWindow(); w3.setStatusBar(QStatusBar())
     ld3 = QDockWidget("Log", w3); ld3.setObjectName("logDock"); w3.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, ld3)
@@ -2898,11 +2922,11 @@ def client():
                   and ("_method", None, b"PATCH") in fk_.parts() and ("expires", None, b"3h") in fk_.parts())
             fk_.status = 401; fk_.reply = {"message": "Unauthenticated."}
             e,t401_ = call("share_load_order", {"update": "step-test"})
-            check("a refused token gives an error naming lol_token, never the token", e and "lol_token" in t401_)
+            check("a refused token gives an error naming lol_token, never the token", e and "Load Order Library token" in t401_ and "TOKEN-XYZ-987" not in t401_)
             fk_.status = 201; fk_.reply = {"data": {"slug": "anon", "private": True, "expires": "x", "files": []}}
             org.lol_token = ""
             e,tu_ = call("share_load_order", {"update": "step-test"})
-            check("update without a token is refused", e and "lol_token" in tu_)
+            check("update without a token is refused, and says where the user can put one", e and "Load Order Library token" in tu_ and "Tools > Moth Priest > Settings" in tu_)
             nreq_ = len(fk_.requests)
             e,t = call("share_load_order", {}); r_ = json.loads(t) if not e else {}
             check("without a token the upload is anonymous and expires in 24h",
@@ -5591,6 +5615,72 @@ def client():
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             if os.path.exists(custom_): os.remove(custom_)
         cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==63)
+        # -- the token's new home, the panel, the entry in MO2's Tools menu --
+        from mo2_mcp import keep as K_, panelui as PU_
+        K_.put("lol_token", "")
+        check("the user's own store: nothing kept reads as empty; a broken file reads as empty too",
+              K_.get("lol_token") == "" and (K_.place().write_text("{not json"), K_.get("lol_token"))[1] == "")
+        K_.put("lol_token", "A"); K_.put("other", "B"); K_.put("lol_token", "")
+        check("the user's own store: a value is kept in a small file of its own; an empty value removes just that entry",
+              K_.get("other") == "B" and K_.get("lol_token") == "" and json.loads(K_.place().read_text()) == {"other": "B"})
+        K_.put("other", "")
+        logs_m_ = []; hm_ = logging.Handler(); hm_.emit = lambda r_: logs_m_.append(r_.getMessage()); logging.getLogger().addHandler(hm_)
+        try:
+            org.lol_token = "OLD-TOKEN-1"; plug._invoker.invoke(plug._move_token, 10); moved_ = (K_.get("lol_token"), org.lol_token)
+            org.lol_token = "TYPED-LATER"; plug._invoker.invoke(plug._move_token, 10); kept_ = (K_.get("lol_token"), org.lol_token)
+            kf0_ = K_.FILE; K_.put("lol_token", ""); K_.FILE = P.Path(tmp) / "kept.json" / "cannot" / "kept.json"   # its folder can't be made: a file is in the way
+            org.lol_token = "STAYS-HERE"; plug._invoker.invoke(plug._move_token, 10)
+            stuck_ = (org.lol_token, plug._invoker.invoke(plug._panel_values, 10).has_token); K_.FILE = kf0_; org.lol_token = ""
+        finally:
+            logging.getLogger().removeHandler(hm_)
+        check("a Load Order Library token in MO2's settings is moved to the user's own store and taken out of MO2's settings; one already in the store wins",
+              moved_ == ("OLD-TOKEN-1", "") and kept_ == ("OLD-TOKEN-1", ""))
+        check("if the store can't be written, the token stays in MO2's settings and is still used; no log line ever holds a token",
+              stuck_ == ("STAYS-HERE", True) and not any(t_ in m_ for m_ in logs_m_ for t_ in ("OLD-TOKEN-1", "TYPED-LATER", "STAYS-HERE")) and any("could not be moved" in m_ for m_ in logs_m_))
+        K_.put("lol_token", "OLD-TOKEN-1")
+        ct_ = PU_.connect_text("H:\\Mod Organizer\\plugins\\mo2_mcp\\bridge.ps1"); cj_ = json.loads("{" + ct_ + "}")
+        check("the Connect text: valid lines for an AI app's list of MCP servers, with this PC's path to the bridge",
+              cj_ == {"moth-priest": {"command": "powershell.exe", "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "H:\\Mod Organizer\\plugins\\mo2_mcp\\bridge.ps1"]}})
+        def panel_():
+            plug.show_panel(); p_ = plug._panel
+            first_ = {"title": p_.windowTitle(), "modal": p_.isModal(), "pages": [p_.pages.tabText(i_) for i_ in range(p_.pages.count())],
+                      "connect": p_.connect.toPlainText(), "token": p_.token.text(), "echo": p_.token.echoMode(), "hint": p_.token.placeholderText(),
+                      "remove": p_.remove_token.isEnabled(), "ro": p_.read_only.isChecked(), "dl": p_.ask_downloads.isChecked(), "pr": p_.ask_programs.isChecked(),
+                      "port": p_.port.value(), "extra": p_.extra.toPlainText(), "state": p_.state.text(), "none": p_.changes()}
+            p_.read_only.setChecked(True); p_.ask_downloads.setChecked(False); p_.token.setText("NEW-TOKEN-2"); p_.extra.setPlainText("My rules"); ch_ = p_.changes(); p_.save()
+            after_ = {"saved": p_.saved.text(), "token": p_.token.text(), "ro": org.read_only, "dl": org.ask_downloads, "pr": org.ask_programs, "extra": org.extra,
+                      "kept": K_.get("lol_token"), "changes": ch_, "mo2": org.lol_token}
+            p_.remove_token.click(); gone_ = (K_.get("lol_token"), p_.remove_token.isEnabled(), p_.token.placeholderText(), p_.saved.text())
+            p_.read_only.setChecked(False); p_.ask_downloads.setChecked(True); p_.extra.setPlainText("Follow the Step guide."); p_.port.setValue(52600); p_.save(); port_ = (org.port_setting, p_.saved.text())
+            p_.port.setValue(52599); p_.save(); p_.save(); nothing_ = p_.saved.text()
+            p_.copy.click(); clip_ = QApp_.clipboard().text(); plug.show_panel(); same_ = plug._panel is p_ and p_.isVisible()
+            p_.close(); return first_, after_, gone_, port_, nothing_, clip_, same_
+        pf_, pa_, pg_, pp_, pn_, pc_, ps_ = plug._invoker.invoke(panel_, 30)
+        check("the panel: a window of its own that is not modal (the AI can work while it is open), with a Connect page and a Settings page, and the server's state at the top",
+              pf_["title"] == "Moth Priest" and pf_["modal"] is False and pf_["pages"] == ["Connect", "Settings"]
+              and "The server is running on 127.0.0.1:52599" in pf_["state"] and "tool call" in pf_["state"] and ps_)
+        check("the panel's Connect page: the lines for the AI app with this install's real path to bridge.ps1, and Copy puts them on the clipboard",
+              json.loads("{" + pf_["connect"] + "}")["moth-priest"]["args"][-1] == str(P.HERE / "bridge.ps1") and pc_ == pf_["connect"])
+        check("the panel's Settings page shows the settings as they are, in plain words; nothing counts as changed until something is",
+              (pf_["ro"], pf_["dl"], pf_["pr"], pf_["port"], pf_["extra"], pf_["none"]) == (False, True, True, 52599, "Follow the Step guide.", {}))
+        check("the panel never shows a saved token: the field is empty and masked, and only says that one is saved",
+              pf_["token"] == "" and pf_["echo"] == PU_.QLineEdit.EchoMode.Password and "A token is saved" in pf_["hint"] and pf_["remove"]
+              and "OLD-TOKEN-1" not in json.dumps({k_: str(v_) for k_, v_ in pf_.items()}))
+        check("the panel: Save writes only what was changed; a new token goes to the user's own store, never into MO2's settings, and the field is empty again",
+              pa_["changes"] == {"read_only": True, "ask_before_downloads": False, "extra_instructions": "My rules", "lol_token": "NEW-TOKEN-2"}
+              and (pa_["ro"], pa_["dl"], pa_["pr"], pa_["extra"], pa_["kept"], pa_["mo2"], pa_["token"]) == (True, False, True, "My rules", "NEW-TOKEN-2", "", "")
+              and pa_["saved"] == "Saved.")
+        check("the panel: 'Remove the saved token' removes it; a changed port is saved with a note that it needs a restart; saving nothing says so",
+              pg_[0] == "" and pg_[1] is False and "None saved" in pg_[2] and pg_[3] == "Saved." and pp_[0] == 52600 and "restarted" in pp_[1]
+              and pn_ == "Nothing was changed." and (org.read_only, org.ask_downloads, org.extra, org.port_setting) == (False, True, "Follow the Step guide.", 52599))
+        import mo2_mcp as PKG_
+        made_ = PKG_.createPlugins(); tool_ = P.PanelTool(plug)
+        def tool_opens_():
+            tool_.display(); v_ = plug._panel is not None and plug._panel.isVisible(); plug._panel.close(); return v_
+        check("MO2 is handed two plugins: Moth Priest itself, and the entry 'Moth Priest' in its Tools menu, which belongs to it, has the moth as its icon and opens the panel",
+              len(made_) == 2 and isinstance(made_[0], P.McpPlugin) and isinstance(made_[1], P.PanelTool) and not hasattr(PKG_, "createPlugin")
+              and made_[1].master() == made_[0].name() and made_[1].name() != made_[0].name() and made_[1].displayName() == "Moth Priest"
+              and made_[1].settings() == [] and not made_[1].icon().isNull() and plug._invoker.invoke(tool_opens_, 20))
         # -- the release zip (tools/build_release.py) --
         import hashlib as rh_, importlib.util as iu_, subprocess as sp_, zipfile as zf_
         repo_ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -5606,11 +5696,11 @@ def client():
               "mo2_mcp/crash_patterns.json", "mo2_mcp/LICENSE.txt", "mo2_mcp/INSTALL.txt"} <= set(names_))
         junk_ = os.path.join(tmp, "plugsrc"); shutil.copytree(os.path.join(repo_, "mo2_mcp"), junk_, ignore=shutil.ignore_patterns("__pycache__"))
         os.makedirs(os.path.join(junk_, "__pycache__"))
-        for jn_ in ("connection.json", "connection.secret.json", "tools.json", "plugin.tmp", "notes.pyc", os.path.join("__pycache__", "plugin.cpython-312.pyc")):
+        for jn_ in ("connection.json", "connection.secret.json", "tools.json", "kept.local.json", "plugin.tmp", "notes.pyc", os.path.join("__pycache__", "plugin.cpython-312.pyc")):
             open(os.path.join(junk_, jn_), "w").write('{"token":"secret"}')
         zj_ = br_.build(os.path.join(tmp, "dist2"), source=junk_); nj_ = zf_.ZipFile(zj_).namelist()
         check("release zip: files the plugin writes on a PC (connection files with the token, the tool list) and Python's cache never get in, even when they lie in the folder",
-              not any(("connection" in n_ and n_.endswith(".json")) or n_.endswith(("tools.json", ".tmp", ".pyc")) or "__pycache__" in n_ for n_ in nj_)
+              not any(("connection" in n_ and n_.endswith(".json")) or n_.endswith(("tools.json", "kept.local.json", ".tmp", ".pyc")) or "__pycache__" in n_ for n_ in nj_)
               and sorted(nj_) == sorted(names_))
         sha_ = lambda f_: rh_.sha256(open(f_, "rb").read()).hexdigest()
         check("release zip: building twice gives the same file, byte for byte (so anyone can check a download against the source)", sha_(zp_) == sha_(zj_))

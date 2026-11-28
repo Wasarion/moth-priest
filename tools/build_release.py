@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parent.parent
 PLUGIN = REPO / "mo2_mcp"
 
 # Files the plugin writes on a user's PC (the connection files hold a token) and Python's cache: never in a release.
-LEFT_OUT_NAMES = {"connection.json", "connection.secret.json", "tools.json"}
+LEFT_OUT_NAMES = {"connection.json", "connection.secret.json", "tools.json", "kept.local.json"}
 LEFT_OUT_ENDINGS = (".tmp", ".pyc")
 LEFT_OUT_FOLDERS = {"__pycache__"}
 

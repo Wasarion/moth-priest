@@ -10,7 +10,7 @@ from typing import Any
 
 import mobase
 
-from . import backups, lol, snapshots, vfs
+from . import backups, keep, lol, snapshots, vfs
 from .mcp import Ask, ToolError, shown
 from .tools_base import BACKUP_FOLDER, PLUGIN_NAME, _flag, _plugin_flags, log
 from .tools_checks import ChecksTools
@@ -97,10 +97,11 @@ class BackupTools(ChecksTools):
         return out
 
     def share_load_order(self, args: dict[str, Any]) -> Any:
-        """Upload a profile backup to Load Order Library (lol.py). The token is read from the plugin setting and never
-        leaves this function except as the request's Authorization header."""
+        """Upload a profile backup to Load Order Library (lol.py). The token is read from the user's own store
+        (keep.py; from MO2's old setting if it is still there) and never leaves this function except as the
+        request's Authorization header."""
         def facts() -> tuple[str, str, str]:
-            token = str(self.org.pluginSetting(PLUGIN_NAME, "lol_token") or "").strip()
+            token = keep.get("lol_token").strip() or str(self.org.pluginSetting(PLUGIN_NAME, "lol_token") or "").strip()
             return token, self.org.managedGame().gameName(), self.org.profileName()
         token, game, pname = self.invoke(facts, 30)
         if game != "Skyrim Special Edition":
@@ -108,15 +109,15 @@ class BackupTools(ChecksTools):
                             f"not {game}.")
         slug = str(args.get("update") or "").strip()
         if slug and not token:
-            raise ToolError("Updating a list needs your Load Order Library token: put it in MO2 under Settings > Plugins > "
-                            "Moth Priest > lol_token. Without a token only new anonymous lists can be made.")
+            raise ToolError("Updating a list needs your Load Order Library token: the user can put it in MO2 under Tools > Moth Priest > Settings. "
+                            "Without a token only new anonymous lists can be made.")
         expires = str(args.get("expires") or ("perm" if token else "24h"))
         if expires not in lol.EXPIRES:
             raise ToolError(f"expires must be one of {', '.join(lol.EXPIRES)}")
         if expires == "perm" and not token:
             raise ToolError("An anonymous list can't be deleted or changed later, so it can't be permanent. Use 3h, 24h, 3d "
-                            "or 1w, or put your Load Order Library token in MO2 (Settings > Plugins > Moth Priest > "
-                            "lol_token) to own the list.")
+                            "or 1w, or the user puts their Load Order Library token in MO2 under Tools > Moth Priest > Settings to own "
+                            "the list.")
         # The list's name and description are checked as they will be sent, before any backup is made.
         user, computer = os.environ.get("USERNAME", ""), os.environ.get("COMPUTERNAME", "")
         list_name = str(args.get("name") or "").strip() or f"{pname} (mo2-mcp)"
@@ -174,8 +175,8 @@ class BackupTools(ChecksTools):
                                "files_sent": [os.path.basename(f) for f in files], "backup": name,
                                "anonymous": not token, "created": not slug, "updated": bool(slug)}
         if not token:
-            out["note"] = ("Anonymous list: it can't be changed or deleted, only expires. Put your Load Order Library token in "
-                           "MO2 (Settings > Plugins > Moth Priest > lol_token) to own your lists.")
+            out["note"] = ("Anonymous list: it can't be changed or deleted, only expires. With a Load Order Library token in "
+                           "MO2 under Tools > Moth Priest > Settings the user owns their lists.")
         return out
 
     def snapshot(self, args: dict[str, Any]) -> Any:

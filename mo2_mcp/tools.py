@@ -314,7 +314,7 @@ class Mo2Tools(LookTools, FilesTools, BackupTools, ChecksTools, LogsTools, Chang
             Tool("share_load_order", "Upload a profile backup to Load Order Library (loadorderlibrary.com): modlist.txt, "
                  "plugins.txt, loadorder.txt and the game INIs. This publishes the user's load order on a website, so ALWAYS ask "
                  "the user first, naming the list, private or public, and the files. backup=<name or start> (default: a fresh "
-                 "backup now); update=<slug of one of the user's lists> replaces it (needs the lol_token setting); private "
+                 "backup now); update=<slug of one of the user's lists> replaces it (needs the user's Load Order Library token, set in MO2's Moth Priest panel); private "
                  "(default true); expires 3h/24h/3d/1w/perm (default perm with a token, 24h anonymous; an anonymous list can't be deleted, so it can't be perm); "
                  "include_ini (default true). Refused when a file holds a personal path, email or the Windows username.",
                  {"backup": s, "name": s, "description": s, "update": s, "private": b,

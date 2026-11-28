@@ -18,11 +18,12 @@ from typing import Any
 
 import mobase
 from PyQt6.QtCore import QCoreApplication
-from PyQt6.QtWidgets import QMainWindow
+from PyQt6.QtGui import QIcon
+from PyQt6.QtWidgets import QMainWindow, QWidget
 
 from .activity import Activity
 from .invoker import MainThreadInvoker
-from . import dialogs, fomod, menusui, questionui, statusui
+from . import dialogs, fomod, keep, menusui, panelui, questionui, statusui
 from .mcp import Ask, Declined, McpServer, Tool, ToolError
 from .procs import RunTracker
 from .tools import Mo2Tools
@@ -32,7 +33,7 @@ from .tools_install import install_ask
 # MO2's log handler prints the raw message without %-formatting, so log with f-strings.
 log = logging.getLogger("mo2_mcp")
 
-VERSION = "0.54.0"
+VERSION = "0.55.0"
 HERE = Path(__file__).resolve().parent
 CONNECTION_FILE = HERE / "connection.json"   # the port and where the token file is, read by bridge.ps1
 TOOLS_CACHE = HERE / "tools.json"            # tool list for the bridge while MO2 is closed
@@ -93,6 +94,7 @@ class McpPlugin(mobase.IPlugin):
         self._menus: menusui.MenusUi | None = None
         self._hotkeys: menusui.HotkeysUi | None = None
         self._open_question: questionui.QuestionDialog | None = None  # the question window that is up now, if any
+        self._panel: panelui.Panel | None = None
 
     # -- IPlugin -----------------------------------------------------------------
     def name(self) -> str:
@@ -113,7 +115,7 @@ class McpPlugin(mobase.IPlugin):
             mobase.PluginSetting("port", "Local TCP port (127.0.0.1) for the MCP bridge", 52525),
             mobase.PluginSetting("extra_instructions", "Extra text appended to the instructions the AI client receives (e.g. your build's rules)", ""),
             mobase.PluginSetting("papyrus_analyzer", "Full path of papyrus_analyzer.exe for decompile_papyrus and lint_papyrus (leave empty to look in a 'Papyrus Analyzer' folder beside MO2's program folder)", ""),
-            mobase.PluginSetting("lol_token", "Load Order Library API token for share_load_order (leave empty for anonymous uploads). Never shown to the AI.", ""),
+            mobase.PluginSetting("lol_token", "Moved: set your Load Order Library token under Tools > Moth Priest > Settings, where it is hidden. A token typed here is moved there when MO2 starts.", ""),
             mobase.PluginSetting("read_only", "Only let the AI look: every tool that changes, starts, downloads or uploads something is refused", False),
             mobase.PluginSetting("ask_before_downloads", "Ask here in MO2 before the AI downloads a file from Nexus", True),
             mobase.PluginSetting("ask_before_programs", "Ask here in MO2 before the AI starts a program from MO2's list of executables", True),
@@ -131,13 +133,74 @@ class McpPlugin(mobase.IPlugin):
         except OSError as e:
             log.error(f"Moth Priest: could not start server: {e}")
             self._activity.server_error = _server_error(e, self._port())
+        self._move_token()
         return True
+
+    def _move_token(self) -> None:
+        """A Load Order Library token in MO2's own settings (where MO2 shows it as plain text and writes it to
+        ModOrganizer.ini) is moved to the user's own store and taken out of MO2's settings. A token that is already
+        in the store wins. If the store can't be written, the setting is left as it is and still used."""
+        assert self._organizer is not None
+        try:
+            old = str(self._organizer.pluginSetting(self.name(), "lol_token") or "").strip()
+            if not old:
+                return
+            if not keep.get("lol_token"):
+                keep.put("lol_token", old)
+            self._organizer.setPluginSetting(self.name(), "lol_token", "")
+            log.info("Moth Priest: the Load Order Library token was moved out of MO2's settings (see Tools > Moth Priest)")
+        except Exception as e:  # noqa: BLE001 — never keep the plugin from starting
+            log.error(f"Moth Priest: the Load Order Library token could not be moved out of MO2's settings: {type(e).__name__}")
+
+    # -- the panel (Tools > Moth Priest) -----------------------------------------
+    def _panel_values(self) -> panelui.Values:
+        assert self._organizer is not None and self._tools is not None
+        get = lambda key: self._organizer.pluginSetting(self.name(), key) if self._organizer is not None else None  # noqa: E731
+        token = keep.get("lol_token") or str(get("lol_token") or "").strip()
+        return panelui.Values(self._tools._on("read_only", False), self._tools._on("ask_before_downloads", True),
+                              self._tools._on("ask_before_programs", True), self._port(),
+                              str(get("extra_instructions") or ""), str(get("papyrus_analyzer") or ""), bool(token))
+
+    def _panel_status(self) -> str:
+        if self._activity.server_error:
+            return f"The server is off: {self._activity.server_error}. See MO2's log."
+        calls = self._activity.recent()
+        said = f"{calls[-1].id} tool call{'' if calls[-1].id == 1 else 's'} since MO2 started" if calls else "no AI app has called yet"
+        return f"The server is running on 127.0.0.1:{self._port()}; {said}."
+
+    def _panel_save(self, changed: dict[str, Any]) -> str:
+        """Save what the panel changed (GUI thread). Returns "" or why it could not."""
+        assert self._organizer is not None
+        try:
+            for key in ("read_only", "ask_before_downloads", "ask_before_programs", "port", "extra_instructions",
+                        "papyrus_analyzer"):
+                if key in changed:
+                    self._organizer.setPluginSetting(self.name(), key, changed[key])
+            if "lol_token" in changed:
+                keep.put("lol_token", str(changed["lol_token"]).strip())
+                self._organizer.setPluginSetting(self.name(), "lol_token", "")  # never left in MO2's settings
+        except Exception as e:  # noqa: BLE001
+            return f"{type(e).__name__}: {e}"
+        return ""
+
+    def show_panel(self) -> None:
+        """Open the panel, or bring the open one to the front (GUI thread)."""
+        if self._tools is None:
+            return
+        if self._panel is None:
+            self._panel = panelui.Panel(self._main_window, VERSION, str(HERE / "bridge.ps1"), self._panel_values,
+                                        self._panel_status, self._panel_save)
+        else:
+            self._panel.refresh()
+        self._panel.show()
+        self._panel.raise_()
+        self._panel.activateWindow()
 
     # -- server ------------------------------------------------------------------
     def _on_ui(self, window: QMainWindow) -> None:
         self._main_window = window
         try:
-            self._status = statusui.StatusUi(window, self._activity, self._waits, VERSION, self._port())
+            self._status = statusui.StatusUi(window, self._activity, self._waits, VERSION, self._port(), self.show_panel)
         except Exception as e:  # noqa: BLE001 — the light is a nicety; the tools must keep working
             log.error(f"Moth Priest: status light not shown: {e}")
         try:
@@ -342,6 +405,52 @@ class McpPlugin(mobase.IPlugin):
             self._httpd.shutdown()
             self._httpd.server_close()
             self._httpd = None
+
+
+class PanelTool(mobase.IPluginTool):
+    """The entry "Moth Priest" in MO2's Tools menu: it opens the panel. A plugin of its own because MO2 fills that
+    menu from tool plugins; it belongs to the main plugin (master) and is switched on and off with it."""
+
+    def __init__(self, main: McpPlugin) -> None:
+        super().__init__()
+        self._main = main
+
+    def init(self, organizer: mobase.IOrganizer) -> bool:
+        return True
+
+    def name(self) -> str:
+        return f"{PLUGIN_NAME} panel"
+
+    def master(self) -> str:
+        return PLUGIN_NAME
+
+    def author(self) -> str:
+        return self._main.author()
+
+    def description(self) -> str:
+        return "Opens Moth Priest's panel: how to connect your AI app, and the settings."
+
+    def version(self) -> mobase.VersionInfo:
+        return self._main.version()
+
+    def settings(self) -> list[mobase.PluginSetting]:
+        return []
+
+    def displayName(self) -> str:  # noqa: N802 — MO2's name
+        return PLUGIN_NAME
+
+    def tooltip(self) -> str:
+        return "Connect your AI app and change Moth Priest's settings"
+
+    def icon(self) -> QIcon:
+        pix = questionui.moth()
+        return QIcon(pix) if pix is not None else QIcon()
+
+    def setParentWidget(self, parent: QWidget) -> None:  # noqa: N802 — MO2's name; the panel uses MO2's main window
+        pass
+
+    def display(self) -> None:
+        self._main.show_panel()
 
 
 def secret_file() -> Path:

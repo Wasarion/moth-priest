@@ -1,0 +1,250 @@
+"""Moth Priest's own panel in MO2 (Tools > Moth Priest): how to connect an AI app, and the settings in plain words.
+
+MO2's Settings window lists a plugin's settings as raw names and shows every value as plain text. This panel says
+what each one does, and keeps the Load Order Library token out of sight: the field never shows a saved token, it
+only takes a new one. Nothing here calls mobase; plugin.py hands in the values and a function that saves them.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any, Callable
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QFontDatabase, QGuiApplication, QIcon
+from PyQt6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+                             QPlainTextEdit, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
+
+from .questionui import moth
+
+SERVER_NAME = "moth-priest"  # the name of the entry in the AI app's list of MCP servers
+WIDTH = 640
+
+
+@dataclass
+class Values:
+    """The settings as they are now. The token itself is never handed to the panel, only whether one is saved."""
+    read_only: bool
+    ask_before_downloads: bool
+    ask_before_programs: bool
+    port: int
+    extra_instructions: str
+    papyrus_analyzer: str
+    has_token: bool
+
+
+def connect_text(bridge: str) -> str:
+    """The lines to put into an AI app's list of MCP servers, with this PC's real path to the bridge."""
+    entry = {"command": "powershell.exe", "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", bridge]}
+    return f'"{SERVER_NAME}": ' + json.dumps(entry, indent=2)
+
+
+def _text(text: str, parent: QWidget, name: str = "") -> QLabel:
+    label = QLabel(text, parent)
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    label.setWordWrap(True)
+    if name:
+        label.setObjectName(name)
+    return label
+
+
+class Panel(QDialog):
+    """Not modal: it can stay open while the AI works. `save` gets only what was changed (the token under
+    "lol_token": a new one, or "" to remove the saved one) and returns "" or the reason it could not save."""
+
+    def __init__(self, parent: QWidget | None, version: str, bridge: str, values: Callable[[], Values],
+                 status: Callable[[], str], save: Callable[[dict[str, Any]], str]) -> None:
+        super().__init__(parent)
+        self.setObjectName("mothPanel")
+        self.setWindowTitle("Moth Priest")
+        self.setMinimumWidth(WIDTH)
+        self._values, self._status, self._save = values, status, save
+        self._bridge = bridge
+        pix = moth()
+        if pix is not None:
+            self.setWindowIcon(QIcon(pix))
+
+        head = QHBoxLayout()
+        head.setSpacing(14)
+        if pix is not None:
+            picture = QLabel(self)
+            picture.setPixmap(pix.scaled(40, 40, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            head.addWidget(picture)
+        title = QVBoxLayout()
+        name = _text(f"Moth Priest {version}", self, "mothPanelTitle")
+        font = name.font()
+        font.setBold(True)
+        font.setPointSizeF(font.pointSizeF() * 1.3)
+        name.setFont(font)
+        self.state = _text("", self, "mothPanelState")
+        title.addWidget(name)
+        title.addWidget(self.state)
+        head.addLayout(title, 1)
+
+        self.pages = QTabWidget(self)
+        self.pages.addTab(self._connect_page(), "Connect")
+        self.pages.addTab(self._settings_page(), "Settings")
+
+        close = QPushButton("Close", self)
+        close.clicked.connect(self.close)
+        foot = QHBoxLayout()
+        foot.addStretch(1)
+        foot.addWidget(close)
+
+        whole = QVBoxLayout(self)
+        whole.setSpacing(14)
+        whole.addLayout(head)
+        whole.addWidget(self.pages)
+        whole.addLayout(foot)
+        self.refresh()
+
+    # -- Connect -------------------------------------------------------------------
+    def _connect_page(self) -> QWidget:
+        page = QWidget(self)
+        box = QVBoxLayout(page)
+        box.setSpacing(10)
+        box.addWidget(_text("Your AI app reaches MO2 through a small bridge script. Add these lines to the app's list of "
+                            "MCP servers", page))
+        box.addWidget(_text("(e.g. the Claude desktop app: Settings > Developer > Edit Config, inside \"mcpServers\").", page))
+        self.connect = QPlainTextEdit(page)
+        self.connect.setObjectName("mothConnectText")
+        self.connect.setReadOnly(True)
+        self.connect.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        self.connect.setPlainText(connect_text(self._bridge))
+        self.connect.setFixedHeight(190)
+        box.addWidget(self.connect)
+        row = QHBoxLayout()
+        self.copy = QPushButton("Copy", page)
+        self.copy.setObjectName("mothCopy")
+        self.copy.clicked.connect(self._copy)
+        self.copied = _text("", page, "mothCopied")
+        row.addWidget(self.copy)
+        row.addWidget(self.copied, 1)
+        box.addLayout(row)
+        box.addWidget(_text("Then quit the AI app completely and start it again. Do the same after every update of "
+                            "Moth Priest.", page))
+        box.addWidget(_text("Another MCP client: let it start a local (stdio) server with the command powershell.exe and "
+                            f"the arguments  -NoProfile -ExecutionPolicy Bypass -File \"{self._bridge}\"", page,
+                            "mothOtherClient"))
+        box.addStretch(1)
+        return page
+
+    def _copy(self) -> None:
+        clipboard = QGuiApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self.connect.toPlainText())
+            self.copied.setText("Copied.")
+
+    # -- Settings ------------------------------------------------------------------
+    def _settings_page(self) -> QWidget:
+        page = QWidget(self)
+        box = QVBoxLayout(page)
+        box.setSpacing(8)
+        self.read_only = QCheckBox("The AI may only look: nothing is changed, started, downloaded or uploaded", page)
+        self.ask_downloads = QCheckBox("Ask me before the AI downloads a file from Nexus", page)
+        self.ask_programs = QCheckBox("Ask me before the AI starts a program from MO2's list", page)
+        for box_, name in ((self.read_only, "mothReadOnly"), (self.ask_downloads, "mothAskDownloads"),
+                           (self.ask_programs, "mothAskPrograms")):
+            box_.setObjectName(name)
+            box.addWidget(box_)
+        box.addWidget(_text("Installing a mod, uploading your load order and replacing files in a mod are always asked "
+                            "about.", page))
+
+        form = QFormLayout()
+        form.setContentsMargins(0, 10, 0, 0)
+        self.port = QSpinBox(page)
+        self.port.setObjectName("mothPort")
+        self.port.setRange(1024, 65535)
+        form.addRow("Port on this PC", self.port)
+        self.extra = QPlainTextEdit(page)
+        self.extra.setObjectName("mothExtra")
+        self.extra.setFixedHeight(64)
+        self.extra.setPlaceholderText("Rules of your own for the AI, such as your build's do's and don'ts")
+        form.addRow("Extra instructions", self.extra)
+        analyzer = QHBoxLayout()
+        self.analyzer = QLineEdit(page)
+        self.analyzer.setObjectName("mothAnalyzer")
+        self.analyzer.setPlaceholderText("papyrus_analyzer.exe (empty: a 'Papyrus Analyzer' folder beside MO2)")
+        browse = QPushButton("Browse…", page)
+        browse.clicked.connect(self._browse)
+        analyzer.addWidget(self.analyzer, 1)
+        analyzer.addWidget(browse)
+        form.addRow("Papyrus Analyzer", analyzer)
+        token = QHBoxLayout()
+        self.token = QLineEdit(page)
+        self.token.setObjectName("mothToken")
+        self.token.setEchoMode(QLineEdit.EchoMode.Password)
+        self.remove_token = QPushButton("Remove the saved token", page)
+        self.remove_token.setObjectName("mothRemoveToken")
+        self.remove_token.clicked.connect(self._remove_token)
+        token.addWidget(self.token, 1)
+        token.addWidget(self.remove_token)
+        form.addRow("Load Order Library token", token)
+        box.addLayout(form)
+        box.addWidget(_text("The port and the extra instructions are used from the next start of MO2 (restart your AI app "
+                            "too). The token is kept in your Windows profile, not in MO2's settings, and is never shown "
+                            "again once saved.", page))
+        row = QHBoxLayout()
+        self.saved = _text("", page, "mothSaved")
+        self.save_button = QPushButton("Save", page)
+        self.save_button.setObjectName("mothSave")
+        self.save_button.clicked.connect(self.save)
+        row.addWidget(self.saved, 1)
+        row.addWidget(self.save_button)
+        box.addStretch(1)
+        box.addLayout(row)
+        return page
+
+    def _browse(self) -> None:
+        found, _ = QFileDialog.getOpenFileName(self, "Where is papyrus_analyzer.exe?", self.analyzer.text(),
+                                               "papyrus_analyzer.exe (papyrus_analyzer.exe);;Programs (*.exe)")
+        if found:
+            self.analyzer.setText(found)
+
+    def refresh(self) -> None:
+        """Show the settings as they are now."""
+        now = self._now = self._values()
+        self.state.setText(self._status())
+        self.read_only.setChecked(now.read_only)
+        self.ask_downloads.setChecked(now.ask_before_downloads)
+        self.ask_programs.setChecked(now.ask_before_programs)
+        self.port.setValue(now.port)
+        self.extra.setPlainText(now.extra_instructions)
+        self.analyzer.setText(now.papyrus_analyzer)
+        self.token.clear()
+        self.token.setPlaceholderText("A token is saved. Type a new one to replace it." if now.has_token
+                                      else "None saved: uploads are anonymous. Paste your token here.")
+        self.remove_token.setEnabled(now.has_token)
+
+    def changes(self) -> dict[str, Any]:
+        """What differs from the saved settings."""
+        now = self._now
+        shown: dict[str, Any] = {
+            "read_only": self.read_only.isChecked(), "ask_before_downloads": self.ask_downloads.isChecked(),
+            "ask_before_programs": self.ask_programs.isChecked(), "port": self.port.value(),
+            "extra_instructions": self.extra.toPlainText().strip(), "papyrus_analyzer": self.analyzer.text().strip()}
+        before = {"read_only": now.read_only, "ask_before_downloads": now.ask_before_downloads,
+                  "ask_before_programs": now.ask_before_programs, "port": now.port,
+                  "extra_instructions": now.extra_instructions.strip(), "papyrus_analyzer": now.papyrus_analyzer.strip()}
+        changed = {key: value for key, value in shown.items() if value != before[key]}
+        if self.token.text().strip():
+            changed["lol_token"] = self.token.text().strip()
+        return changed
+
+    def _apply(self, changed: dict[str, Any]) -> None:
+        problem = self._save(changed) if changed else ""
+        port_changed = "port" in changed
+        self.refresh()
+        if problem:
+            self.saved.setText(f"Not saved: {problem}")
+        elif not changed:
+            self.saved.setText("Nothing was changed.")
+        else:
+            self.saved.setText("Saved." + (" The new port is used after MO2 and your AI app are restarted." if port_changed else ""))
+
+    def save(self) -> None:
+        self._apply(self.changes())
+
+    def _remove_token(self) -> None:
+        self._apply({"lol_token": ""})

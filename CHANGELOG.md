@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.55.0
+
+A panel of its own in MO2, and a better home for your Load Order Library token.
+
+- **Tools → Moth Priest** (MO2's puzzle-piece button) opens a panel with two pages. The status light's right-click menu and a button above the Moth Priest tab open it too. The panel is not modal: the AI can work while it is open.
+  - **Connect:** the exact lines to put into your AI app's list of MCP servers, with your PC's real path to `bridge.ps1`, and a Copy button. Also what another MCP client needs.
+  - **Settings:** the switches in plain words ("The AI may only look", "Ask me before the AI downloads a file from Nexus", "Ask me before the AI starts a program"), the port, your extra instructions, the path to Papyrus Analyzer, and the Load Order Library token.
+- **Your Load Order Library token no longer lives in MO2's settings.** MO2 shows every plugin setting as plain text and writes it to `ModOrganizer.ini`, a file people post when asking for help. The token is now kept in your Windows profile (`%LOCALAPPDATA%\Moth Priest\kept.json`). The panel's field is masked and never shows a saved token; it only takes a new one, and a button removes the saved one.
+  - **Nothing to do when you update:** at the next start the plugin moves a token it finds in MO2's `lol_token` setting to the new place and empties the setting. If it can't write the new file, the setting is left alone and still used.
+- **The Moth Priest tab has a filter** (a tool's name or any text) and an "Only problems" box, which shows real failures and not the times you said No. The tab carries the moth.
+- The entry suggested for your AI app is now called `moth-priest`. An existing entry under another name (such as `mo2`) keeps working unchanged.
+- In the question window, a long name of a detail now wraps instead of pushing the values to the right.
+
 ## 0.54.0
 
 The questions MO2 asks you have a window of their own.

@@ -1,6 +1,7 @@
 # Machine-specific files written by the plugin — contain your secret token
 mo2_mcp/connection.json
 mo2_mcp/connection.secret.json
+mo2_mcp/kept.local.json
 mo2_mcp/tools.json
 *.tmp
 

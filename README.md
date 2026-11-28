@@ -200,11 +200,11 @@ For making your own mods and patches.
 Requirements: Windows, Mod Organizer 2 **2.5.x** (with its Python plugin support), an MCP client that can start a local (stdio) server.
 
 1. Download this repository and copy the `mo2_mcp` folder to `<MO2 install>\plugins\mo2_mcp`.
-2. Start MO2. The plugin appears as **Moth Priest** under *Settings → Plugins* and writes `connection.json` and `tools.json` next to itself (`connection.json` is removed again when MO2 closes).
-3. Add the bridge to your MCP client. For the Claude desktop app, open its config (*Settings → Developer → Edit Config*; in some versions *Settings → Desktop app → Extensions*) and add inside `"mcpServers"`:
+2. Start MO2. **Moth Priest** is now in MO2's **Tools** menu (the puzzle-piece button), and its light is at the right end of the status bar. The plugin writes `connection.json` and `tools.json` next to itself (`connection.json` is removed again when MO2 closes).
+3. Add the bridge to your MCP client. **Tools → Moth Priest → Connect** shows the exact lines for your PC, with a Copy button. For the Claude desktop app, open its config (*Settings → Developer → Edit Config*; in some versions *Settings → Desktop app → Extensions*) and add them inside `"mcpServers"`. They look like this:
 
    ```json
-   "mo2": {
+   "moth-priest": {
      "command": "powershell.exe",
      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
               "C:\\path\\to\\Mod Organizer\\plugins\\mo2_mcp\\bridge.ps1"]
@@ -227,21 +227,23 @@ The plugin itself needs nothing more. A few tools use a program you may already 
 | `decompile_papyrus`, `lint_papyrus` | [Papyrus Analyzer](https://www.nexusmods.com/skyrimspecialedition/mods/196862) (see the `papyrus_analyzer` setting) |
 | `download_mod` | Nexus Premium, logged in through MO2 |
 
-### Settings (MO2 → Settings → Plugins → Moth Priest)
+### Settings (MO2 → Tools → Moth Priest → Settings)
+
+The panel says each setting in plain words. The same settings are also listed, by the names below, under MO2 → Settings → Plugins → Moth Priest; only the Load Order Library token is not kept there.
 
 | Setting | Default | |
 |---|---|---|
 | `port` | `52525` | Local port. Change it if something else uses it. |
 | `extra_instructions` | *(empty)* | Text appended to the instructions the AI receives, e.g. "Follow the Step SkyrimSE 3.0 guide; personal mods go under My Additions." |
 | `papyrus_analyzer` | *(empty)* | Full path of `papyrus_analyzer.exe` for `decompile_papyrus` and `lint_papyrus`. Empty: the plugin looks in a folder `Papyrus Analyzer` beside MO2's program folder. |
-| `lol_token` | *(empty)* | Your [Load Order Library](https://loadorderlibrary.com) API token (create one under your profile → API on the site) for `share_load_order`. Empty: uploads are anonymous and expire. The plugin never shows, logs or returns it. |
+| Load Order Library token | *(none)* | Your [Load Order Library](https://loadorderlibrary.com) API token (create one under your profile → API on the site) for `share_load_order`. None: uploads are anonymous and expire. Set it in the panel only: it is kept in your Windows profile (`%LOCALAPPDATA%\Moth Priest`), not in MO2's settings, and the panel never shows a saved token again. The plugin never logs or returns it. A token typed into MO2's own `lol_token` setting is moved there when MO2 starts. |
 | `read_only` | off | Only let the AI look. Every tool that changes, downloads or uploads something, or starts a program the AI names, is refused; reading tools and dry runs keep working. |
 | `ask_before_downloads` | on | MO2 asks you before the AI downloads a file from Nexus. The question has a "don't ask again until MO2 restarts" tick box. |
 | `ask_before_programs` | on | MO2 asks you before the AI starts a program from MO2's list, and shows the command. "Don't ask again" covers that exact command until MO2 restarts. Off: programs start unasked with the arguments set in MO2; a start with arguments or a working folder chosen by the AI is still asked about. |
 
 ### Sharing on Load Order Library
 
-`share_load_order` uploads one of the profile backups (see `backups`) to [Load Order Library](https://loadorderlibrary.com), so you can link your load order in a forum post. To own your lists (update them later, keep them permanently, delete them on the site), log in there, create an API token under your profile → API, and paste it into the `lol_token` setting above. Without a token, lists are anonymous: they can't be changed or deleted and expire after at most a week. The AI asks you before every upload.
+`share_load_order` uploads one of the profile backups (see `backups`) to [Load Order Library](https://loadorderlibrary.com), so you can link your load order in a forum post. To own your lists (update them later, keep them permanently, delete them on the site), log in there, create an API token under your profile → API, and paste it into the panel (Tools → Moth Priest → Settings). Without a token, lists are anonymous: they can't be changed or deleted and expire after at most a week. The AI asks you before every upload.
 
 ## Safety
 
@@ -253,7 +255,7 @@ The plugin itself needs nothing more. A few tools use a program you may already 
 - Changes are also refused while a modal window is open in MO2: MO2 blocks your own input to the mod list then, but such a window still runs the plugin's queued calls, so without this check a change could slip in underneath (found 24 Nov). The error names the window. Reading tools keep working.
 - `download_mod` uses MO2's own Nexus login (`IDownloadManager.startDownloadNexusFile`). The plugin never reads, stores or returns your Nexus API key. MO2 asks you before each download and shows the mod and the file as Nexus names them (with version and size), their numbers and the page's address (setting `ask_before_downloads`); the download only lands in MO2's downloads folder, and installing it still goes through `install_mod`'s question.
 - `nexus_files` sends only the Nexus mod ID and game to Nexus's public API, with no key or login, and is marked as reaching the internet. It never downloads anything.
-- `share_load_order` is the only tool that uploads your files (`download_mod` only fetches from Nexus). MO2 asks you before every upload and shows the profile, the list's name, whether it is private or public, the files and how long the list is kept; this question can't be switched off. The tool sends only the backup's lists and INIs, it refuses files with personal paths, and your `lol_token` is used only in the request's `Authorization` header.
+- `share_load_order` is the only tool that uploads your files (`download_mod` only fetches from Nexus). MO2 asks you before every upload and shows the profile, the list's name, whether it is private or public, the files and how long the list is kept; this question can't be switched off. The tool sends only the backup's lists and INIs, it refuses files with personal paths, and your Load Order Library token is used only in the request's `Authorization` header.
 - `connection.json` and `tools.json` are machine-specific and must never be committed (see `.gitignore`).
 - A program that runs as you can read the token — the same trust boundary as MO2 itself. See [SECURITY.md](SECURITY.md).
 
