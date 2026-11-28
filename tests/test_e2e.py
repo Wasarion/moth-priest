@@ -1618,7 +1618,7 @@ def activity_pure():
     """The record behind the status light: no Qt, no MO2."""
     from mo2_mcp.activity import Activity, summarize_args, summarize_result
     a = Activity()
-    check("light: grey before any call", a.light() == ("grey", "Claude: not connected yet"))
+    check("light: grey before any call", a.light() == ("grey", "Moth Priest: no AI connected yet"))
     i = a.start("set_mods_enabled", {"names": ["A", "B", "C"], "enabled": True})
     col, txt = a.light(now=a.recent()[0].started + 2.5)  # 2.5, not 2: (started + 2) - started can round to 1.999...
     check("light: blue while a call runs, with its tool and seconds",
@@ -1629,18 +1629,18 @@ def activity_pure():
           a.light()[0] == "green" and c.backup == "2026-11-24 183000 set_mods_enabled" and "changed: 3" in c.result
           and c.ok is True and c.finished is not None and "_backup" not in c.result)
     a.finish(a.start("fomod", {}), False, "Unknown option 'X'")
-    check("light: red after a failed call, naming the tool", a.light() == ("red", "Claude: last call failed – fomod"))
+    check("light: red after a failed call, naming the tool", a.light() == ("red", "Moth Priest: last call failed – fomod"))
     check("light: amber while an install waits, over a failed call",
-          a.light(installing="FOMOD installer") == ("amber", "Claude: waiting for you – FOMOD installer"))
+          a.light(installing="FOMOD installer") == ("amber", "Moth Priest: waiting for you – FOMOD installer"))
     j = a.start("install_mod", {"archive": "x.7z"})
     check("light: amber beats a running call (the install question opens inside install_mod)",
           a.light(installing="install question")[0] == "amber")
     a.finish(j, False, "No")
-    check("light: blue while a program Claude started runs", a.light(running="xEdit") == ("blue", "Claude: running xEdit"))
+    check("light: blue while a program the AI started runs", a.light(running="xEdit") == ("blue", "Moth Priest: running xEdit"))
     a.finish(a.start("get_status", {}), True, {"profile": "Step"})
     check("light: green again after a call that works", a.light()[0] == "green")
     a.server_error = "port 52525 in use"
-    check("light: server off beats everything", a.light(installing="x") == ("red", "Claude: server off – port 52525 in use"))
+    check("light: server off beats everything", a.light(installing="x") == ("red", "Moth Priest: server off – port 52525 in use"))
     sa = summarize_args({"lol_token": "abc", "api_key": "x", "names": ["A", "B", "C", "D"]})
     check("args: token and key values hidden, lists cut", "abc" not in sa and "=x" not in sa and sa.count("***") == 2
           and "A" in sa and "+2" in sa)
@@ -1666,7 +1666,7 @@ def activity_pure():
     check("recent() gives copies", b.recent()[0].tool == "ping")
 
 def status_ui_tests():
-    """The light and the Claude tab, on MO2's thread (call through plug._invoker.invoke)."""
+    """The light and the Moth Priest tab, on MO2's thread (call through plug._invoker.invoke)."""
     from PyQt6.QtWidgets import QMainWindow, QStatusBar, QDockWidget, QLabel
     from PyQt6.QtCore import Qt
     from mo2_mcp.activity import Activity
@@ -1679,10 +1679,10 @@ def status_ui_tests():
     ui = StatusUi(w, a, lambda: ("", ""), "0.30.0", 52525)
     app.processEvents()  # Qt reports tabbed docks only after its event loop has run
     check("status ui: a light in the status bar, grey at first",
-          ui.light is not None and ui.light.objectName() == "mo2mcpStatusLight" and ui.light.text() == "Claude: not connected yet"
+          ui.light is not None and ui.light.objectName() == "mo2mcpStatusLight" and ui.light.text() == "Moth Priest: no AI connected yet"
           and w.statusBar().findChild(type(ui.light), "mo2mcpStatusLight") is ui.light)
-    check("status ui: the Claude tab sits with MO2's Log tab",
-          ui.dock.objectName() == "mo2mcpClaudeDock" and ui.dock.windowTitle() == "Claude"
+    check("status ui: the Moth Priest tab sits with MO2's Log tab",
+          ui.dock.objectName() == "mo2mcpActivityDock" and ui.dock.windowTitle() == "Moth Priest"
           and ui.dock in w.tabifiedDockWidgets(logdock))
     a.finish(a.start("fomod", {"select": ["X"]}), False, "boom")
     ui.update()
@@ -1699,7 +1699,7 @@ def status_ui_tests():
     r2 = ui.tree.topLevelItem(1)
     check("status ui: ...and is filled in when it finishes, still one row",
           ui.tree.topLevelItemCount() == 2 and any("✓" in r2.text(c) and "profile: Step" in r2.text(c) for c in range(ui.tree.columnCount()))
-          and ui.light.text() == "Claude: idle")
+          and ui.light.text() == "Moth Priest: idle")
     for _ in range(210): a.finish(a.start("ping", {}), True, "ok")
     ui.update()
     check("status ui: at most 200 rows", ui.tree.topLevelItemCount() == 200)
@@ -1708,7 +1708,7 @@ def status_ui_tests():
     check("status ui: waiting for an install is amber", "waiting for you – FOMOD installer" in (ui2.light.text() if ui2.light else ""))
     ui2.dock.close(); w.removeDockWidget(ui2.dock); w.statusBar().removeWidget(ui2.light)
     ui.light.click(); app.processEvents()
-    check("status ui: a click shows the Claude tab in front", not ui.dock.isHidden() and not ui.dock.visibleRegion().isEmpty())
+    check("status ui: a click shows the Moth Priest tab in front", not ui.dock.isHidden() and not ui.dock.visibleRegion().isEmpty())
     ui.light.click(); app.processEvents()
     check("status ui: a second click hides it", ui.dock.isHidden())
     a.server_error = "x" * 120; ui.update(); long_w_ = ui.light.minimumWidth()
@@ -1718,14 +1718,14 @@ def status_ui_tests():
     check("status ui: the light gets narrower again when its state changes", 0 < ui.light.minimumWidth() < long_w_)
     from mo2_mcp.statusui import _state as state_
     check("status ui: only the seconds changing keeps the same width (no jumping)",
-          state_("blue", "Claude: working – fomod (3 s)") == state_("blue", "Claude: working – fomod (12 s)")
-          and state_("blue", "Claude: working – fomod (3 s)") != state_("blue", "Claude: working – refresh (3 s)"))
+          state_("blue", "Moth Priest: working – fomod (3 s)") == state_("blue", "Moth Priest: working – fomod (12 s)")
+          and state_("blue", "Moth Priest: working – fomod (3 s)") != state_("blue", "Moth Priest: working – refresh (3 s)"))
     ui.timer.stop(); ui2.timer.stop(); w.close()
     w3 = QMainWindow(); w3.setStatusBar(QStatusBar())
     ld3 = QDockWidget("Log", w3); ld3.setObjectName("logDock"); w3.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, ld3)
     ld3.hide()
     u3 = StatusUi(w3, Activity(), lambda: ("", ""), "0.30.2", 52525)
-    check("status ui: with MO2's Log tab hidden, the Claude tab starts hidden too", u3.dock.isHidden())
+    check("status ui: with MO2's Log tab hidden, the Moth Priest tab starts hidden too", u3.dock.isHidden())
     u3.timer.stop()
     bare = QMainWindow()
     ub = StatusUi(bare, Activity(), lambda: ("", ""), "0.30.0", 52525)
@@ -2170,6 +2170,18 @@ def client():
         crash_patterns_pure()
         st,r = rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}})
         check("initialize", st==200 and r["result"]["protocolVersion"]=="2025-06-18")
+        check("the plugin calls itself Moth Priest: in MO2's plugin list, to the AI app, and in its description; no AI product is named as the only one",
+              plug.name() == "Moth Priest" and r["result"]["serverInfo"]["name"] == "moth-priest"
+              and "Claude" not in plug.description().replace("the Claude desktop app, for one", "") and "MCP" in plug.description()
+              and P.CONFIRM_TITLE == "Moth Priest – install mod?")
+        import glob as glob_
+        named_ = []
+        for f_ in sorted(glob_.glob(os.path.join(os.path.dirname(P.__file__), "*.py"))) + [os.path.join(os.path.dirname(P.__file__), "bridge.ps1")]:
+            for n_, line_ in enumerate(open(f_, encoding="utf-8").read().splitlines(), 1):
+                if "claude" in line_.lower() and "e.g. the Claude desktop app" not in line_ and "the Claude desktop app, for one" not in line_:
+                    named_.append(f"{os.path.basename(f_)}:{n_}")
+        print("lines naming Claude:", named_[:12])
+        check("no text in the plugin speaks of Claude as the AI (it may be named as one example of an AI app)", named_ == [])
         check("extra instructions appended", r["result"]["instructions"].endswith("Follow the Step guide."))
         check("instructions explain the automatic backups", "_backup" in r["result"]["instructions"]
               and "backups" in r["result"]["instructions"] and "MO2 closed" in r["result"]["instructions"])
@@ -2700,7 +2712,7 @@ def client():
             e,t = call("fomod", {"install_id": iid_, "select": ["Nope"]})
             check("fomod with an unknown option is refused, listing the options", e and "USSEP patch" in t)
             e,t = call("fomod", {"install_id": 999})
-            check("fomod with an unknown install_id is refused", e and "Not an install started by Claude" in t)
+            check("fomod with an unknown install_id is refused", e and "Not an install started by the AI" in t)
             e,t = call("fomod", {"install_id": iid_, "select": ["USSEP patch"], "action": "install"}); r_ = json.loads(t) if not e else {}
             check("fomod install finishes the install; MO2 saw exactly the chosen options",
                   not e and r_.get("installed") == "Fomod Mod" and r_.get("install_id") == iid_ and org.fomod_chosen == ["Option B", "USSEP patch"])

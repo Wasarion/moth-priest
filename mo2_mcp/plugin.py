@@ -1,4 +1,4 @@
-"""MO2 plugin: serves MO2's tools to Claude over MCP on 127.0.0.1 only."""
+"""MO2 plugin: serves MO2's tools to an AI app over MCP on 127.0.0.1 only."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from .tools_base import PLUGIN_NAME
 # MO2's log handler prints the raw message without %-formatting, so log with f-strings.
 log = logging.getLogger("mo2_mcp")
 
-VERSION = "0.50.1"
+VERSION = "0.51.0"
 HERE = Path(__file__).resolve().parent
 CONNECTION_FILE = HERE / "connection.json"   # port + token, read by bridge.ps1
 TOOLS_CACHE = HERE / "tools.json"            # tool list for the bridge while MO2 is closed
@@ -47,7 +47,7 @@ INSTRUCTIONS = """Controls the user's running Mod Organizer 2 instance.
 - After xEdit, DynDOLOD, Nemesis/Pandora etc. write output, refresh (wait_for_run does it for you)."""
 
 
-CONFIRM_TITLE = "Claude – install mod?"  # the Yes/No box install_mod shows
+CONFIRM_TITLE = "Moth Priest – install mod?"  # the Yes/No box install_mod shows
 DIALOG_CHECK_TIMEOUT = 60.0  # seconds to wait for MO2's thread before a change (it can be busy: profile switch, refresh)
 
 
@@ -74,7 +74,7 @@ class McpPlugin(mobase.IPlugin):
         self._invoker: MainThreadInvoker | None = None
         self._runs = RunTracker()
         self._tools: Mo2Tools | None = None
-        self._activity = Activity()  # every tool call, for the status light and the Claude tab
+        self._activity = Activity()  # every tool call, for the status light and the Moth Priest tab
         self._status: statusui.StatusUi | None = None
         self._menus: menusui.MenusUi | None = None
         self._hotkeys: menusui.HotkeysUi | None = None
@@ -87,7 +87,8 @@ class McpPlugin(mobase.IPlugin):
         return "Wasarion"
 
     def description(self) -> str:
-        return "Lets an MCP client (e.g. the Claude desktop app) control MO2 through a local bridge (127.0.0.1 only)."
+        return ("Lets an AI assistant that speaks MCP (the Claude desktop app, for one) see and use MO2 through a local "
+                "bridge (127.0.0.1 only).")
 
     def version(self) -> mobase.VersionInfo:
         return mobase.VersionInfo(VERSION)
@@ -110,7 +111,7 @@ class McpPlugin(mobase.IPlugin):
         try:
             self.start()
         except OSError as e:
-            log.error(f"Claude MCP: could not start server: {e}")
+            log.error(f"Moth Priest: could not start server: {e}")
             self._activity.server_error = _server_error(e, self._port())
         return True
 
@@ -120,7 +121,7 @@ class McpPlugin(mobase.IPlugin):
         try:
             self._status = statusui.StatusUi(window, self._activity, self._waits, VERSION, self._port())
         except Exception as e:  # noqa: BLE001 — the light is a nicety; the tools must keep working
-            log.error(f"Claude MCP: status light not shown: {e}")
+            log.error(f"Moth Priest: status light not shown: {e}")
         try:
             assert self._organizer is not None and self._invoker is not None
             beside = self._status.dock if self._status is not None else None
@@ -139,22 +140,22 @@ class McpPlugin(mobase.IPlugin):
             plugins.onRefreshed(stale)
             self._organizer.onProfileChanged(stale)
         except Exception as e:  # noqa: BLE001 — the tabs are a nicety too
-            log.error(f"Claude MCP: Menus/Hotkeys tabs not shown: {e}")
+            log.error(f"Moth Priest: Menus/Hotkeys tabs not shown: {e}")
 
     def _scan_menus(self) -> dict[str, Any]:
         """The Menus tab's check (worker thread): check_menus, not counted as a tool call."""
         if self._tools is None:
-            raise RuntimeError("the Claude MCP server isn't running (see MO2's log)")
+            raise RuntimeError("the Moth Priest server isn't running (see MO2's log)")
         return self._tools.check_menus({})
 
     def _scan_hotkeys(self) -> dict[str, Any]:
         """The Hotkeys tab's check (worker thread): check_hotkeys with the game's own keys."""
         if self._tools is None:
-            raise RuntimeError("the Claude MCP server isn't running (see MO2's log)")
+            raise RuntimeError("the Moth Priest server isn't running (see MO2's log)")
         return self._tools.check_hotkeys({"game_controls": True})
 
     def _waits(self) -> tuple[str, str]:
-        """For the light: (what waits for the user, what Claude has running). GUI thread."""
+        """For the light: (what waits for the user, what the AI has running). GUI thread."""
         busy = self._runs.active()
         running = busy[0].title if busy else ""
         title = dialogs.open_dialog()
@@ -170,7 +171,7 @@ class McpPlugin(mobase.IPlugin):
         return "", running or f"install of {os.path.basename(install.archive)}"  # extracting or copying files
 
     def _confirm_install(self, archive: str, name: str) -> bool:
-        text = f"Claude wants to install:\n\n{os.path.basename(archive)}"
+        text = f"The AI wants to install:\n\n{os.path.basename(archive)}"
         if name:
             text += f"\n\nas \"{name}\""
         answer = QMessageBox.question(
@@ -225,7 +226,7 @@ class McpPlugin(mobase.IPlugin):
         self._tools = tools
         extra = self._organizer.pluginSetting(self.name(), "extra_instructions")
         instructions = INSTRUCTIONS + (f"\n{extra.strip()}" if isinstance(extra, str) and extra.strip() else "")
-        return McpServer("mo2", VERSION, tools.tools(), instructions, self._execute, activity=self._activity)
+        return McpServer("moth-priest", VERSION, tools.tools(), instructions, self._execute, activity=self._activity)
 
     def _port(self) -> int:
         assert self._organizer is not None
@@ -241,7 +242,7 @@ class McpPlugin(mobase.IPlugin):
         threading.Thread(target=self._httpd.serve_forever, name="mo2-mcp", daemon=True).start()
         _write_json(CONNECTION_FILE, {"port": port, "token": token, "version": VERSION})
         _write_json(TOOLS_CACHE, server.tool_list())
-        log.info(f"Claude MCP server listening on 127.0.0.1:{port}")
+        log.info(f"Moth Priest server listening on 127.0.0.1:{port}")
 
     def stop(self) -> None:
         if self._httpd is not None:

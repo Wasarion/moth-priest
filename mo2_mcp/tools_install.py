@@ -139,7 +139,7 @@ class InstallTools(ToolsBase):
                                               "enabled": False,
                                               "note": "New mods are installed disabled; enable with set_mods_enabled."})
             except Exception as e:  # noqa: BLE001 - recorded, never left "running"
-                log.exception(f"Claude MCP: install {rec.id} failed")
+                log.exception(f"Moth Priest: install {rec.id} failed")
                 self.installs.finish(rec.id, error=f"{type(e).__name__}: {e}")
             finally:
                 pump.stop()
@@ -197,7 +197,7 @@ class InstallTools(ToolsBase):
     def fomod_step(self, args: dict[str, Any]) -> Any:
         rec = self.installs.get(int(args["install_id"]))
         if rec is None:
-            raise ToolError("Not an install started by Claude (unknown install_id). A FOMOD window the user opened "
+            raise ToolError("Not an install started by the AI (unknown install_id). A FOMOD window the user opened "
                             "is theirs to answer.")
         if not rec.running:
             return self._install_outcome(rec)
@@ -248,7 +248,7 @@ class InstallTools(ToolsBase):
         with self._dl_lock:
             dl_id = len(self._downloads) + 1
             self._downloads[dl_id] = (mod_id, file_id, since, folder)
-        log.info(f"Claude MCP: download {dl_id} started for Nexus mod {mod_id}, file {file_id}")
+        log.info(f"Moth Priest: download {dl_id} started for Nexus mod {mod_id}, file {file_id}")
         return {"mod_id": mod_id, "file_id": file_id} | self._download_result(dl_id, timeout)
 
     def nexus_files(self, args: dict[str, Any]) -> Any:

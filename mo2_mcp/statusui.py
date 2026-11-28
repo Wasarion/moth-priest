@@ -1,4 +1,4 @@
-"""The status light in MO2's status bar and the "Claude" tab next to MO2's Log tab.
+"""The status light in MO2's status bar and the "Moth Priest" tab next to MO2's Log tab.
 
 Built on MO2's GUI thread when its window is ready, and redrawn from the Activity record by a
 500 ms timer. Nothing here calls mobase, and tool calls never wait for anything here.
@@ -74,8 +74,8 @@ class StatusUi:
         self._icons: dict[str, QIcon] = {}
         self._failed_once = False
 
-        self.dock = QDockWidget("Claude", win)
-        self.dock.setObjectName("mo2mcpClaudeDock")
+        self.dock = QDockWidget("Moth Priest", win)
+        self.dock.setObjectName("mo2mcpActivityDock")
         self.tree = QTreeWidget(self.dock)
         self.tree.setColumnCount(len(COLUMNS))
         self.tree.setHeaderLabels(COLUMNS)
@@ -132,7 +132,7 @@ class StatusUi:
         except Exception as e:  # noqa: BLE001 — never let a drawing problem reach MO2
             if not self._failed_once:
                 self._failed_once = True
-                log.error(f"Claude MCP: status light not updated: {e}")
+                log.error(f"Moth Priest: status light not updated: {e}")
 
     def _update(self) -> None:
         try:
@@ -154,8 +154,8 @@ class StatusUi:
                 self._state_shown = state
                 self.light.setMinimumWidth(max(floor, self.light.sizeHint().width()))
             total = calls[-1].id if calls else 0
-            self.light.setToolTip(f"{text}\nClaude MCP {self.version} on 127.0.0.1:{self.port}\n"
-                                  f"{total} tool calls since MO2 started\nClick to show or hide the Claude tab")
+            self.light.setToolTip(f"{text}\nMoth Priest {self.version} on 127.0.0.1:{self.port}\n"
+                                  f"{total} tool calls since MO2 started\nClick to show or hide the Moth Priest tab")
         self._sync_rows(calls)
 
     def _sync_rows(self, calls: list[Call]) -> None:

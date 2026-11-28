@@ -48,17 +48,17 @@ A light in MO2's status bar (bottom right; View → Status bar if you've hidden 
 
 | Light | Means |
 |---|---|
-| <img src="docs/img/light-grey.svg" width="16" height="16" alt=""> grey | "not connected yet": the server is up, no tool call so far |
+| <img src="docs/img/light-grey.svg" width="16" height="16" alt=""> grey | "no AI connected yet": the server is up, no tool call so far |
 | <img src="docs/img/light-green.svg" width="16" height="16" alt=""> green | "idle" |
 | <img src="docs/img/light-blue.svg" width="16" height="16" alt=""> blue | "working – <tool> (n s)", or "running …" while a program the AI started runs or MO2 unpacks an install |
 | <img src="docs/img/light-amber.svg" width="16" height="16" alt=""> amber | "waiting for you": the install question, a FOMOD installer or another MO2 question during an install is open (shown even while a call runs) |
 | <img src="docs/img/light-red.svg" width="16" height="16" alt=""> red | "last call failed – <tool>" (until a call works again), or "server off" when the plugin couldn't start |
 
-Click it to show or hide the **Claude** tab next to MO2's Log tab: one line per tool call with the time, the tool, a short summary of what it was asked, ✓ or ✗ with the result or error, how long it took, and the backup it made. Refusals and bad arguments are listed too. The last 200 calls are kept, only while MO2 runs; token and key values are never shown. The light only shows status: to steer or stop the AI, tell it in chat.
+Click it to show or hide the **Moth Priest** tab next to MO2's Log tab: one line per tool call with the time, the tool, a short summary of what it was asked, ✓ or ✗ with the result or error, how long it took, and the backup it made. Refusals and bad arguments are listed too. The last 200 calls are kept, only while MO2 runs; token and key values are never shown. The light only shows status: to steer or stop the AI, tell it in chat.
 
 ### Menus tab
 
-A **Menus** tab sits in MO2's right-hand tab row, after Downloads (or, if that row isn't found, next to the Claude tab): every settings menu in your build (`check_menus`), grouped by how it keeps its settings:
+A **Menus** tab sits in MO2's right-hand tab row, after Downloads (or, if that row isn't found, next to the Moth Priest tab): every settings menu in your build (`check_menus`), grouped by how it keeps its settings:
 
 | Group | Means |
 |---|---|
@@ -200,7 +200,7 @@ For making your own mods and patches.
 Requirements: Windows, Mod Organizer 2 **2.5.x** (with its Python plugin support), an MCP client that can start a local (stdio) server.
 
 1. Download this repository and copy the `mo2_mcp` folder to `<MO2 install>\plugins\mo2_mcp`.
-2. Start MO2. The plugin appears as **Claude MCP Server** under *Settings → Plugins* and writes `connection.json` and `tools.json` next to itself.
+2. Start MO2. The plugin appears as **Moth Priest** under *Settings → Plugins* and writes `connection.json` and `tools.json` next to itself.
 3. Add the bridge to your MCP client. For the Claude desktop app, open its config (*Settings → Developer → Edit Config*; in some versions *Settings → Desktop app → Extensions*) and add inside `"mcpServers"`:
 
    ```json
@@ -227,7 +227,7 @@ The plugin itself needs nothing more. A few tools use a program you may already 
 | `decompile_papyrus`, `lint_papyrus` | [Papyrus Analyzer](https://www.nexusmods.com/skyrimspecialedition/mods/196862) (see the `papyrus_analyzer` setting) |
 | `download_mod` | Nexus Premium, logged in through MO2 |
 
-### Settings (MO2 → Settings → Plugins → Claude MCP Server)
+### Settings (MO2 → Settings → Plugins → Moth Priest)
 
 | Setting | Default | |
 |---|---|---|
@@ -264,7 +264,7 @@ Where the code is: `mo2_mcp/plugin.py` is the plugin MO2 loads, `mcp.py` the sma
 
 The test starts the real plugin and HTTP server against a fake organizer (`tests/mobase.py` is a tiny runtime stand-in for `mobase`) and exercises every tool over HTTP.
 
-Every tool has also run against a live MO2 2.5.2 with Skyrim SE 1.7.104; the results are in [issue #6](https://github.com/Wasarion/mo2-mcp/issues/6). `fomod` drove a 3-page FOMOD installer (AI Overhaul) live on 24 Nov 2026. The status light and the Claude tab were checked in the real MO2 window the same day (grey, blue while a call ran, a refused call in red). `compare_mods` compared Vanilla Script (micro)Optimizations with Ultimate Optimized Scripts Compilation on the live build (about 600 mods) in 5 s, and `list_skse_plugins`' game check matched what SKSE loaded (every DLL that loaded fits 1.7.104). `check_archives` checked all 183 archives (33 GB) of the build in about a second.
+Every tool has also run against a live MO2 2.5.2 with Skyrim SE 1.7.104; the results are in [issue #6](https://github.com/Wasarion/mo2-mcp/issues/6). `fomod` drove a 3-page FOMOD installer (AI Overhaul) live on 24 Nov 2026. The status light and the tab that lists the tool calls (then called "Claude", now "Moth Priest") were checked in the real MO2 window the same day (grey, blue while a call ran, a refused call in red). `compare_mods` compared Vanilla Script (micro)Optimizations with Ultimate Optimized Scripts Compilation on the live build (about 600 mods) in 5 s, and `list_skse_plugins`' game check matched what SKSE loaded (every DLL that loaded fits 1.7.104). `check_archives` checked all 183 archives (33 GB) of the build in about a second.
 
 What ran live, and what did not yet:
 

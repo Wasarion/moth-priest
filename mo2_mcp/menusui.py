@@ -1,6 +1,6 @@
 """The "Menus" and "Hotkeys" tabs: every settings menu in the build, grouped by how it keeps its settings
 (check_menus), and every hotkey with the keys that collide (check_hotkeys). It goes in MO2's right-hand tab row, after Downloads, where it gets the window's full height; if that
-row can't be found it is a panel next to the Claude tab instead.
+row can't be found it is a panel next to the Moth Priest tab instead.
 
 The list goes out of date when mods or plugins are added, removed or switched on or off; it is checked
 again a few seconds later if the tab is in view, otherwise as soon as it comes into view. The check runs
@@ -136,7 +136,7 @@ class CheckTab:
         self.win.addDockWidget(area, dock)
         if beside is not None:
             self.win.tabifyDockWidget(beside, dock)
-            beside.raise_()  # don't take the front tab from MO2's log or the Claude tab
+            beside.raise_()  # don't take the front tab from MO2's log or the Moth Priest tab
 
     def visible(self) -> bool:
         if self.tabs is not None and self.tabs.currentWidget() is not self.body:
@@ -154,7 +154,7 @@ class CheckTab:
             if self.visible():
                 self.timer.start()
         except Exception as e:  # noqa: BLE001 — never let the tab disturb MO2
-            log.error(f"Claude MCP: {self.TITLE} tab: {e}")
+            log.error(f"Moth Priest: {self.TITLE} tab: {e}")
 
     def _shown(self, visible: bool) -> None:
         if visible and self.stale and not self.running:
@@ -196,7 +196,7 @@ class CheckTab:
                 self.again = False
                 self.check()
         except Exception as e:  # noqa: BLE001
-            log.error(f"Claude MCP: {self.TITLE} tab not drawn: {e}")
+            log.error(f"Moth Priest: {self.TITLE} tab not drawn: {e}")
 
     def _status(self) -> None:
         if self.running:

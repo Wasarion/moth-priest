@@ -27,7 +27,7 @@ from .procs import RunTracker
 
 log = logging.getLogger("mo2_mcp")
 
-PLUGIN_NAME = "Claude MCP Server"  # plugin.py returns this as name(); settings are stored under it
+PLUGIN_NAME = "Moth Priest"  # plugin.py returns this as name(); settings are stored under it
 BACKUP_FOLDER = "mo2mcp_backups"
 MAX_WAIT = 600  # seconds one wait_for_run or wait_for_download call may block
 REFRESH_WAIT = 120  # seconds to wait for MO2 to finish a refresh

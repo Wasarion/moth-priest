@@ -1,4 +1,4 @@
-"""Track applications Claude started through MO2 (xEdit, LOOT, DynDOLOD, ...)."""
+"""Track applications the AI started through MO2 (xEdit, LOOT, DynDOLOD, ...)."""
 
 from __future__ import annotations
 

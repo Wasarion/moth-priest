@@ -1,4 +1,4 @@
-"""A record of the tool calls Claude makes, for the status light and the Claude tab in MO2.
+"""A record of the tool calls the AI makes, for the status light and the Moth Priest tab in MO2.
 
 Server threads write to it and MO2's GUI thread reads it, so everything goes through one lock.
 No Qt and no mobase here.
@@ -113,19 +113,19 @@ class Activity:
     def light(self, installing: str = "", running: str = "", now: float | None = None) -> tuple[str, str]:
         """The light's colour and text. First match wins: server off, waiting for you, working, running, failed, idle, grey."""
         if self.server_error:
-            return "red", f"Claude: server off – {self.server_error}"
+            return "red", f"Moth Priest: server off – {self.server_error}"
         if installing:  # before "working": the install question opens inside the install_mod call
-            return "amber", f"Claude: waiting for you – {installing}"
+            return "amber", f"Moth Priest: waiting for you – {installing}"
         calls = self.recent()
         busy = [c for c in calls if c.finished is None]
         if busy:
             seconds = int((time.monotonic() if now is None else now) - busy[-1].started)
-            return "blue", f"Claude: working – {busy[-1].tool} ({seconds} s)"
+            return "blue", f"Moth Priest: working – {busy[-1].tool} ({seconds} s)"
         if running:
-            return "blue", f"Claude: running {running}"
+            return "blue", f"Moth Priest: running {running}"
         if calls:
             last = max(calls, key=lambda c: c.finished or 0.0)  # the one that finished last
             if last.ok is False:
-                return "red", f"Claude: last call failed – {last.tool}"
-            return "green", "Claude: idle"
-        return "grey", "Claude: not connected yet"
+                return "red", f"Moth Priest: last call failed – {last.tool}"
+            return "green", "Moth Priest: idle"
+        return "grey", "Moth Priest: no AI connected yet"

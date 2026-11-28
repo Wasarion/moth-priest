@@ -48,7 +48,7 @@ function Reply-Offline([string]$line, [string]$why) {
             return '{"jsonrpc":"2.0","id":' + $id + ',"result":{"tools":' + $tools + '}}'
         }
         'tools/call' {
-            $text = ConvertTo-Json -InputObject "MO2 is not reachable ($why). Start Mod Organizer 2 (with the Claude MCP Server plugin enabled) and try again." -Compress
+            $text = ConvertTo-Json -InputObject "MO2 is not reachable ($why). Start Mod Organizer 2 (with the Moth Priest plugin enabled) and try again." -Compress
             return '{"jsonrpc":"2.0","id":' + $id + ',"result":{"content":[{"type":"text","text":' + $text + '}],"isError":true}}'
         }
         default {

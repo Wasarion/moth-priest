@@ -1,6 +1,6 @@
 """Nexus Mods' public GraphQL API (v2): a mod's details and its files, without an API key.
 
-Used by the nexus_files tool, so Claude can find the file_id that download_mod needs. Nothing here reads, sends
+Used by the nexus_files tool, so the AI can find the file_id that download_mod needs. Nothing here reads, sends
 or stores a Nexus API key: the queries below only ask for public data, which the API gives without signing in.
 """
 

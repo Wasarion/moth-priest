@@ -36,7 +36,7 @@ def _papyrus_analyzer(setting: str, app_dir: str) -> str:
         raise ToolError(f"Papyrus Analyzer was not found at {path}. The user downloads it from "
                         f"{papyrus.ANALYZER_PAGE} and puts {papyrus.ANALYZER} in a folder '{papyrus.ANALYZER_FOLDER}' "
                         "beside MO2's program folder, or sets its full path in MO2: Settings > Plugins > "
-                        "Claude MCP Server > papyrus_analyzer. Nothing was done.")
+                        "Moth Priest > papyrus_analyzer. Nothing was done.")
     return path
 
 

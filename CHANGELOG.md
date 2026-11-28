@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.51.0
+
+- **The plugin is now called Moth Priest inside MO2**, and it no longer speaks of one AI product. Any AI app that speaks MCP can use it; the Claude desktop app is named only as an example.
+  - In *Settings → Plugins* it is listed as **Moth Priest** (was "Claude MCP Server").
+  - The tab next to MO2's Log tab is **Moth Priest** (was "Claude"), and the status light says "Moth Priest: idle", "Moth Priest: working – …" and so on. Before any AI has connected it says "no AI connected yet".
+  - The install question reads "Moth Priest – install mod?" and "The AI wants to install: …".
+  - To the AI app the server gives its name as `moth-priest` (was `mo2`). The name you chose in your app's config (`"mo2"` in the README's example) is yours and does not change.
+  - Messages in MO2's log start with "Moth Priest:".
+- **Your settings start empty once.** MO2 keeps a plugin's settings under the plugin's name, so after this update `port`, `extra_instructions`, `papyrus_analyzer` and `lol_token` are back at their defaults. Enter them again under *Settings → Plugins → Moth Priest*. The old values stay in MO2's settings file under the old name.
+- The folder is still `mo2_mcp` and the bridge is still `bridge.ps1`, so the config of your AI app needs no change.
+
 ## 0.50.1
 
 - `get_status` says when the plugin runs on a setup it was never tested on. The plugin has only run on Skyrim Special Edition 1.7.104 with Mod Organizer 2.5.2; on another game, game version (a downgraded 1.5.97 or 1.6.1170, say) or MO2 version, the answer gets an `untested` note naming what differs, so the AI can tell you once. On the tested versions nothing changes.

@@ -69,7 +69,7 @@ class BackupTools(ChecksTools):
         except OSError as e:
             raise ToolError(f"Could not back up the profile before {tool}, so nothing was changed: {e}") from e
         if created:
-            log.info(f"Claude MCP: backed up profile {pname} before {tool} -> {name}")
+            log.info(f"Moth Priest: backed up profile {pname} before {tool} -> {name}")
         return name
 
     def backups(self, args: dict[str, Any]) -> Any:
@@ -109,13 +109,13 @@ class BackupTools(ChecksTools):
         slug = str(args.get("update") or "").strip()
         if slug and not token:
             raise ToolError("Updating a list needs your Load Order Library token: put it in MO2 under Settings > Plugins > "
-                            "Claude MCP > lol_token. Without a token only new anonymous lists can be made.")
+                            "Moth Priest > lol_token. Without a token only new anonymous lists can be made.")
         expires = str(args.get("expires") or ("perm" if token else "24h"))
         if expires not in lol.EXPIRES:
             raise ToolError(f"expires must be one of {', '.join(lol.EXPIRES)}")
         if expires == "perm" and not token:
             raise ToolError("An anonymous list can't be deleted or changed later, so it can't be permanent. Use 3h, 24h, 3d "
-                            "or 1w, or put your Load Order Library token in MO2 (Settings > Plugins > Claude MCP Server > "
+                            "or 1w, or put your Load Order Library token in MO2 (Settings > Plugins > Moth Priest > "
                             "lol_token) to own the list.")
         # The list's name and description are checked as they will be sent, before any backup is made.
         user, computer = os.environ.get("USERNAME", ""), os.environ.get("COMPUTERNAME", "")
@@ -149,7 +149,7 @@ class BackupTools(ChecksTools):
             data = lol.send(fields, files, token=token, slug=slug)
         except lol.LolError as e:
             raise ToolError(str(e)) from None
-        log.info(f"Claude MCP: shared backup {name} on Load Order Library as {data['slug']}"
+        log.info(f"Moth Priest: shared backup {name} on Load Order Library as {data['slug']}"
                  f" ({'updated' if slug else 'created'}, {'anonymous' if not token else 'with token'})")
         out: dict[str, Any] = {"page": lol.SITE + data["slug"], "slug": data["slug"], "api": f"{lol.API}/lists/{data['slug']}",
                                "private": data.get("private", private), "expires": data.get("expires"),
@@ -157,7 +157,7 @@ class BackupTools(ChecksTools):
                                "anonymous": not token, "created": not slug, "updated": bool(slug)}
         if not token:
             out["note"] = ("Anonymous list: it can't be changed or deleted, only expires. Put your Load Order Library token in "
-                           "MO2 (Settings > Plugins > Claude MCP Server > lol_token) to own your lists.")
+                           "MO2 (Settings > Plugins > Moth Priest > lol_token) to own your lists.")
         return out
 
     def snapshot(self, args: dict[str, Any]) -> Any:
