@@ -46,20 +46,19 @@ def _installed_file_ids(mod_path: str) -> list[int]:
 
 
 META_READ = 64 * 1024  # bytes of a download's .meta that are read for the install question
+NAMES_TIMEOUT = 6.0     # seconds Nexus gets to name a mod and a file for the download question
 
 
-def install_text(archive: str, name: str, downloads: str) -> str:
-    """What the install question tells the user: the file, whether it lies in MO2's downloads folder (a file from
-    anywhere else is shown with its whole folder), what its .meta says of Nexus, and the name the mod gets. The
-    file name alone would let a file from anywhere pass for a download the user knows. The .meta is believed only
-    for a file in the downloads folder, where MO2 wrote it; anywhere else it could come with the file."""
+def install_ask(title: str, archive: str, name: str, downloads: str) -> Ask:
+    """The install question: the file, whether it lies in MO2's downloads folder (a file from anywhere else is
+    shown with its whole folder), what its .meta says of Nexus, and the name the mod gets. The file name alone
+    would let a file from anywhere pass for a download the user knows. The .meta is believed only for a file in
+    the downloads folder, where MO2 wrote it; anywhere else it could come with the file."""
     real = os.path.realpath(archive)
     here = os.path.dirname(os.path.normcase(real)) == os.path.normcase(os.path.realpath(downloads))
-    lines = ["The AI wants to install:", "", shown(os.path.basename(real))]
-    if here:
-        lines.append("in MO2's downloads folder")
-    else:
-        lines += ["NOT in MO2's downloads folder, but in:", shown(os.path.dirname(real), 300)]
+    rows = [("Archive", shown(os.path.basename(real))),
+            ("Where it lies", "in MO2's downloads folder" if here
+             else f"NOT in MO2's downloads folder, but in: {shown(os.path.dirname(real), 300)}")]
     keys: dict[str, str] = {}
     if here:
         try:
@@ -68,19 +67,19 @@ def install_text(archive: str, name: str, downloads: str) -> str:
         except OSError:
             pass
     if keys.get("modID", "0") not in ("", "0"):
-        about = f"Nexus: mod {shown(keys['modID'], 20)}"
+        about = f"mod {shown(keys['modID'], 20)}"
         if keys.get("modName"):
             about += f" ({shown(keys['modName'], 80)})"
         if keys.get("fileID", "0") not in ("", "0"):
             about += f", file {shown(keys['fileID'], 20)}"
         if keys.get("version"):
             about += f", version {shown(keys['version'], 30)}"
-        lines.append(about)
+        rows.append(("From Nexus", about))
     else:
-        lines.append("No Nexus information with this file.")
+        rows.append(("From Nexus", "No Nexus information with this file."))
     if name:
-        lines += ["", f"as \"{shown(name, 120)}\""]
-    return "\n".join(lines)
+        rows.append(("Installed", f"as \"{shown(name, 120)}\""))
+    return Ask(title, "Install this mod?", "The AI asks to install an archive.", rows)
 
 
 class InstallTools(ToolsBase):
@@ -275,26 +274,56 @@ class InstallTools(ToolsBase):
             raise ToolError("mod_id and file_id must be positive Nexus ids (from the mod page's Files tab).")
         return mod_id, file_id
 
-    def ask_download_mod(self, args: dict[str, Any]) -> Ask | None:
-        """The question before a download. Only the numbers are certain here, so they and the page's address are
-        what the user is shown: a name would be the AI's word for it."""
-        mod_id, file_id = self._nexus_ids(args)
-        if not self._on("ask_before_downloads", True) or self._downloads_trusted:
-            return None
-        game = self.org.managedGame().gameNexusName()
+    def _nexus_names(self, domain: str, mod_id: int, file_id: int) -> tuple[str, str]:
+        """What Nexus itself calls this mod and this file (public data, no key), for the download question. Any
+        trouble gives empty texts: the question is then asked with the numbers alone."""
+        from .plugin import VERSION
+        try:
+            game = self._nexus_games.get(domain)
+            if game is None:
+                game = self._nexus_games[domain] = nexus.game_id(domain, VERSION, NAMES_TIMEOUT)
+            node, files = nexus.lookup(game, mod_id, VERSION, NAMES_TIMEOUT)
+        except (nexus.NexusError, OSError, ValueError):
+            return "", ""
+        mod = str((node or {}).get("name") or "")
+        for f in files:
+            if str(f.get("fileId")) == str(file_id):
+                size = nexus.size_mb(f.get("sizeInBytes"))
+                parts = [str(f.get("name") or ""), f"version {f.get('version')}" if f.get("version") else "",
+                         f"{size} MB" if size is not None else ""]
+                return mod, ", ".join(p for p in parts if p)
+        return mod, ""
+
+    def _ask_download(self, mod_id: int, file_id: int) -> None:
+        """The question before a download (from the tool's own thread: it asks Nexus for the names first). The
+        numbers and the page's address are what is certain; the names beside them are Nexus's own, never the AI's
+        word for the file."""
+        def facts() -> tuple[bool, str]:
+            asks = self._on("ask_before_downloads", True) and not self._downloads_trusted
+            return asks, self.org.managedGame().gameNexusName()
+        asks, game = self.invoke(facts, 60)
+        if not asks:
+            return
+        mod, file = self._nexus_names(game, mod_id, file_id)
 
         def remember() -> None:
             self._downloads_trusted = True
-        return Ask(f"{PLUGIN_NAME} – download from Nexus?",
-                   "The AI wants to download a file from Nexus Mods into MO2's downloads folder:\n\n"
-                   f"mod {mod_id}, file {file_id}\nhttps://www.nexusmods.com/{game}/mods/{mod_id}?tab=files\n\n"
-                   "Nothing is installed by this.",
-                   "Yes, and don't ask again for downloads until MO2 restarts", remember)
+        rows = [("Mod", f"{shown(mod, 100)} (mod {mod_id})" if mod else f"mod {mod_id}"),
+                ("File", f"{shown(file, 160)} (file {file_id})" if file else f"file {file_id}"),
+                ("Page", f"https://www.nexusmods.com/{game}/mods/{mod_id}?tab=files")]
+        note = "Nothing is installed by this."
+        if not mod or not file:
+            note = ("Nexus could not be asked for the names, or has no such mod or file: only the numbers are shown. "
+                    + note)
+        self.ask_user(Ask(f"{PLUGIN_NAME} – download from Nexus?", "Download from Nexus?",
+                          "The AI asks to download a file into MO2's downloads folder.", rows, note,
+                          again="Don't ask again for downloads until MO2 restarts", remember=remember))
 
     def download_mod(self, args: dict[str, Any]) -> Any:
         """Start a Nexus download through MO2. MO2 uses its own Nexus login; this plugin never sees the API key."""
         mod_id, file_id = self._nexus_ids(args)
         timeout = min(float(args.get("wait_seconds", 300)), MAX_WAIT)
+        self._ask_download(mod_id, file_id)
 
         since = time.time() - 2  # small margin for file-system timestamp rounding
 

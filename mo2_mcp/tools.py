@@ -406,8 +406,7 @@ class Mo2Tools(LookTools, FilesTools, BackupTools, ChecksTools, LogsTools, Chang
                  "chat. Get mod_id and file_id with nexus_files. Waits up to wait_seconds (default 300) and returns the "
                  "archive name for install_mod.",
                  {"mod_id": {"type": "integer"}, "file_id": {"type": "integer"}, "wait_seconds": {"type": "integer"}},
-                 self.download_mod, ["mod_id", "file_id"], writes=True, main_thread=False, timeout=MAX_WAIT + 70,
-                 ask=self.ask_download_mod),
+                 self.download_mod, ["mod_id", "file_id"], writes=True, main_thread=False, timeout=MAX_WAIT + 70 + 320),
             Tool("wait_for_download", f"Wait (max {MAX_WAIT} s per call) for a download started with download_mod to finish.",
                  {"download_id": {"type": "integer"}, "timeout_seconds": {"type": "integer"}},
                  self.wait_for_download, ["download_id"], main_thread=False, timeout=MAX_WAIT + 70),

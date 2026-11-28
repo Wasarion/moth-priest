@@ -93,9 +93,9 @@ def post(query: str, variables: dict[str, Any], version: str, timeout: float = 2
     return data if isinstance(data, dict) else {}
 
 
-def game_id(domain: str, version: str) -> int:
+def game_id(domain: str, version: str, timeout: float = 20) -> int:
     """Nexus's number for a game, from its domain name (e.g. skyrimspecialedition → 1704)."""
-    game = post(GAME_QUERY, {"domain": domain}, version).get("game")
+    game = post(GAME_QUERY, {"domain": domain}, version, timeout).get("game")
     raw = game.get("id") if isinstance(game, dict) else None   # a GraphQL ID: a number or its text
     if isinstance(raw, int) and not isinstance(raw, bool):
         return raw
@@ -104,16 +104,18 @@ def game_id(domain: str, version: str) -> int:
     raise NexusError(f"Nexus doesn't know the game {domain!r}")
 
 
-def lookup(game: int, mod_id: int, version: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+def lookup(game: int, mod_id: int, version: str,
+           timeout: float = 20) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
     """The mod's details (None if Nexus has no such mod) and all its files, in one request."""
-    data = post(LOOKUP_QUERY, {"game": game, "mod": mod_id, "gameId": str(game), "modId": str(mod_id)}, version)
+    data = post(LOOKUP_QUERY, {"game": game, "mod": mod_id, "gameId": str(game), "modId": str(mod_id)}, version,
+                timeout)
     nodes = (data.get("legacyMods") or {}).get("nodes") or []
     node = nodes[0] if nodes and isinstance(nodes[0], dict) else None
     files = [f for f in (data.get("modFiles") or []) if isinstance(f, dict)]
     return node, files
 
 
-def _size_mb(raw: Any) -> float | None:
+def size_mb(raw: Any) -> float | None:
     try:
         return round(int(raw) / 1048576, 2)
     except (TypeError, ValueError):
@@ -135,7 +137,7 @@ def _cut(text: Any) -> str | None:
 
 def _file(f: dict[str, Any]) -> dict[str, Any]:
     return {"file_id": f.get("fileId"), "name": f.get("name"), "version": f.get("version"),
-            "category": f.get("category"), "size_mb": _size_mb(f.get("sizeInBytes")),
+            "category": f.get("category"), "size_mb": size_mb(f.get("sizeInBytes")),
             "uploaded": _date(f.get("date")), "description": _cut(f.get("description"))}
 
 

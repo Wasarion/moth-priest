@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.54.0
+
+The questions MO2 asks you have a window of their own.
+
+- **One layout for every question** (install, download, upload, program, replacing files, compiling into a downloaded mod): the moth, a headline that says what is asked ("Start xEdit?"), one line of who asks, the details as a list, and Yes / No with No as the default. Before, they were plain Windows message boxes with all the text in one block.
+- **"Don't ask again" is a tick box** above the buttons, not a long third button. It counts only together with Yes.
+- **The download question names the mod and the file** as Nexus itself calls them, with the file's version and size, beside the numbers. Before, it showed only "mod 12604, file 35407". The names come from Nexus's public data (the same lookup `nexus_files` uses, no key, at most 6 seconds); if Nexus can't be asked, the question is still shown with the numbers and says so.
+- Everything in the window is still plain text, and text from the AI or from a file still has its line breaks made visible. A long path now wraps instead of making the window very wide.
+- Enter never says yes: No has the focus, and Esc or closing the window is a no.
+- The window uses MO2's own colours, so it fits a light and a dark theme.
+
 ## 0.53.1
 
 Small things found when looking at the plugin in MO2.

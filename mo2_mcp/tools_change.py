@@ -233,13 +233,16 @@ class ChangeTools(ToolsBase):
                 "Pass replace_files=true to replace them, or use a new mod name. Nothing was moved.")
         if clashes:
             # replace_files destroys files in a mod, and the AI sets it by itself: the user decides
-            some = "\n".join(f"  {shown(f, 120)}" for f in clashes[:8])
-            more = f"\n  … and {len(clashes) - 8} more" if len(clashes) > 8 else ""
-            self.ask_user(Ask(f"{PLUGIN_NAME} – replace files in a mod?",
-                              f"The AI wants to move files from Overwrite into the mod\n\n{shown(target)}\n\n"
-                              f"{len(clashes)} file{'' if len(clashes) == 1 else 's'} already in that mod would be "
-                              f"replaced by the one{'' if len(clashes) == 1 else 's'} from Overwrite. The replaced "
-                              f"files are lost:\n{some}{more}"))
+            some = [shown(f, 120) for f in clashes[:8]]
+            if len(clashes) > 8:
+                some.append(f"… and {len(clashes) - 8} more")
+            many = "" if len(clashes) == 1 else "s"
+            self.ask_user(Ask(f"{PLUGIN_NAME} – replace files in a mod?", "Replace files in this mod?",
+                              "The AI asks to move files from Overwrite into a mod that already has some of them.",
+                              [("Mod", shown(target)),
+                               ("Would be replaced", f"{len(clashes)} file{many} already in that mod"),
+                               ("File" + many, "\n".join(some))],
+                              note=f"The replaced file{many} in the mod {'is' if len(clashes) == 1 else 'are'} lost."))
 
         if not into:
             def create() -> str:
@@ -330,19 +333,21 @@ class ChangeTools(ToolsBase):
             return None
         if not from_ai and not self._on("ask_before_programs", True):
             return None
-        lines = ["The AI wants to start this program from MO2's list:", "", shown(title), shown(binary), ""]
+        rows = [("Program", shown(title)), ("File", shown(binary))]
         if exe_args:
-            lines.append("Arguments chosen by the AI (not the ones set in MO2):" if from_ai else "Arguments:")
-            lines += [f'  "{shown(a, 120)}"' for a in exe_args[:ARGS_SHOWN]]
+            listed = [f'"{shown(a, 120)}"' for a in exe_args[:ARGS_SHOWN]]  # one argument per line
             if len(exe_args) > ARGS_SHOWN:
-                lines.append(f"  … and {len(exe_args) - ARGS_SHOWN} more arguments")
+                listed.append(f"… and {len(exe_args) - ARGS_SHOWN} more arguments")
+            rows.append(("Arguments chosen by the AI (not the ones set in MO2)" if from_ai else "Arguments",
+                         "\n".join(listed)))
         else:
-            lines.append(f"Arguments: the ones set in MO2 ({shown(entry['arguments']) or 'none'})")
+            rows.append(("Arguments", f"the ones set in MO2 ({shown(entry['arguments']) or 'none'})"))
         if cwd:
-            lines.append(f'Working folder chosen by the AI: "{shown(cwd)}"')
-        return Ask(f"{PLUGIN_NAME} – start a program?", "\n".join(lines),
-                   "Yes, and don't ask again for this exact command until MO2 restarts",
-                   lambda: self._trusted_programs.add(command))
+            rows.append(("Working folder chosen by the AI", f'"{shown(cwd)}"'))
+        return Ask(f"{PLUGIN_NAME} – start a program?", f"Start {shown(title, 60)}?",
+                   "The AI asks to start a program from MO2's list.", rows,
+                   again="Don't ask again for this exact command until MO2 restarts",
+                   remember=lambda: self._trusted_programs.add(command))
 
     def ask_run_executable(self, args: dict[str, Any]) -> Ask | None:
         exe_args, cwd = [str(a) for a in args.get("args", [])], str(args.get("cwd", ""))

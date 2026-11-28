@@ -61,13 +61,27 @@ def shown(value: object, limit: int = 200) -> str:
 
 @dataclass
 class Ask:
-    """A question MO2 puts to the user before a tool runs (plugin.py shows it). `again` is the text of a third
-    button, "Yes, and don't ask again ...", or "" when the question must be asked every time; `remember` is
-    called when the user presses it."""
+    """A question MO2 puts to the user before a tool acts (questionui.py shows it).
+    title: the window's title. headline: what is asked, in a few words ("Start xEdit?"). intro: one line saying
+    who asks what. rows: the details as (name, value) pairs; a value that comes from the AI or from a file goes
+    through shown() first. note: a closing line. again: the text of a tick box "Don't ask again ...", or "" when
+    the question must be asked every time; `remember` is called when the user says yes with the box ticked."""
     title: str
-    text: str
+    headline: str
+    intro: str = ""
+    rows: list[tuple[str, str]] = field(default_factory=list)
+    note: str = ""
     again: str = ""
     remember: Callable[[], None] | None = None
+
+    @property
+    def text(self) -> str:
+        """The whole question as plain text."""
+        lines = [self.headline] + ([self.intro] if self.intro else []) + [""]
+        lines += [f"{name}: {value}" for name, value in self.rows]
+        if self.note:
+            lines += ["", self.note]
+        return "\n".join(lines)
 
 
 @dataclass

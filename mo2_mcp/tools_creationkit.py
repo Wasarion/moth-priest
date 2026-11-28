@@ -16,7 +16,7 @@ import mobase
 from PyQt6.QtCore import QCoreApplication, QSettings
 
 from . import bsa, cksession, cksettings, facegen, outputs, papyrus, pex, seq, toollogs, vfs
-from .mcp import Ask, ToolError
+from .mcp import Ask, ToolError, shown
 from .tools_base import BACKUP_FOLDER, MAX_WAIT, PLUGIN_NAME, ToolsBase, _child_dir, _flag, log
 
 DECOMPILED_LEFT_OUT = ("Files made by decompile_papyrus are there to compile against: compiled, their .pex could "
@@ -267,9 +267,9 @@ class CreationKitTools(ToolsBase):
         mod = self.org.modList().getMod(name)
         if not (mod.nexusId() > 0 or bool(mod.installationFile())):
             return None
-        return Ask(f"{PLUGIN_NAME} – compile into a downloaded mod?",
-                   f"The AI wants to compile scripts into a mod that was installed from a download:\n\n{name}\n\n"
-                   "The compiled scripts of that mod are replaced by the new ones.")
+        return Ask(f"{PLUGIN_NAME} – compile into a downloaded mod?", "Compile into a downloaded mod?",
+                   "The AI asks to compile scripts into a mod that was installed from a download.",
+                   [("Mod", shown(name))], note="The compiled scripts of that mod are replaced by the new ones.")
 
     def compile_papyrus(self, args: dict[str, Any]) -> Any:
         def facts() -> tuple[str, str, bool, str, vfs.VfsInput]:

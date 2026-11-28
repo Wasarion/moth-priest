@@ -17,22 +17,22 @@ from pathlib import Path
 from typing import Any
 
 import mobase
-from PyQt6.QtCore import QCoreApplication, Qt
-from PyQt6.QtWidgets import QMainWindow, QMessageBox
+from PyQt6.QtCore import QCoreApplication
+from PyQt6.QtWidgets import QMainWindow
 
 from .activity import Activity
 from .invoker import MainThreadInvoker
-from . import dialogs, fomod, menusui, statusui
+from . import dialogs, fomod, menusui, questionui, statusui
 from .mcp import Ask, Declined, McpServer, Tool, ToolError
 from .procs import RunTracker
 from .tools import Mo2Tools
 from .tools_base import PLUGIN_NAME
-from .tools_install import install_text
+from .tools_install import install_ask
 
 # MO2's log handler prints the raw message without %-formatting, so log with f-strings.
 log = logging.getLogger("mo2_mcp")
 
-VERSION = "0.53.1"
+VERSION = "0.54.0"
 HERE = Path(__file__).resolve().parent
 CONNECTION_FILE = HERE / "connection.json"   # the port and where the token file is, read by bridge.ps1
 TOOLS_CACHE = HERE / "tools.json"            # tool list for the bridge while MO2 is closed
@@ -92,7 +92,7 @@ class McpPlugin(mobase.IPlugin):
         self._status: statusui.StatusUi | None = None
         self._menus: menusui.MenusUi | None = None
         self._hotkeys: menusui.HotkeysUi | None = None
-        self._open_question: QMessageBox | None = None  # the question window that is up now, if any
+        self._open_question: questionui.QuestionDialog | None = None  # the question window that is up now, if any
 
     # -- IPlugin -----------------------------------------------------------------
     def name(self) -> str:
@@ -194,41 +194,21 @@ class McpPlugin(mobase.IPlugin):
             return f"\"{title}\" window", running
         return "", running or f"install of {os.path.basename(install.archive)}"  # extracting or copying files
 
-    def _box(self, title: str, text: str) -> QMessageBox:
-        """A question window: plain text only (text from the AI or from a file is never rendered as rich text)."""
-        box = QMessageBox(self._main_window)
-        box.setIcon(QMessageBox.Icon.Question)
-        box.setWindowTitle(title)
-        box.setTextFormat(Qt.TextFormat.PlainText)
-        box.setText(text)
-        return box
-
     def _confirm_install(self, archive: str, name: str) -> bool:
+        """The install question (GUI thread). True on a yes."""
         assert self._organizer is not None
-        box = self._box(CONFIRM_TITLE, install_text(archive, name, self._organizer.downloadsPath()))
-        yes = box.addButton("Yes", QMessageBox.ButtonRole.YesRole)
-        no = box.addButton("No", QMessageBox.ButtonRole.NoRole)
-        box.setDefaultButton(no)
-        box.setEscapeButton(no)
-        box.exec()
-        return box.clickedButton() is yes
+        return self._question(install_ask(CONFIRM_TITLE, archive, name, self._organizer.downloadsPath())) == "yes"
 
-    def _question(self, title: str, text: str, again: str) -> str:
+    def _question(self, question: Ask) -> str:
         """Ask the user in MO2 (GUI thread): "yes", "again" (yes, and don't ask again) or "no". No is the default,
         and closing the window is a no."""
-        box = self._box(title, text)
-        yes = box.addButton("Yes", QMessageBox.ButtonRole.YesRole)
-        always = box.addButton(again, QMessageBox.ButtonRole.AcceptRole) if again else None
-        no = box.addButton("No", QMessageBox.ButtonRole.NoRole)
-        box.setDefaultButton(no)
-        box.setEscapeButton(no)
+        box = questionui.QuestionDialog(self._main_window, question)
         self._open_question = box
         try:
             box.exec()
         finally:
             self._open_question = None
-        clicked = box.clickedButton()
-        return "yes" if clicked is yes else "again" if always is not None and clicked is always else "no"
+        return box.answer()
 
     def _close_question(self) -> None:
         """Close a question nobody answered in time (GUI thread), so it can't be answered after its call failed."""
@@ -243,7 +223,7 @@ class McpPlugin(mobase.IPlugin):
 
         def ask() -> str:  # one job on MO2's thread: no window can open between the check and the question
             _refuse_if_dialog(dialogs.open_dialog())
-            return self._question(question.title, question.text, question.again)
+            return self._question(question)
         try:
             answer = self._invoker.invoke(ask, QUESTION_WAIT)
         except TimeoutError:

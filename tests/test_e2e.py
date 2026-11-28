@@ -217,7 +217,11 @@ notif.triggered.connect(open_problems)
 plug._confirm_install = lambda a,n: False  # simulate "No" in the dialog
 # the questions MO2 asks before a download, an upload or a program: recorded, answered "yes" unless a test says otherwise
 asked_q = []; answer_q = {"next": "yes"}
-plug._question = lambda title, text, again: (asked_q.append((title, text, again)), answer_q["next"])[1]
+plug._question = lambda q: (asked_q.append((q.title, q.text, q.again)), answer_q["next"])[1]
+# Nexus is never asked for real in these tests: the download question gets its names from this stand-in
+from mo2_mcp import tools_install as TIQ_
+nexus_names_ = {"ok": True}; real_nexus_names_ = TIQ_.InstallTools._nexus_names
+TIQ_.InstallTools._nexus_names = lambda self, domain, mod_id, file_id: (("Fake Mod <b>bold</b>", "Main File, version 1.2, 3.0 MB") if nexus_names_["ok"] else ("", ""))
 # rebuild server so the patched confirm is used
 plug.stop(); plug.start()
 conn = P.connection()   # the port and the token, as the bridge finds them
@@ -2548,52 +2552,61 @@ def client():
             plug._invoker.invoke(lambda: (cq2_.close(), cq2_.deleteLater()))
         check("status light: amber too while one of the plugin's other questions is open (a download, an upload, a program)",
               wq2_ == ("your answer in MO2", ""))
-        from PyQt6.QtWidgets import QMessageBox as QMB_, QApplication as QApp_
-        def answer_box_(label):
-            def press():
-                for w in QApp_.topLevelWidgets():
-                    if isinstance(w, QMB_) and w.isVisible():
-                        seen_box_.append((w.windowTitle(), w.text(), [b.text() for b in w.buttons()], w.defaultButton().text()))
-                        if label == "close": w.reject()
-                        else: [b for b in w.buttons() if b.text() == label][0].click()
-            QTimer.singleShot(50, press)
-            return P.McpPlugin._question(plug, "Moth Priest – test?", "The AI wants X", "Yes, and don't ask again")
-        seen_box_ = []
-        ans_ = [plug._invoker.invoke(lambda l=l: answer_box_(l), 20) for l in ("Yes", "Yes, and don't ask again", "No", "close")]
-        check("the question window: Yes, 'don't ask again' and No give yes, again and no; No is the default button and closing the window is a no",
-              ans_ == ["yes", "again", "no", "no"] and seen_box_[0][0] == "Moth Priest – test?" and seen_box_[0][1] == "The AI wants X"
-              and sorted(seen_box_[0][2]) == ["No", "Yes", "Yes, and don't ask again"] and seen_box_[0][3] == "No")
-        def two_buttons_():
-            def press():
-                for w in QApp_.topLevelWidgets():
-                    if isinstance(w, QMB_) and w.isVisible():
-                        seen_box_.append(sorted(b.text() for b in w.buttons())); w.reject()
-            QTimer.singleShot(50, press)
-            return P.McpPlugin._question(plug, "t", "x", "")
-        plug._invoker.invoke(two_buttons_, 20)
-        check("the question window: a question that must be asked every time has no 'don't ask again' button", seen_box_[-1] == ["No", "Yes"])
+        from PyQt6.QtWidgets import QApplication as QApp_, QLabel as QL_
         from PyQt6.QtCore import Qt as Qtq_
-        fmt_ = []
-        def fmt_box_():
+        from PyQt6.QtTest import QTest as QT_
+        from mo2_mcp import questionui as QU_
+        find_q_ = lambda: [w for w in QApp_.topLevelWidgets() if isinstance(w, QU_.QuestionDialog) and w.isVisible()]
+        raw_ = "<b>bold</b> <a href='x'>link</a>"
+        ask_ = lambda again="Don't ask again for this": P.Ask("Moth Priest – test?", "Start X?", "The AI asks to start X.",
+                                                             [("Program", "X"), ("File", raw_)], "A note.", again=again)
+        def look_(w):
+            ls_ = {l.objectName(): l for l in w.findChildren(QL_)}
+            plain_ = lambda n_: ls_[n_].text().replace("\u200b", "") if n_ in ls_ else ""
+            return {"title": w.windowTitle(), "headline": plain_("mothHeadline"), "intro": plain_("mothIntro"), "note": plain_("mothNote"),
+                    "rows": [(plain_(f"mothRowName{i_}"), plain_(f"mothRowValue{i_}")) for i_ in range(len([n_ for n_ in ls_ if n_.startswith("mothRowName")]))],
+                    "formats": {l.textFormat() for n_, l in ls_.items() if n_ != "mothPicture"}, "bold": ls_["mothHeadline"].font().bold(),
+                    "no_default": w.no.isDefault() and not w.yes.isDefault() and not w.yes.autoDefault(),
+                    "again": w.again.text() if w.again is not None else None,
+                    "picture": "mothPicture" in ls_ and not ls_["mothPicture"].pixmap().isNull() and not w.windowIcon().isNull()}
+        def answer_box_(label, again="Don't ask again for this"):
             def press():
-                for w in QApp_.topLevelWidgets():
-                    if isinstance(w, QMB_) and w.isVisible():
-                        fmt_.append((w.textFormat(), w.text())); w.reject()
+                for w in find_q_():
+                    seen_box_.append(look_(w))
+                    if label == "close": w.reject()
+                    elif label == "enter": QT_.keyClick(w, Qtq_.Key.Key_Return)
+                    elif label == "again": w.again.setChecked(True); w.yes.click()
+                    elif label == "ticked, then no": w.again.setChecked(True); w.no.click()
+                    else: {"Yes": w.yes, "No": w.no}[label].click()
             QTimer.singleShot(50, press)
-            return P.McpPlugin._question(plug, "t", "<b>bold</b> <a href='x'>link</a>", "")
-        plug._invoker.invoke(fmt_box_, 20)
-        check("the question window: its text is plain text, never rendered as rich text", fmt_ and fmt_[0][0] == Qtq_.TextFormat.PlainText
-              and fmt_[0][1] == "<b>bold</b> <a href='x'>link</a>")
+            return P.McpPlugin._question(plug, ask_(again))
+        seen_box_ = []
+        ans_ = [plug._invoker.invoke(lambda l=l: answer_box_(l), 20) for l in ("Yes", "again", "No", "close", "enter", "ticked, then no")]
+        check("the question window: Yes, Yes with 'don't ask again' ticked, and No give yes, again and no; closing the window, pressing Enter, and No with the box ticked are all a no",
+              ans_ == ["yes", "again", "no", "no", "no", "no"] and len(seen_box_) == 6 and seen_box_[0]["no_default"])
+        check("the question window: the moth, a bold headline that says what is asked, one line of who asks, the details as a list, a closing note, and a tick box instead of a third button",
+              seen_box_[0]["title"] == "Moth Priest – test?" and seen_box_[0]["headline"] == "Start X?" and seen_box_[0]["bold"]
+              and seen_box_[0]["intro"] == "The AI asks to start X." and seen_box_[0]["rows"] == [("Program", "X"), ("File", raw_)]
+              and seen_box_[0]["note"] == "A note." and seen_box_[0]["again"] == "Don't ask again for this" and seen_box_[0]["picture"])
+        plug._invoker.invoke(lambda: answer_box_("close", ""), 20)
+        check("the question window: a question that must be asked every time has no 'don't ask again' box", seen_box_[-1]["again"] is None)
+        check("the question window: every text in it is plain text, never rendered as rich text", seen_box_[0]["formats"] == {Qtq_.TextFormat.PlainText})
+        long_ = "C:\\Users\\someone\\" + "x" * 130
+        check("the question window: a long path or a long word gets invisible break points, so it wraps instead of making the window as wide as the screen; nothing visible is added",
+              QU_.soft_breaks(long_).replace("\u200b", "") == long_ and QU_.soft_breaks(long_).count("\u200b") >= 5
+              and max(len(part_) for part_ in QU_.soft_breaks(long_).split("\u200b")) <= QU_.RUN and QU_.soft_breaks("a b c") == "a b c")
+        check("a question as plain text: the headline, the intro, each detail as 'name: value', the note",
+              ask_().text == "Start X?\nThe AI asks to start X.\n\nProgram: X\nFile: " + raw_ + "\n\nA note.")
         q0_, w0_ = plug._question, P.QUESTION_WAIT
         remembered_ = []
         try:
             plug._question = P.McpPlugin._question.__get__(plug); P.QUESTION_WAIT = 0.5
             try:
-                plug._put_question(P.Ask("Moth Priest – slow?", "nobody answers", "again", lambda: remembered_.append(1))); late_ = ""
+                plug._put_question(P.Ask("Moth Priest – slow?", "Nobody answers?", again="again", remember=lambda: remembered_.append(1))); late_ = ""
             except P.ToolError as ex_:
                 late_ = str(ex_)
             time.sleep(0.5)
-            open_ = plug._invoker.invoke(lambda: [w.windowTitle() for w in QApp_.topLevelWidgets() if isinstance(w, QMB_) and w.isVisible()], 20)
+            open_ = plug._invoker.invoke(lambda: [w.windowTitle() for w in find_q_()], 20)
         finally:
             plug._question, P.QUESTION_WAIT = q0_, w0_
         check("a question nobody answers in time fails the call, closes its window, remembers nothing, and leaves MO2 free again",
@@ -3124,11 +3137,12 @@ def client():
         e,t = call("download_mod", {"mod_id":0,"file_id":5}); check("bad mod id refused", e and "positive" in t)
         # -- the install question says where the archive is and where it came from --
         from mo2_mcp import tools_install as TI_
+        install_text_ = lambda a_, n_, d_: TI_.install_ask("T", a_, n_, d_).text
         dl_ = org.downloadsPath(); arc_ = os.path.join(dl_, "Some Mod-123-1-0.7z"); open(arc_, "w").close()
         with open(arc_ + ".meta", "w") as f: f.write("[General]\nmodID=123\nfileID=456\nmodName=Some Mod\nversion=1.0\n")
         other_ = os.path.join(tmp, "elsewhere"); os.makedirs(other_, exist_ok=True); arc2_ = os.path.join(other_, "SkyUI_5_2_SE.7z"); open(arc2_, "w").close()
-        it1_ = TI_.install_text(arc_, "Some Mod", dl_); it2_ = TI_.install_text(arc2_, "", dl_)
-        it3_ = TI_.install_text(os.path.join(dl_, "sub", "..", "..", "elsewhere", "SkyUI_5_2_SE.7z"), "", dl_)
+        it1_ = install_text_(arc_, "Some Mod", dl_); it2_ = install_text_(arc2_, "", dl_)
+        it3_ = install_text_(os.path.join(dl_, "sub", "..", "..", "elsewhere", "SkyUI_5_2_SE.7z"), "", dl_)
         check("install question: an archive in MO2's downloads folder is shown with what its .meta says of Nexus, and the name it gets",
               "Some Mod-123-1-0.7z" in it1_ and "in MO2's downloads folder" in it1_ and "mod 123" in it1_ and "file 456" in it1_
               and "Some Mod" in it1_ and 'as "Some Mod"' in it1_)
@@ -3140,25 +3154,26 @@ def client():
         with open(arc3_ + ".meta", "w") as f: f.write("[General]\n" + "junk=" + "x" * 200_000 + "\nmodID=9\n")
         arc4_ = os.path.join(dl_, "Odd-5-1.7z"); open(arc4_, "w").close()
         with open(arc4_ + ".meta", "w") as f: f.write("[General]\nmodID=5\nmodName=Nice\\nNOT a real line\n")
-        it4_ = TI_.install_text(arc2_, "", dl_); it5_ = TI_.install_text(arc3_, "", dl_); it6_ = TI_.install_text(arc4_, "evil\nin MO2's downloads folder", dl_)
+        it4_ = install_text_(arc2_, "", dl_); it5_ = install_text_(arc3_, "", dl_); it6_ = install_text_(arc4_, "evil\nin MO2's downloads folder", dl_)
         check("install question: a .meta beside a file outside the downloads folder is not believed; only the start of a .meta is read; "
               "a mod name from the AI can't fake a line",
               "3863" not in it4_ and "No Nexus information" in it4_ and "mod 9" not in it5_
               and "\nin MO2's downloads folder" not in it6_.split("as ", 1)[1])
-        from PyQt6.QtWidgets import QMessageBox as QMBi_, QApplication as QAppi_
-        from PyQt6.QtCore import Qt as Qti_
         seen_i_ = []
         def real_confirm_():
             def press():
-                for w in QAppi_.topLevelWidgets():
-                    if isinstance(w, QMBi_) and w.isVisible():
-                        seen_i_.append((w.windowTitle(), w.text(), w.textFormat(), w.defaultButton().text())); w.reject()
+                for w in find_q_():
+                    seen_i_.append(look_(w)); w.reject()
             QTimer.singleShot(50, press)
             return P.McpPlugin._confirm_install(plug, arc_, "Some Mod")
-        ci_ = plug._invoker.invoke(real_confirm_, 20)
-        check("install question: the real window shows that text as plain text, with No as the default, and closing it is a no",
-              ci_ is False and seen_i_ and seen_i_[0][0] == P.CONFIRM_TITLE and "in MO2's downloads folder" in seen_i_[0][1] and "mod 123" in seen_i_[0][1]
-              and seen_i_[0][2] == Qti_.TextFormat.PlainText and seen_i_[0][3] == "No")
+        qi0_ = plug._question; plug._question = P.McpPlugin._question.__get__(plug)   # the real window, not the tests' stand-in
+        try: ci_ = plug._invoker.invoke(real_confirm_, 20)
+        finally: plug._question = qi0_
+        check("install question: the real window is the same question window, with those details as plain text, No as the default, and closing it is a no",
+              ci_ is False and seen_i_ and seen_i_[0]["title"] == P.CONFIRM_TITLE and seen_i_[0]["headline"] == "Install this mod?"
+              and ("Where it lies", "in MO2's downloads folder") in seen_i_[0]["rows"] and any(n_ == "From Nexus" and "mod 123" in v_ for n_, v_ in seen_i_[0]["rows"])
+              and ("Installed", 'as "Some Mod"') in seen_i_[0]["rows"] and seen_i_[0]["formats"] == {Qtq_.TextFormat.PlainText}
+              and seen_i_[0]["no_default"] and seen_i_[0]["again"] is None)
         # -- MO2 asks the user before a download --
         asked_q.clear(); dm_ = org.downloadManager(); d0_ = len(dm_.started)
         e,t = call("download_mod", {"mod_id":0,"file_id":5})
@@ -3169,6 +3184,29 @@ def client():
               e and "said no in MO2" in t and len(dm_.started) == d0_ and len(asked_q) == 1 and "199063" in asked_q[0][1]
               and "file 7" in asked_q[0][1] and "nexusmods.com/skyrimspecialedition/mods/199063" in asked_q[0][1]
               and asked_q[0][2] != "" and "Moth Priest" in asked_q[0][0])
+        check("download question: it names the mod and the file as Nexus itself calls them (with version and size), beside the numbers; the names are plain text",
+              "Mod: Fake Mod <b>bold</b> (mod 199063)" in asked_q[0][1] and "File: Main File, version 1.2, 3.0 MB (file 7)" in asked_q[0][1]
+              and "Nothing is installed by this." in asked_q[0][1] and "could not be asked" not in asked_q[0][1])
+        asked_q.clear(); nexus_names_["ok"] = False
+        e,t = call("download_mod", {"mod_id":199063,"file_id":7,"wait_seconds":1}); nexus_names_["ok"] = True
+        check("download question: when Nexus can't be asked for the names, the question is still asked, with the numbers alone and a line that says so",
+              e and "said no in MO2" in t and len(asked_q) == 1 and "Mod: mod 199063" in asked_q[0][1] and "File: file 7" in asked_q[0][1]
+              and "only the numbers are shown" in asked_q[0][1] and len(dm_.started) == d0_)
+        from mo2_mcp import nexus as NXq_
+        gi0_, lk0_ = NXq_.game_id, NXq_.lookup; tools_q_ = plug._tools; nx_calls_ = []
+        NXq_.game_id = lambda domain, version, timeout=20: (nx_calls_.append(("game", domain, timeout)), 1704)[1]
+        NXq_.lookup = lambda game, mod_id, version, timeout=20: (nx_calls_.append(("lookup", game, mod_id, timeout)),
+            ({"name": "SkyUI"}, [{"fileId": "35407", "name": "SkyUI_5_2_SE", "version": "5.2SE", "sizeInBytes": "2726297"}, {"fileId": 1, "name": "Old"}]))[1]
+        try:
+            tools_q_._nexus_games.pop("skyrimspecialedition", None)
+            nn1_ = real_nexus_names_(tools_q_, "skyrimspecialedition", 12604, 35407); nn2_ = real_nexus_names_(tools_q_, "skyrimspecialedition", 12604, 999)
+            def nx_boom_(*a_, **k_): raise NXq_.NexusError("HTTP 500")
+            NXq_.lookup = nx_boom_; nn3_ = real_nexus_names_(tools_q_, "skyrimspecialedition", 12604, 35407)
+        finally:
+            NXq_.game_id, NXq_.lookup = gi0_, lk0_; tools_q_._nexus_games.pop("skyrimspecialedition", None)
+        check("download question: the names come from Nexus's public data with a short time limit; a file Nexus doesn't list gets no name; an error gives no names at all",
+              nn1_ == ("SkyUI", "SkyUI_5_2_SE, version 5.2SE, 2.6 MB") and nn2_ == ("SkyUI", "") and nn3_ == ("", "")
+              and nx_calls_[0] == ("game", "skyrimspecialedition", TIQ_.NAMES_TIMEOUT) and nx_calls_[1] == ("lookup", 1704, 12604, TIQ_.NAMES_TIMEOUT))
         answer_q["next"] = "yes"
         e,t = call("download_mod", {"mod_id":199063,"file_id":1,"wait_seconds":1}); e2,t2 = call("download_mod", {"mod_id":199063,"file_id":1,"wait_seconds":1})
         check("download_mod: a Yes lets that one download through, and the next one is asked about again",
