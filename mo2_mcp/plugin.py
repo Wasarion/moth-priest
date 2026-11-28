@@ -28,7 +28,7 @@ from .tools_base import PLUGIN_NAME
 # MO2's log handler prints the raw message without %-formatting, so log with f-strings.
 log = logging.getLogger("mo2_mcp")
 
-VERSION = "0.47.2"
+VERSION = "0.48.0"
 HERE = Path(__file__).resolve().parent
 CONNECTION_FILE = HERE / "connection.json"   # port + token, read by bridge.ps1
 TOOLS_CACHE = HERE / "tools.json"            # tool list for the bridge while MO2 is closed

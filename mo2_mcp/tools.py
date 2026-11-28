@@ -106,6 +106,18 @@ class Mo2Tools(LookTools, FilesTools, BackupTools, ChecksTools, LogsTools, Chang
                  "owner), path (a path or * glob, e.g. textures/armor/*). Reads only; up to a minute on a big build.",
                  {"mod": s, "path": s, "max_groups": {"type": "integer"}, "examples": {"type": "integer"}},
                  self.check_textures, main_thread=False, timeout=900),
+            Tool("vanilla_assets", "Which of the base game's textures or meshes are still the game's own: for every file in "
+                 "the base game's archives, whether the game still uses that copy (vanilla) or a mod's (replaced), "
+                 "counted per folder with the percent replaced, the mods that replace most, and the sizes of the "
+                 "textures still vanilla (256 or less, 512, 1K, 2K, 4K+) with example files. Folders with the most "
+                 "vanilla files come first: the gaps in a texture or mesh list. kind: textures (default), meshes or "
+                 "both. path: a folder ('textures/architecture') or a * glob. depth: folder levels per group "
+                 "(default 3, e.g. textures\\architecture\\whiterun). Facegen, LOD and terrain, and test files are left out "
+                 "unless include_generated=true. creation_club=true counts Creation Club archives as base game too. "
+                 "Reads only.",
+                 {"kind": s, "path": s, "depth": {"type": "integer"}, "creation_club": b, "include_generated": b,
+                  "max_groups": {"type": "integer"}, "examples": {"type": "integer"}},
+                 self.vanilla_assets, main_thread=False, timeout=900),
             Tool("inspect_nif", "Look inside a mesh (.nif), loose or in a BSA: format (SE or LE), block types, shape names, "
                  "each shader with its type and main flags, and every texture it uses with the mod that provides it or "
                  "'missing'; markers for PBR, parallax and environment-map meshes. 'source' reads another mod's or "

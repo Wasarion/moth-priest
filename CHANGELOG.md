@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.48.0
+
+- New tool `vanilla_assets`: which of the base game's textures or meshes are still the game's own. Per folder: files, still vanilla, replaced, percent replaced, the mods that replace most, and the sizes of the textures still vanilla. Folders with the most vanilla files come first.
+  - `kind` (`textures`, `meshes`, `both`), `path` (a folder or a `*` glob), `depth` (folder levels per group), `max_groups`, `examples`.
+  - Each NPC's generated face, LOD and terrain files and the developers' test files are left out unless `include_generated`; Creation Club archives count only with `creation_club`.
+  - Only paths are compared: a mod that adds new files and points records at them leaves the old file "vanilla".
+  - The idea is from "Skyrim Vanilla Asset Auditor" by BaHTsIzBEdEvi (Nexus 200758); no code was taken.
+
 ## 0.47.2
 
 - Faster header reads from compressed archives. When a tool wants only the first bytes of a file in a BSA (`check_textures` reads 148 bytes of every texture, `check_animations` 64 bytes of every animation), only the start of the file is now read from disk. Before, the whole compressed file was read and then unpacked just far enough, which for textures meant reading tens of GB.

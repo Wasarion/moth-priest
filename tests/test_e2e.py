@@ -402,6 +402,65 @@ def pure_tests():
           abs(v4.files["meshes\\x.nif"][0].mtime - 1_700_000_000) < 2
           and abs(v4.files["meshes\\onlyb.nif"][0].mtime - os.path.getmtime(os.path.join(root, "B", "B.bsa"))) < 2)
     # -- snapshots --
+    from mo2_mcp import coverage as cov
+    from mo2_mcp.vfs import Source as CS_
+    check("coverage folder of a path at a depth", cov.folder("textures\\architecture\\whiterun\\wrwall01.dds", 3) == "textures\\architecture\\whiterun"
+          and cov.folder("textures\\architecture\\whiterun\\x\\y.dds", 3) == "textures\\architecture\\whiterun"
+          and cov.folder("textures\\a.dds", 3) == "textures" and cov.folder("textures\\sky\\a.dds", 1) == "textures"
+          and cov.folder("textures\\sky\\a.dds", 2) == "textures\\sky")
+    check("coverage size steps", [cov.size_label(w_, h_) for w_, h_ in ((64, 128), (256, 256), (512, 256), (1024, 1024), (1024, 2048), (4096, 4096), (8192, 16), (1000, 600))]
+          == ["256 or less", "256 or less", "512", "1K", "2K", "4K+", "4K+", "1K"])
+    base_ = {"skyrim - textures0.bsa", "skyrim - textures1.bsa", "skyrim - meshes0.bsa"}
+    cf_ = {
+        "textures\\arch\\a.dds": [CS_("bsa", "Skyrim - Textures0.bsa", "t0")],
+        "textures\\arch\\b.dds": [CS_("mod", "Retex"), CS_("bsa", "Skyrim - Textures0.bsa", "t0")],
+        "textures\\arch\\c.dds": [CS_("bsa", "Retex.esp", "r"), CS_("bsa", "Skyrim - Textures0.bsa", "t0")],
+        "textures\\arch\\d.dds": [CS_("bsa", "Skyrim - Textures1.bsa", "t1"), CS_("bsa", "Skyrim - Textures0.bsa", "t0")],
+        "textures\\arch\\new.dds": [CS_("mod", "Retex")],
+        "textures\\arch\\notes.txt": [CS_("bsa", "Skyrim - Textures0.bsa", "t0")],
+        "textures\\cc\\e.dds": [CS_("bsa", "ccBGSSSE001-Fish.esm", "cc")],
+        "meshes\\arch\\m.nif": [CS_("overwrite", "Overwrite"), CS_("bsa", "Skyrim - Meshes0.bsa", "m0")],
+        "meshes\\arch\\m.dds": [CS_("bsa", "Skyrim - Meshes0.bsa", "m0")],
+    }
+    check("coverage: facegen, LOD and terrain, and the developers' test files are classes of their own",
+          [cov.left_out(p_) for p_ in ("textures\\actors\\character\\facegendata\\facetint\\skyrim.esm\\00013bbd.dds",
+                                       "meshes\\actors\\character\\facegendata\\facegeom\\skyrim.esm\\00013bbd.nif",
+                                       "textures\\terrain\\tamriel\\tamriel.4.0.0.dds", "textures\\lod\\a.dds", "textures\\dlc02\\lod\\a.dds",
+                                       "meshes\\terrain\\tamriel\\x.btr.nif", "meshes\\lod\\a.nif", "textures\\test\\a.dds",
+                                       "textures\\shadertests\\a.dds", "textures\\architecture\\whiterun\\a.dds", "textures\\clutter\\test.dds")]
+          == ["facegen", "facegen", "lod", "lod", "lod", "lod", "lod", "test", "test", None, None])
+    cf_["textures\\terrain\\t.dds"] = [CS_("bsa", "Skyrim - Textures0.bsa", "t0")]
+    cf_["textures\\actors\\character\\facegendata\\facetint\\f.dds"] = [CS_("mod", "Faces"), CS_("bsa", "Skyrim - Textures0.bsa", "t0")]
+    g_, still_, out_ = cov.survey(cf_, base_, ("textures",), "", 2, True)
+    check("coverage: with include_generated they are counted like any other file",
+          sorted(g_) == ["textures\\actors", "textures\\arch", "textures\\terrain"] and not out_ and g_["textures\\actors"].replaced == 1)
+    g_, still_, out_ = cov.survey(cf_, base_, ("textures",), "", 2)
+    check("coverage: without it they are left out and counted by class", dict(out_) == {"lod": 1, "facegen": 1})
+    ga_ = g_.get("textures\\arch")
+    check("coverage: base-game textures are vanilla or replaced; mod-only files and other file types don't count",
+          list(g_) == ["textures\\arch"] and ga_ is not None and (ga_.files, ga_.vanilla, ga_.replaced) == (4, 2, 2)
+          and dict(ga_.by) == {"Retex": 1, "Retex.esp": 1}
+          and sorted(p_ for p_, _s in still_) == ["textures\\arch\\a.dds", "textures\\arch\\d.dds"]
+          and [s_.owner for p_, s_ in still_ if p_.endswith("d.dds")] == ["Skyrim - Textures1.bsa"])
+    g_, still_, _out = cov.survey(cf_, base_ | {"ccbgssse001-fish.esm"}, ("textures", "meshes"), "", 2)
+    check("coverage: Creation Club counts when its archives are given as base; meshes are .nif under meshes",
+          sorted(g_) == ["meshes\\arch", "textures\\arch", "textures\\cc"] and (g_["meshes\\arch"].files, g_["meshes\\arch"].replaced) == (1, 1)
+          and dict(g_["meshes\\arch"].by) == {"Overwrite": 1} and g_["textures\\cc"].vanilla == 1)
+    cc_ = {"ccbgssse001-fish.esm"}
+    cf2_ = {"textures\\x\\a.dds": [CS_("bsa", "ccBGSSSE001-Fish.esm", "cc"), CS_("bsa", "Skyrim - Textures0.bsa", "t0")],
+            "textures\\x\\b.dds": [CS_("mod", "Retex"), CS_("bsa", "ccBGSSSE001-Fish.esm", "cc")]}
+    g_, still_, _out = cov.survey(cf2_, base_, ("textures",), "", 2, official=base_ | cc_)
+    check("coverage: a Creation Club archive that wins a base-game file is still Bethesda's copy, not a mod's; "
+          "a file only Creation Club has does not count as base game",
+          (g_["textures\\x"].files, g_["textures\\x"].vanilla, g_["textures\\x"].replaced) == (1, 1, 0) and not g_["textures\\x"].by
+          and [s_.owner for _p, s_ in still_] == ["ccBGSSSE001-Fish.esm"])
+    g_, _st, _out = cov.survey(cf_, base_, ("textures",), "textures\\arch\\b.dds", 2)
+    check("coverage: path can also be one file", g_["textures\\arch"].files == 1 and g_["textures\\arch"].replaced == 1)
+    check("coverage percent: never 100 while a file is still vanilla, never 0 once one is replaced",
+          [cov.percent(r_, f_) for r_, f_ in ((199, 200), (1, 200), (200, 200), (0, 200), (1, 2), (0, 0), (5, 200))] == [99, 1, 100, 0, 50, 0, 3])
+    g_, _st, _out = cov.survey(cf_, base_, ("textures",), "textures\\arch\\[ab].dds", 2)
+    g2_, _st, _out = cov.survey(cf_, base_, ("textures", "meshes"), "meshes\\arch", 2)
+    check("coverage: path is a glob or a folder", g_["textures\\arch"].files == 2 and list(g2_) == ["meshes\\arch"])
     from mo2_mcp import snapshots as sn
     def M(name, enabled=True, version="1.0", sep=False): return {"name": name, "enabled": enabled, "version": version, "nexus_id": 1, "separator": sep}
     def PL(name, enabled=True, flags="", size=10, mtime=100): return {"name": name, "enabled": enabled, "flags": flags, "size": size, "mtime": mtime}
@@ -2066,7 +2125,7 @@ def client():
         check("nexus_files reaches a website: open world, not read-only", nxt_.get("openWorldHint") is True and nxt_.get("readOnlyHint") is False)
         lt_ = next((t_ for t_ in r["result"]["tools"] if t_["name"] == "lint_papyrus"), {}).get("annotations", {})
         check("lint_papyrus is read-only", lt_.get("readOnlyHint") is True)
-        check("tools/list has 62 tools", len(names)==62 and "lint_papyrus" in names and "decompile_papyrus" in names and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 63 tools", len(names)==63 and "vanilla_assets" in names and "lint_papyrus" in names and "decompile_papyrus" in names and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -3466,6 +3525,87 @@ def client():
         e,t = call("check_textures", {"path": "textures/ct/*", "mod": "cttex.esp"}); r = json.loads(t) if not e else {}
         check("check_textures mod filter", not e and [g["mod"] for g in r["groups"]]==["CtTex.esp"])
         org.pl.order.remove("CtTex.esp"); del org.pl.st["CtTex.esp"]
+        # -- vanilla_assets --
+        va1_ = os.path.join(tmp, "gamedata", "Skyrim - Textures1.bsa"); va2_ = os.path.join(tmp, "gamedata", "Skyrim - Meshes1.bsa")
+        _mk(va1_, {"textures\\va\\walls\\w1.dds": _dds(512, 512, b"DXT5", mips=10), "textures\\va\\walls\\w2.dds": _dds(2048, 1024, b"DXT5", mips=12),
+                   "textures\\va\\walls\\w3.dds": _dds(1024, 1024, b"DXT5", mips=11), "textures\\va\\walls\\deep\\w4.dds": _dds(128, 128, b"DXT1", mips=8),
+                   "textures\\va\\floor\\f1.dds": _dds(4096, 4096, b"DXT5", mips=13), "textures\\va\\floor\\f2.dds": _dds(512, 512, b"DXT5", mips=10),
+                   "textures\\va\\roof\\r1.dds": _dds(512, 512, b"DXT5", mips=10)}, compress=True)
+        _mk(va2_, {"meshes\\va\\walls\\w.nif": b"n", "meshes\\va\\walls\\v.nif": b"n"})
+        tex("textures/va/walls/w3.dds", _dds(2048, 2048, b"DX10", mips=12, dx10=98))      # Address Library replaces one wall,
+        tex("textures/va/roof/r1.dds", _dds(2048, 2048, b"DX10", mips=12, dx10=98))       # the only roof,
+        tex("textures/va/walls/extra.dds", _dds(2048, 2048, b"DX10", mips=12, dx10=98))   # and adds a file the game doesn't have
+        tex("meshes/va/walls/w.nif", b"n2")
+        _mk(os.path.join(al, "CtTex.bsa"), {"textures\\va\\floor\\f2.dds": _dds(1024, 1024, b"DXT5", mips=11)}, compress=True)
+        org.pl.order.append("CtTex.esp"); org.pl.st["CtTex.esp"] = mobase.PluginState.ACTIVE
+        e,t = call("vanilla_assets", {"path": "textures/va"}); r = json.loads(t) if not e else {}
+        vg = {g["folder"]: g for g in r.get("groups", [])}
+        check("vanilla_assets counts the base game's textures per folder: still vanilla, replaced, and by which mod",
+              not e and r["summary"] == {"base_game_files": 7, "replaced": 3, "vanilla": 4, "replaced_percent": 43}
+              and [g["folder"] for g in r["groups"]] == ["textures\\va\\walls", "textures\\va\\floor", "textures\\va\\roof"]
+              and (vg["textures\\va\\walls"]["files"], vg["textures\\va\\walls"]["vanilla"], vg["textures\\va\\walls"]["replaced"]) == (4, 3, 1)
+              and vg["textures\\va\\walls"]["replaced_by"] == {"Address Library": 1} and vg["textures\\va\\floor"]["replaced_by"] == {"CtTex.esp": 1}
+              and vg["textures\\va\\roof"]["replaced_percent"] == 100 and "vanilla_sizes" not in vg["textures\\va\\roof"])
+        check("vanilla_assets: sizes of the textures still vanilla, and examples with their size and archive",
+              vg["textures\\va\\walls"]["vanilla_sizes"] == {"256 or less": 1, "512": 1, "2K": 1} and vg["textures\\va\\floor"]["vanilla_sizes"] == {"4K+": 1}
+              and {x["path"]: x["size"] for x in vg["textures\\va\\walls"]["examples"]}
+                  == {"textures\\va\\walls\\deep\\w4.dds": "128x128", "textures\\va\\walls\\w1.dds": "512x512", "textures\\va\\walls\\w2.dds": "2048x1024"}
+              and all(x["archive"] == "Skyrim - Textures1.bsa" for x in vg["textures\\va\\walls"]["examples"]))
+        e,t = call("vanilla_assets", {"path": "textures/va", "depth": 2, "examples": 1}); r = json.loads(t) if not e else {}
+        check("vanilla_assets: depth sets the folder level, examples how many files are named",
+              not e and [(g["folder"], g["files"], g["vanilla"]) for g in r["groups"]] == [("textures\\va", 7, 4)] and len(r["groups"][0]["examples"]) == 1
+              and r["groups"][0]["replaced_by"] == {"Address Library": 2, "CtTex.esp": 1})
+        e,t = call("vanilla_assets", {"path": "textures/va", "max_groups": 1}); r = json.loads(t) if not e else {}
+        check("vanilla_assets: max_groups cuts the list and says how many more", not e and len(r["groups"]) == 1 and r["more_groups"] == 2
+              and r["summary"]["base_game_files"] == 7)
+        e,t = call("vanilla_assets", {"kind": "meshes", "path": "meshes/va/*"}); r = json.loads(t) if not e else {}
+        check("vanilla_assets kind=meshes counts .nif files, without sizes",
+              not e and r["summary"] == {"base_game_files": 2, "replaced": 1, "vanilla": 1, "replaced_percent": 50}
+              and r["groups"][0]["folder"] == "meshes\\va\\walls" and "vanilla_sizes" not in r["groups"][0]
+              and r["groups"][0]["examples"] == [{"path": "meshes\\va\\walls\\v.nif", "archive": "Skyrim - Meshes1.bsa"}])
+        e,t = call("vanilla_assets", {"kind": "both", "path": "*\\va\\*"}); r = json.loads(t) if not e else {}
+        check("vanilla_assets kind=both", not e and r["summary"]["base_game_files"] == 9 and r["summary"]["vanilla"] == 5)
+        _mk(va2_, {"meshes\\va\\walls\\w.nif": b"n", "meshes\\va\\walls\\v.nif": b"n",
+                   "textures\\terrain\\va\\t1.dds": _dds(256, 256, b"DXT1", mips=9), "textures\\lod\\va1.dds": _dds(256, 256, b"DXT1", mips=9),
+                   "textures\\actors\\character\\facegendata\\facetint\\va.esm\\0001.dds": _dds(512, 512, b"DXT1", mips=10),
+                   "textures\\test\\va.dds": _dds(64, 64, b"DXT1", mips=7)})
+        e,t = call("vanilla_assets", {"depth": 1}); r = json.loads(t) if not e else {}
+        check("vanilla_assets leaves facegen, LOD and terrain, and test textures out, and says how many",
+              not e and r["summary"]["left_out"] == {"lod": 2, "facegen": 1, "test": 1}
+              and r["summary"]["base_game_files"] == 7 + 1 and "include_generated" in r["note"])   # + check_textures' vanilla.dds
+        e,t = call("vanilla_assets", {"depth": 1, "include_generated": True}); r = json.loads(t) if not e else {}
+        check("vanilla_assets include_generated=true counts them", not e and "left_out" not in r["summary"] and r["summary"]["base_game_files"] == 7 + 1 + 4)
+        _mk(os.path.join(tmp, "gamedata", "ccVaTest001-Thing.bsa"), {"textures\\va\\walls\\w1.dds": _dds(1024, 1024, b"DXT5", mips=11),
+                                                                      "textures\\va\\cc\\only.dds": _dds(1024, 1024, b"DXT5", mips=11)})
+        org.pl.order.append("ccVaTest001-Thing.esl"); org.pl.st["ccVaTest001-Thing.esl"] = mobase.PluginState.ACTIVE
+        tex("textures/va/walls/w2.dds", b"not a texture")   # w2 is no longer vanilla; w1 now comes from the Creation Club archive
+        e,t = call("vanilla_assets", {"path": "textures/va", "examples": 0}); r = json.loads(t) if not e else {}
+        vg = {g["folder"]: g for g in r.get("groups", [])}
+        check("vanilla_assets: a Creation Club archive winning a base-game texture is not a mod replacing it; examples=0 names no files",
+              not e and "textures\\va\\cc" not in vg and vg["textures\\va\\walls"]["replaced_by"] == {"Address Library": 2}
+              and vg["textures\\va\\walls"]["vanilla"] == 2 and vg["textures\\va\\walls"]["vanilla_sizes"] == {"256 or less": 1, "1K": 1}
+              and all("examples" not in g for g in r["groups"]))
+        e,t = call("vanilla_assets", {"path": "textures/va", "creation_club": True}); r = json.loads(t) if not e else {}
+        vg = {g["folder"]: g for g in r.get("groups", [])}
+        check("vanilla_assets creation_club=true counts the files only Creation Club has too",
+              not e and vg.get("textures\\va\\cc", {}).get("vanilla") == 1 and r["summary"]["base_game_files"] == 8)
+        e,t = call("vanilla_assets", {"path": "textures/va/walls/w1.dds"}); r = json.loads(t) if not e else {}
+        check("vanilla_assets: path can be one file", not e and r["summary"]["base_game_files"] == 1 and r["groups"][0]["examples"][0]["archive"] == "ccVaTest001-Thing.bsa")
+        org.pl.order.remove("ccVaTest001-Thing.esl"); del org.pl.st["ccVaTest001-Thing.esl"]
+        os.remove(os.path.join(tmp, "gamedata", "ccVaTest001-Thing.bsa")); os.remove(os.path.join(al, "textures", "va", "walls", "w2.dds"))
+        _mk(va1_, {f"textures\\va\\bad\\b{i_}.dds": b"junk" for i_ in range(25)} | {"textures\\va\\bad\\ok.dds": _dds(512, 512, b"DXT5", mips=10)})
+        e,t = call("vanilla_assets", {"path": "textures/va/bad"}); r = json.loads(t) if not e else {}
+        check("vanilla_assets: textures whose header can't be read are counted, named up to 20, and the group says how many have no size",
+              not e and r["groups"][0]["vanilla"] == 26 and r["groups"][0]["vanilla_sizes"] == {"512": 1} and r["groups"][0]["size_unknown"] == 25
+              and len(r["unreadable"]) == 20 and r["more_unreadable"] == 5)
+        e,t = call("vanilla_assets", {"kind": "sounds"})
+        check("vanilla_assets: an unknown kind is refused", e and "textures" in t and "meshes" in t)
+        e,t = call("vanilla_assets", {"path": "textures/nothing-here"}); r = json.loads(t) if not e else {}
+        check("vanilla_assets: nothing matched is said, not an empty table", not e and r["summary"]["base_game_files"] == 0 and r["groups"] == [] and "No base-game" in r["note"])
+        org.pl.order.remove("CtTex.esp"); del org.pl.st["CtTex.esp"]
+        os.remove(va1_); os.remove(va2_); os.remove(os.path.join(al, "CtTex.bsa"))
+        for rel_ in ("textures/va/walls/w3.dds", "textures/va/roof/r1.dds", "textures/va/walls/extra.dds", "meshes/va/walls/w.nif"):
+            os.remove(os.path.join(al, *rel_.split("/")))
         # -- check_scripts --
         from fixtures import make_pex as _pexf, make_vmad as _vm, make_plugin as _mp0
         def zs0(s): return s.encode() + b"\0"
@@ -4717,7 +4857,7 @@ def client():
             for n_ in hk_mods_:
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             if os.path.exists(custom_): os.remove(custom_)
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==62)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==63)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:

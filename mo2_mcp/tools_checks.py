@@ -15,8 +15,8 @@ from typing import Any, Callable, Mapping
 
 import mobase
 
-from . import (animations, archives, assets, bsa, dds, hotkeys, interface, menus, nif, outputs, pex, records, saves,
-               scripts, swf, vfs)
+from . import (animations, archives, assets, bsa, coverage, dds, hotkeys, interface, menus, nif, outputs, pex, records,
+               saves, scripts, swf, vfs)
 from .cshaders import ini_version, parse_cs_log
 from .espm import read_plugin
 from .mcp import ToolError
@@ -960,6 +960,95 @@ class ChecksTools(ToolsBase):
                           "textures, nor for the base game's and Creation Club archives): uncompressed_large (uncompressed, "
                           "over 2048), no_mipmaps (over 256, not interface), not_power_of_two, normal_map_format (a _n map "
                           "in BC4/BC5 has only one or two channels). Only the 148-byte header is read. Reads only.")
+        return result
+
+    def vanilla_assets(self, args: dict[str, Any]) -> Any:
+        kind = str(args.get("kind") or "textures").lower()
+        if kind not in ("textures", "meshes", "both"):
+            raise ToolError("kind is 'textures' (default), 'meshes' or 'both'.")
+        kinds = ("textures", "meshes") if kind == "both" else (kind,)
+        pattern = vfs.norm(str(args.get("path") or ""))
+        depth = max(1, int(args.get("depth") or 3))
+        max_groups = max(1, int(args.get("max_groups") or 30))
+        n_examples = max(0, int(args["examples"])) if args.get("examples") is not None else 3
+        inp = self.invoke(self._vfs_input, 60)
+        index = vfs.build(inp)
+        base = {n.lower() for n in vfs.game_archives(inp.game_ini)}
+        # Bethesda's own archives: the base game's and those of the Creation Club plugins. A copy from any of them is
+        # "vanilla"; which files are counted at all is the base game's, plus the Creation Club's when asked for.
+        official = base | {p.lower() for p in inp.plugins if OFFICIAL.match(p)}
+        if args.get("creation_club"):
+            base = official
+        groups, still, skipped = coverage.survey(index.files, base, kinds, pattern, depth, bool(args.get("include_generated")),
+                                                 official)
+        # the size of each texture still vanilla, from its header; the files named as examples, in path order
+        sizes: dict[str, collections.Counter[str]] = collections.defaultdict(collections.Counter)
+        examples: dict[str, list[dict[str, str]]] = collections.defaultdict(list)
+        no_size: collections.Counter[str] = collections.Counter()
+        unreadable: list[dict[str, str]] = []
+        cache: dict[str, dict[str, Any]] = {}
+        for path, src in sorted(still, key=lambda item: item[0]):
+            name = coverage.folder(path, depth)
+            row = {"path": path}
+            if path.endswith(".dds"):
+                try:
+                    info = dds.read_header(vfs.read(inp, path, src, cache, limit=dds.HEADER_BYTES))
+                except (OSError, KeyError, ValueError) as e:
+                    unreadable.append({"path": path, "owner": src.owner, "error": str(e)})
+                    no_size[name] += 1
+                else:
+                    sizes[name][coverage.size_label(info.width, info.height)] += 1
+                    row["size"] = f"{info.width}x{info.height}"
+            if len(examples[name]) < n_examples:
+                examples[name].append(row | {"archive": os.path.basename(src.archive or "")})
+        rows = []
+        for g in sorted(groups.values(), key=lambda g: (-g.vanilla, g.folder)):
+            row_out: dict[str, Any] = {"folder": g.folder, "files": g.files, "vanilla": g.vanilla, "replaced": g.replaced,
+                                       "replaced_percent": coverage.percent(g.replaced, g.files)}
+            if g.by:
+                row_out["replaced_by"] = dict(g.by.most_common(3))
+                if len(g.by) > 3:
+                    row_out["replaced_by_more_mods"] = len(g.by) - 3
+            if sizes[g.folder]:
+                row_out["vanilla_sizes"] = {label: sizes[g.folder][label] for label in coverage.SIZE_ORDER if sizes[g.folder][label]}
+            if no_size[g.folder]:
+                row_out["size_unknown"] = no_size[g.folder]
+            if examples[g.folder]:
+                row_out["examples"] = examples[g.folder]
+            rows.append(row_out)
+        total = sum(g.files for g in groups.values())
+        replaced = sum(g.replaced for g in groups.values())
+        result: dict[str, Any] = {"summary": {"base_game_files": total, "replaced": replaced, "vanilla": total - replaced,
+                                              "replaced_percent": coverage.percent(replaced, total)},
+                                  "groups": rows[:max_groups]}
+        if skipped:
+            result["summary"]["left_out"] = {c: skipped[c] for c in coverage.LEFT_OUT_ORDER if skipped[c]}
+        if len(rows) > max_groups:
+            result["more_groups"] = len(rows) - max_groups
+        if unreadable:
+            result["unreadable"] = unreadable[:20]
+            if len(unreadable) > 20:
+                result["more_unreadable"] = len(unreadable) - 20
+        if index.unreadable:
+            result["archives_unreadable"] = _unreadable_archives(index)
+        if not total:
+            result["note"] = ("No base-game file of this kind matched. path is a folder ('textures/architecture') or a * "
+                              "glob, or one file; textures are .dds files under textures, meshes .nif files under meshes.")
+            return result
+        result["note"] = ("The textures (.dds) or meshes (.nif) in the base game's own archives, by folder; folders with "
+                          "the most files still vanilla first. vanilla: the game still uses the base game's copy. "
+                          "replaced: a mod wins that path, loose or from a BSA its plugin loads (replaced_by: who wins "
+                          "most - a mod's name, or the plugin that loads its BSA). A copy from a Creation Club archive "
+                          "is Bethesda's too and counts as vanilla. vanilla_sizes: the longer side of the textures still "
+                          "vanilla (size_unknown: headers that could not be read, see unreadable). Files in an archive "
+                          "named in archives_unreadable are missing from every count. Limits: a mod "
+                          "that adds new files and points records at them leaves the old file 'vanilla' though the game "
+                          "may no longer show it; a mod that replaces a file with a fixed or identical copy (the "
+                          "Unofficial Patch) counts as replaced. Left out (summary.left_out) unless "
+                          "include_generated=true: each NPC's generated face (facegen), LOD and distant-terrain files "
+                          "(lod; xLODGen, TexGen and DynDOLOD make those), and the developers' test files (test). "
+                          "Creation Club archives only with creation_club=true. Use path and depth to look closer at "
+                          "one folder. Reads only.")
         return result
 
     def inspect_nif(self, args: dict[str, Any]) -> Any:
