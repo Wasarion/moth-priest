@@ -1,0 +1,472 @@
+"""Files and conflicts: which mod wins a file or a record, what two mods' files and records have in common, a patch
+plan for xEdit, and what swapping one mod for another would change.
+"""
+from __future__ import annotations
+
+import collections
+import fnmatch
+import os
+import re
+from typing import Any
+
+import mobase
+from PyQt6.QtCore import QSettings
+
+from . import modcompare, outputs, patches, pex, records, saves, skseinfo, toollogs, vfs
+from .mcp import ToolError
+from .skse import dll_file_version, parse_skse_log
+from .tools_base import OFFICIAL, ToolsBase, _flag, _unreadable_archives, _walk_visible, log
+
+
+class FilesTools(ToolsBase):
+    """Tools about who wins what. Only build_patch writes anything (a plan and an xEdit script)."""
+
+    SCRIPT_NAME = "Step - Apply Patch Plan.pas"
+    SCRIPT_MARK = "{ mo2-mcp: Step - Apply Patch Plan"
+
+    def file_origins(self, args: dict[str, Any]) -> Any:
+        rel = str(args["path"]).replace("/", "\\").lstrip("\\")
+        if rel.lower().startswith("data\\"):
+            rel = rel[5:]
+        origins = list(self.org.getFileOrigins(rel))
+        if not origins:
+            raise ToolError(f"'{rel}' is not in the virtual Data folder.")
+        return {"path": rel, "winner": origins[0], "also_provided_by": origins[1:], "resolved": self.org.resolvePath(rel)}
+
+    def file_winner(self, args: dict[str, Any]) -> Any:
+        pattern = vfs.norm(str(args["path"]))
+        limit = max(1, int(args.get("max") or 50))
+        inp = self.invoke(self._vfs_input, 60)
+        index = vfs.build(inp)
+        folders = {os.path.normcase(os.path.normpath(f)): n for n, f in inp.mods}
+        folders[os.path.normcase(os.path.normpath(inp.data_dir))] = "data"
+
+        def show(src: vfs.Source) -> dict[str, Any]:
+            out: dict[str, Any] = {"kind": src.kind, "owner": src.owner}
+            if src.archive:
+                out["archive"] = os.path.basename(src.archive)
+                out["archive_in"] = folders.get(os.path.normcase(os.path.dirname(os.path.normpath(src.archive))), "?")
+            out["size"] = src.size
+            return out
+
+        if any(c in pattern for c in "*?["):
+            paths = sorted(p for p in index.files if fnmatch.fnmatchcase(p, pattern))
+        else:
+            paths = [pattern] if pattern in index.files else []
+        result: dict[str, Any] = {"matches": [{"path": p, "winner": show(index.files[p][0]),
+                                               "overridden": [show(x) for x in index.files[p][1:]]} for p in paths[:limit]]}
+        if len(paths) > limit:
+            result["more"] = len(paths) - limit
+        if index.unreadable:
+            result["archives_unreadable"] = _unreadable_archives(index)
+        return result
+
+    def get_mod_conflicts(self, args: dict[str, Any]) -> Any:
+        ml = self.org.modList()
+        name = self._mod_name(args["name"])
+        mod = ml.getMod(name)
+        if mod.isSeparator():
+            raise ToolError(f"'{name}' is a separator.")
+        if not _flag(ml.state(name), mobase.ModState.ACTIVE):
+            raise ToolError(f"'{name}' is disabled. MO2 only tracks conflicts of enabled mods.")
+        examples = min(max(0, int(args.get("examples", 5))), 100)
+        root = mod.absolutePath()
+        beats: dict[str, list[str]] = collections.defaultdict(list)
+        loses: dict[str, list[str]] = collections.defaultdict(list)
+        checked = unique = 0
+        truncated = False
+        visible, _hidden = _walk_visible(root)
+        for shown in visible:
+            if checked >= 50000:
+                truncated = True
+                break
+            checked += 1
+            origins = list(self.org.getFileOrigins(shown.replace("/", os.sep)))
+            if name not in origins:
+                continue
+            if origins[0] == name:
+                if len(origins) == 1:
+                    unique += 1
+                for other in origins[1:]:
+                    beats[other].append(shown)
+            else:
+                loses[origins[0]].append(shown)
+        known = set(ml.allMods())
+
+        def summary(d: dict[str, list[str]]) -> list[dict[str, Any]]:
+            rows = sorted(d.items(), key=lambda kv: (-len(kv[1]), kv[0].lower()))
+            return [{"mod": k, "priority": ml.priority(k) if k in known else None,
+                     "files": len(v), "examples": v[:examples]} for k, v in rows]
+
+        return {
+            "mod": name,
+            "priority": ml.priority(name),
+            "files_checked": checked,
+            "truncated": truncated,
+            "files_without_conflict": unique,
+            "overrides": summary(beats),
+            "overridden_by": summary(loses),
+            "note": "Loose files only, without files MO2 hides (.mohidden); BSA contents are not compared. 'data' means the game's own Data folder.",
+        }
+
+    def compare_mods(self, args: dict[str, Any]) -> Any:
+        """Two installed mods side by side, as if the new one took the old one's place (see modcompare.py)."""
+        limit = None if args.get("full") else max(1, int(args.get("limit") or 20))
+
+        def cut(items: list[Any]) -> list[Any]:
+            return items if limit is None else items[:limit]
+
+        def collect() -> dict[str, Any]:
+            ml, pl = self.org.modList(), self.org.pluginList()
+            old, new = self._mod_name(str(args["old"])), self._mod_name(str(args["new"]))
+            for n in (old, new):
+                if ml.getMod(n).isSeparator():
+                    raise ToolError(f"'{n}' is a separator, not a mod.")
+            if old == new:
+                raise ToolError(f"'{old}' is the same mod twice: give the old and the new version.")
+            vfs_in = self._vfs_input()
+            active = sorted((p for p in pl.pluginNames() if pl.state(p) == mobase.PluginState.ACTIVE), key=pl.priority)
+            game = self.org.managedGame()
+            return {"old": old, "new": new,
+                    "old_dir": ml.getMod(old).absolutePath(), "new_dir": ml.getMod(new).absolutePath(),
+                    "old_enabled": _flag(ml.state(old), mobase.ModState.ACTIVE),
+                    "order": list(ml.allModsByProfilePriority()), "vfs": vfs_in,
+                    "active": [(p, self.org.resolvePath(p)) for p in active],
+                    "game_version": game.gameVersion(),
+                    "skse_log": os.path.join(game.documentsDirectory().absolutePath(), "SKSE", "skse64.log")}
+
+        st = self.invoke(collect, 60)
+        unreadable: list[dict[str, str]] = []
+        old_files = modcompare.mod_files(st["old_dir"], unreadable)
+        new_files = modcompare.mod_files(st["new_dir"], unreadable)
+        diff_files = modcompare.compare_files(old_files, new_files)
+
+        # scripts (also tell whether a side has a SkyUI menu)
+        old_pex = modcompare.script_bytes(st["old_dir"], old_files, unreadable)
+        new_pex = modcompare.script_bytes(st["new_dir"], new_files, unreadable)
+
+        def has_mcm(scripts: dict[str, bytes]) -> bool:
+            for data in scripts.values():
+                try:
+                    if pex.read(data).parent == "ski_configbase":
+                        return True
+                except pex.PexError:
+                    pass
+            return False
+        scripts_diff = modcompare.compare_scripts(old_pex, new_pex)
+        old_kinds = modcompare.content_kinds(old_files, has_mcm(old_pex))
+        new_kinds = modcompare.content_kinds(new_files, has_mcm(new_pex))
+
+        # plugins of each side, and the other active plugins in load order
+        def side_plugins(folder: str) -> list[records.Source]:
+            out = []
+            for f in sorted(os.listdir(folder), key=str.lower):
+                if f.lower().endswith(modcompare.PLUGINS) and os.path.isfile(os.path.join(folder, f)):
+                    src = records.Source(f, os.path.join(folder, f), bool(OFFICIAL.match(f)))
+                    why = records.probe(src)
+                    if why:
+                        unreadable.append({"file": f, "error": why})
+                    else:
+                        out.append(src)
+            return out
+        old_srcs, new_srcs = side_plugins(st["old_dir"]), side_plugins(st["new_dir"])
+        side_names = {s.name.lower() for s in old_srcs + new_srcs}
+        others: list[records.Source] = []
+        for name, path in st["active"]:
+            if name.lower() in side_names or not path or not os.path.isfile(path):
+                continue
+            src = records.Source(name, path, bool(OFFICIAL.match(name)))
+            if records.probe(src) is None:
+                others.append(src)
+        rdiff = modcompare.compare_records(old_srcs, new_srcs)
+        deps = modcompare.dependents(rdiff, others)
+
+        # the swap: the new mod at the old mod's place, its plugins where the old ones load
+        active_names = [n for n, _ in st["active"]]
+        placed = [s_.name for s_ in new_srcs]
+        new_plugins_order, assumptions = modcompare.simulate_order(active_names, [s_.name for s_ in old_srcs], placed)
+        if not st["old_enabled"]:
+            assumptions.append("The old mod is disabled: its files are compared as if it were enabled at its place in "
+                               "the left pane.")
+        order = {n.lower(): i for i, n in enumerate(new_plugins_order)}
+        new_order = {n.lower(): order[n.lower()] for n in placed}
+        rec_conflicts = modcompare.record_conflicts(rdiff, others, order, new_order)
+
+        vin: vfs.VfsInput = st["vfs"]
+        mods = [(n, f) for n, f in vin.mods if n != st["old"] and n != st["new"]]
+        priority = {n: i for i, n in enumerate(st["order"])}
+        mods.append((st["new"], st["new_dir"]))
+        mods.sort(key=lambda m: priority.get(st["old"] if m[0] == st["new"] else m[0], -1))
+        index = vfs.build(vfs.VfsInput(mods, vin.overwrite, vin.data_dir, new_plugins_order, vin.game_ini))
+        new_plugin_names = {n.lower() for n in placed}
+
+        def new_wins(rel: str) -> tuple[bool, list[str], bool]:
+            """Does the new mod's copy win; the other mods that have the path; does the game itself have it."""
+            sources = index.files.get(vfs.norm(rel), [])
+            mine = [x for x in sources if (x.kind == "mod" and x.owner == st["new"])
+                    or (x.kind == "bsa" and x.owner.lower() in new_plugin_names)]
+            game = [x for x in sources if x.kind == "data" or (x.kind == "bsa" and x.owner.lower().endswith(modcompare.ARCHIVES))]
+            others_ = [x.owner for x in sources if x not in mine and x not in game]
+            return bool(sources) and sources[0] in mine, others_, bool(game)
+
+        conflicts, seen_in_game, game_files = [], list(diff_files["removed"]), 0
+        for rel in diff_files["added"] + diff_files["changed"]:
+            wins, also, in_game = new_wins(rel)
+            game_files += in_game
+            if wins:
+                seen_in_game.append(rel)
+            if also:
+                conflicts.append({"path": rel, "also_in": sorted(set(also)), "result": "wins" if wins else "loses"})
+        conflicts.sort(key=lambda c: (c["result"] != "loses", c["path"]))  # losses first: they are the surprises
+
+        # SKSE DLLs
+        log_skse = ""
+        if os.path.isfile(st["skse_log"]):
+            with open(st["skse_log"], encoding="utf-8", errors="replace") as f:
+                log_skse = parse_skse_log(f.read()).skse_version
+        address_files = {k.rsplit("\\", 1)[-1] for k in index.files if k.startswith("skse\\plugins\\") and k.endswith(".bin")}
+        dlls = {"old": old_files, "new": new_files}
+        dll_names = {side: {r.rsplit("/", 1)[-1]: e for r, e in files.items() if r.startswith("skse/plugins/")
+                            and r.endswith(".dll") and e.path} for side, files in dlls.items()}
+        real = {side: {os.path.basename(e.path).lower(): os.path.basename(e.path) for e in d.values()}
+                for side, d in dll_names.items()}
+        skse_new = []
+        for low, entry in sorted(dll_names["new"].items()):
+            row: dict[str, Any] = {"dll": real["new"][low]}
+            try:
+                info = skseinfo.read(entry.path)
+                row["game_fit"] = skseinfo.game_fit(info, st["game_version"], log_skse, address_files)
+                if info.plugin_version:
+                    row["plugin_version"] = info.plugin_version
+            except (OSError, ValueError) as e:
+                row["game_fit"] = [f"unreadable: {e}"]
+            version = dll_file_version(entry.path)
+            if version:
+                row["file_version"] = version
+            skse_new.append(row)
+        changed_paths = set(diff_files["changed"])
+        skse = {"added": sorted(real["new"][k] for k in dll_names["new"] if k not in dll_names["old"]),
+                "removed": sorted(real["old"][k] for k in dll_names["old"] if k not in dll_names["new"]),
+                "changed": sorted(real["new"][k] for k in dll_names["new"] if f"skse/plugins/{k}" in changed_paths),
+                "new": skse_new}
+
+        # newest save
+        found = self._newest_save()
+        if isinstance(found, str):
+            newest: dict[str, Any] = {"save": None, "note": found}
+        else:
+            try:
+                names = saves.papyrus(found[1].papyrus).scripts if found[1].papyrus else []
+                newest = {"save": found[0], **modcompare.save_use(names, old_pex, limit)}
+            except saves.SaveError as e:
+                newest = {"save": found[0], "note": f"its script data could not be read: {e}"}
+
+        # reruns
+        file_runs = modcompare.file_reruns(seen_in_game)
+        rec_runs = modcompare.record_reruns(rdiff)
+        reruns = {}
+        for tool in ("pgpatcher", "xlodgen", "texgen", "dyndolod", "grass", "pandora"):
+            why = [f"file: {p}" for p in file_runs.get(tool, [])] + [f"records: {t}" for t in rec_runs.get(tool, [])]
+            reruns[tool] = {"rerun": bool(why), "why": cut(why)}
+
+        # scripts the old mod ships that the game or another mod still provides after the swap
+        still = {k.rsplit("\\", 1)[-1][:-4] for k in index.files if k.startswith("scripts\\") and k.endswith(".pex")}
+        signs = modcompare.new_game_signs(rdiff, scripts_diff, deps, still)
+        roots = [st["old_dir"], st["new_dir"], vin.data_dir, os.path.dirname(st["old_dir"])]
+        for u in unreadable:
+            u["error"] = modcompare.scrub(u["error"], roots)
+        for row in skse_new:
+            row["game_fit"] = [modcompare.scrub(v, roots) for v in row["game_fit"]]
+        if "note" in newest:
+            newest["note"] = modcompare.scrub(newest["note"], roots)
+        scripts_lists = {k: v for k, v in scripts_diff.items() if isinstance(v, list)}
+        anims = modcompare.animation_changes(diff_files)
+        return {
+            "old": st["old"], "new": st["new"],
+            "content": {"old_kinds": sorted(old_kinds), "new_kinds": sorted(new_kinds),
+                        "new_kinds_only": sorted(new_kinds - old_kinds), "gone_kinds": sorted(old_kinds - new_kinds)},
+            "files": {"counts": {k: len(v) for k, v in diff_files.items()}
+                      | {"conflicts": len(conflicts), "loses": sum(1 for c in conflicts if c["result"] == "loses"),
+                         "overrides_game_files": game_files},
+                      **{k: cut(v) for k, v in diff_files.items()}, "conflicts": cut(conflicts)},
+            "plugins": {"plugins": rdiff.plugins, "headers": rdiff.headers, "by_type": rdiff.by_type,
+                        "counts": {"own_removed": len(rdiff.own_removed), "renumbered": len(rdiff.renumbered),
+                                   **{f"examples_{k}": len(v) for k, v in rdiff.examples.items()}},
+                        "examples": {k: cut(v) for k, v in rdiff.examples.items()},
+                        "own_removed": cut(rdiff.own_removed), "renumbered": cut(rdiff.renumbered),
+                        "quests": rdiff.quests, "matched_by_editor_id": rdiff.matched_by_editor_id,
+                        "conflicts": {"count": len(rec_conflicts), "loses": sum(1 for c in rec_conflicts if c["result"] == "loses"),
+                                      "examples": cut(rec_conflicts)}},
+            "dependents": cut([{**d, "examples": cut(d["examples"])} for d in deps]),
+            "skse": skse,
+            "scripts": {"counts": {k: len(v) for k, v in scripts_lists.items()}, **{k: cut(v) for k, v in scripts_lists.items()}},
+            "animations": {"counts": {k: len(v) for k, v in anims.items()}, **{k: cut(v) for k, v in anims.items()}},
+            "new_game_signs": [{**x, "count": len(x["examples"]), "examples": cut(x["examples"])} for x in signs],
+            "newest_save": newest,
+            "reruns": reruns,
+            "assumptions": assumptions,
+            "unreadable": unreadable,
+            "note": "The tool lists facts and warning signs, not verdicts: read the mod's changelog and the Step forum "
+                    "before deciding. Lists show the first items; counts are complete (full: true shows everything).",
+        }
+
+    def record_conflicts(self, args: dict[str, Any]) -> Any:
+        focus = self._plugin_names_lower(args.get("plugins"))
+        ignore = self._plugin_names_lower(args.get("ignore"))
+        sigs = {str(x).strip() for x in args.get("signatures") or []} or None
+        reverted_only = bool(args.get("reverted_only"))
+        max_groups = int(args.get("max_groups") or 30)
+        n_examples = int(args.get("examples") or 3)
+
+        sources, origin, unreadable = self._plugin_sources(ignore)
+        losses, stats, scan = records.find_losses(sources, focus or None, sigs, bool(args.get("include_official")))
+        if reverted_only:
+            losses = [x for x in losses if x.reverted]
+        groups: dict[tuple[int, int], dict[str, Any]] = {}
+        for loss in losses:
+            g = groups.setdefault((loss.loser, loss.winner), {
+                "loser": sources[loss.loser].name, "loser_mod": origin.get(sources[loss.loser].name),
+                "winner": sources[loss.winner].name, "winner_mod": origin.get(sources[loss.winner].name),
+                "records": 0, "reverted": 0, "overwritten_only": 0, "types": collections.Counter(), "examples": []})
+            g["records"] += 1
+            g["reverted" if loss.reverted else "overwritten_only"] += 1
+            g["types"][loss.sig] += 1
+            g["examples"].append(loss)
+        rows = sorted(groups.values(), key=lambda g: (-g["reverted"], -g["records"], g["loser"], g["winner"]))
+        for g in rows:
+            ex = sorted(g["examples"], key=lambda x: (not x.reverted, x.sig, x.edid))[:n_examples]
+            g["examples"] = [{"record": records.record_label(x, scan), "reverted": x.reverted,
+                              "overwritten": x.overwritten} for x in ex]
+            g["types"] = dict(g["types"].most_common())
+        result: dict[str, Any] = {
+            "plugins_compared": len(sources),
+            "records_compared": stats["records_compared"],
+            "records_with_lost_changes": len({x.key for x in losses}),
+            "pairs": len(rows),
+            "groups": rows[:max_groups],
+        }
+        if len(rows) > max_groups:
+            result["more_groups"] = len(rows) - max_groups
+        if unreadable:
+            result["unreadable"] = unreadable
+        result["note"] = ("Each group is a plugin whose changes (loser) are not kept by the plugin that wins those records in "
+                          "game (winner). 'reverted': the winner carries the master's original value, so the loser's change "
+                          "is undone - usually a missing patch. 'overwritten': the winner has its own value, which is often "
+                          "intended. Fields are subrecord types (e.g. DESC, PKID, VMAD); open the records in xEdit to see "
+                          "them. Reads files only; nothing is changed and no patch is made.")
+        return result
+
+    def _xedit_scripts(self) -> str:
+        """xEdit's Edit Scripts folder, from the xEdit executable configured in MO2."""
+        s = QSettings(self._ini_path(), QSettings.Format.IniFormat)
+        exes = []
+        for i in range(s.beginReadArray("customExecutables")):
+            s.setArrayIndex(i)
+            exes.append((str(s.value("title", "")), str(s.value("binary", ""))))
+        s.endArray()
+        folders = toollogs.tool_folders(exes, "xedit")
+        for folder in folders:
+            scripts_dir = os.path.join(folder, "Edit Scripts")
+            if os.path.isdir(scripts_dir):
+                return scripts_dir
+        if not folders:
+            raise ToolError("No xEdit executable is configured in MO2, so its Edit Scripts folder is unknown.")
+        raise ToolError(f"xEdit's Edit Scripts folder was not found in {', '.join(folders)}.")
+
+    def build_patch(self, args: dict[str, Any]) -> Any:
+        name = str(args.get("name") or "").strip()
+        if name.lower().endswith(".esp"):
+            name = name[:-4]
+        reserved = re.fullmatch(r"(?i)last|con|prn|aux|nul|com\d|lpt\d", name) or re.search(r"(?i)\.es[ml]$", name)
+        if reserved or not re.fullmatch(r"[A-Za-z0-9 _.&()'-]{1,80}", name) or ".." in name or not name.strip(". "):
+            raise ToolError("Give 'name': the patch file name (letters, digits, spaces and _ . & ( ) ' -; an .esp, not "
+                            "'last' or a Windows device name), e.g. 'Step - NPC Patch'.")
+        scripts_dir = self.invoke(self._xedit_scripts, 30)
+        plans_dir = os.path.join(scripts_dir, "mo2-mcp")
+        plan_path = os.path.join(plans_dir, name + ".txt")
+        if args.get("verify"):
+            if not os.path.isfile(plan_path):
+                raise ToolError(f"No plan named '{name}' in {plans_dir}.")
+            with open(plan_path, encoding="utf-8-sig") as f:
+                try:
+                    patch, recs = patches.read_plan(f.read())
+                except ValueError as e:
+                    raise ToolError(str(e)) from e
+            sources, _, unreadable = self._plugin_sources()
+            checked, problems = patches.verify(patch, recs, sources)
+            out: dict[str, Any] = {"patch": patch, "plan_file": plan_path, "records_in_plan": len(recs),
+                                   "records_checked": checked, "ok": not problems,
+                                   "problems": [{k: v for k, v in vars(c).items() if v} for c in problems[:100]]}
+            if len(problems) > 100:
+                out["problems_more"] = len(problems) - 100
+            if unreadable:
+                out["unreadable"] = unreadable
+            return out
+        winners = self._plugin_names_lower(args.get("winners"))
+        if not winners:
+            raise ToolError("Give 'winners': the winning plugins whose records should be patched (never generated ones).")
+        focus = self._plugin_names_lower(args.get("plugins"))
+        ignore = self._plugin_names_lower(args.get("ignore"))
+        sigs = {str(x).strip() for x in args.get("signatures") or []} or None
+        sources, origin, unreadable = self._plugin_sources(ignore)
+        losses, stats, scan = records.find_losses(sources, focus or None, sigs, bool(args.get("include_official")))
+        mod_of = {p.lower(): m.lower() for p, m in origin.items()}
+        facegen = self._facegen_owners(losses, sources, scan, winners, mod_of)
+        recs, skipped = patches.plan(losses, sources, scan, winners, facegen, mod_of)
+        if not recs:
+            raise ToolError(f"Nothing to patch: no reverted changes in records won by {', '.join(sorted(winners))}"
+                            + (f" that can be patched ({len(skipped)} fields skipped)." if skipped else "."))
+        if os.path.exists(plan_path) and not args.get("overwrite"):
+            raise ToolError(f"A plan named '{name}' already exists. Use another name, or overwrite: true.")
+        script_path = os.path.join(scripts_dir, self.SCRIPT_NAME)
+        if os.path.exists(script_path):
+            with open(script_path, encoding="utf-8", errors="replace") as f:
+                if not f.readline().startswith(self.SCRIPT_MARK):
+                    raise ToolError(f"{script_path} exists and wasn't written by mo2-mcp; rename or remove it first.")
+        patch = name + ".esp"
+        text = patches.plan_text(patch, recs)
+        os.makedirs(plans_dir, exist_ok=True)
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "apply_patch_plan.pas"), encoding="utf-8") as f:
+            script = f.read()
+        with open(script_path, "w", encoding="utf-8", newline="\r\n") as f:
+            f.write(script)
+        # with a byte order mark: without one xEdit's script engine may read the file as ANSI or UTF-16
+        with open(plan_path, "w", encoding="utf-8-sig", newline="") as f:
+            f.write(text)
+        with open(os.path.join(plans_dir, "last.txt"), "w", encoding="utf-8-sig", newline="") as f:
+            f.write(name + "\r\n")
+        log.info(f"build_patch wrote {plan_path} ({len(recs)} records)")
+        by_winner = collections.Counter(r.winner for r in recs)
+        out = {"patch": patch, "plan_file": plan_path, "script_file": script_path, "records": len(recs),
+               "fields": sum(len(r.parts) for r in recs), "by_winner": dict(by_winner.most_common()),
+               "records_compared": stats["records_compared"],
+               "skipped": [vars(x) for x in skipped[:50]], "examples": text.splitlines()[1:11],
+               "next_steps": (f"Run xEdit through MO2 with all plugins, right-click a plugin > Apply Script > "
+                              f"'Step - Apply Patch Plan', enter '{name}', check the records, close xEdit and save. "
+                              f"Then run build_patch with name '{name}' and verify: true.")}
+        if len(skipped) > 50:
+            out["skipped_more"] = len(skipped) - 50
+        kept = [k for r in recs for k in r.kept]
+        if kept:
+            out["kept"] = [vars(k) for k in kept[:50]]
+            if len(kept) > 50:
+                out["kept_more"] = len(kept) - 50
+        if unreadable:
+            out["unreadable"] = unreadable
+        return out
+
+    def _facegen_owners(self, losses: list[records.Loss], sources: list[records.Source], scan: records.Scanner,
+                        winners: set[str], mod_of: dict[str, str]) -> dict[tuple[str, int], set[str]]:
+        """For NPCs whose face data the winner reverted: the owner and mod (lower case) of the FaceGen mesh in use."""
+        wanted = {(scan.owner_names[x.key >> 24], x.key & 0xFFFFFF) for x in losses
+                  if x.sig == "NPC_" and sources[x.winner].name.lower() in winners and patches.FACE.intersection(x.reverted)}
+        if not wanted:
+            return {}
+        inp = self.invoke(self._vfs_input, 60)
+        index = vfs.build(inp)
+        generated = {name.lower() for name, folder in inp.mods if outputs.detect_kind(folder)}
+        out: dict[tuple[str, int], set[str]] = {}
+        for master, object_id in wanted:
+            path = f"meshes\\actors\\character\\facegendata\\facegeom\\{master}\\{object_id:08x}.nif"
+            out[(master, object_id)] = patches.facegen_in_use([s.owner for s in index.files.get(path, [])], generated, mod_of)
+        return out
