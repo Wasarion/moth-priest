@@ -120,7 +120,9 @@ class Org:
     def profilePath(s): return os.path.join(s.root,"profiles",s.profile_name)
     lol_token = ""
     papyrus_analyzer = ""
-    def pluginSetting(s,p,k): return {"port": 52599, "extra_instructions": "Follow the Step guide.", "lol_token": s.lol_token, "papyrus_analyzer": s.papyrus_analyzer}[k]
+    read_only = False; ask_downloads = True; ask_programs = True
+    def pluginSetting(s,p,k): return {"port": 52599, "extra_instructions": "Follow the Step guide.", "lol_token": s.lol_token, "papyrus_analyzer": s.papyrus_analyzer,
+                                      "read_only": s.read_only, "ask_before_downloads": s.ask_downloads, "ask_before_programs": s.ask_programs}[k]
     def onUserInterfaceInitialized(s,cb): return True
     profile_hooks = []
     def onProfileChanged(s,cb): s.profile_hooks.append(cb); return True
@@ -213,6 +215,9 @@ def open_problems():
     problems_seen["left_open"] = dlg.isVisible()
 notif.triggered.connect(open_problems)
 plug._confirm_install = lambda a,n: False  # simulate "No" in the dialog
+# the questions MO2 asks before a download, an upload or a program: recorded, answered "yes" unless a test says otherwise
+asked_q = []; answer_q = {"next": "yes"}
+plug._question = lambda title, text, again: (asked_q.append((title, text, again)), answer_q["next"])[1]
 # rebuild server so the patched confirm is used
 plug.stop(); plug.start()
 conn = json.loads(P.CONNECTION_FILE.read_text())
@@ -2284,6 +2289,70 @@ def client():
             plug._invoker.invoke(lambda: (cq_.close(), cq_.deleteLater()))
         check("status light: amber 'install question' while MO2 asks the user to confirm an install",
               wq_ == ("install question", ""))
+        def show_question_():
+            from PyQt6.QtWidgets import QDialog as QD_
+            d = QD_(); d.setWindowTitle("Moth Priest – start a program?"); d.setModal(True); d.show(); return d
+        cq2_ = plug._invoker.invoke(show_question_)
+        try:
+            wq2_ = plug._invoker.invoke(plug._waits)
+        finally:
+            plug._invoker.invoke(lambda: (cq2_.close(), cq2_.deleteLater()))
+        check("status light: amber too while one of the plugin's other questions is open (a download, an upload, a program)",
+              wq2_ == ("your answer in MO2", ""))
+        from PyQt6.QtWidgets import QMessageBox as QMB_, QApplication as QApp_
+        def answer_box_(label):
+            def press():
+                for w in QApp_.topLevelWidgets():
+                    if isinstance(w, QMB_) and w.isVisible():
+                        seen_box_.append((w.windowTitle(), w.text(), [b.text() for b in w.buttons()], w.defaultButton().text()))
+                        if label == "close": w.reject()
+                        else: [b for b in w.buttons() if b.text() == label][0].click()
+            QTimer.singleShot(50, press)
+            return P.McpPlugin._question(plug, "Moth Priest – test?", "The AI wants X", "Yes, and don't ask again")
+        seen_box_ = []
+        ans_ = [plug._invoker.invoke(lambda l=l: answer_box_(l), 20) for l in ("Yes", "Yes, and don't ask again", "No", "close")]
+        check("the question window: Yes, 'don't ask again' and No give yes, again and no; No is the default button and closing the window is a no",
+              ans_ == ["yes", "again", "no", "no"] and seen_box_[0][0] == "Moth Priest – test?" and seen_box_[0][1] == "The AI wants X"
+              and sorted(seen_box_[0][2]) == ["No", "Yes", "Yes, and don't ask again"] and seen_box_[0][3] == "No")
+        def two_buttons_():
+            def press():
+                for w in QApp_.topLevelWidgets():
+                    if isinstance(w, QMB_) and w.isVisible():
+                        seen_box_.append(sorted(b.text() for b in w.buttons())); w.reject()
+            QTimer.singleShot(50, press)
+            return P.McpPlugin._question(plug, "t", "x", "")
+        plug._invoker.invoke(two_buttons_, 20)
+        check("the question window: a question that must be asked every time has no 'don't ask again' button", seen_box_[-1] == ["No", "Yes"])
+        from PyQt6.QtCore import Qt as Qtq_
+        fmt_ = []
+        def fmt_box_():
+            def press():
+                for w in QApp_.topLevelWidgets():
+                    if isinstance(w, QMB_) and w.isVisible():
+                        fmt_.append((w.textFormat(), w.text())); w.reject()
+            QTimer.singleShot(50, press)
+            return P.McpPlugin._question(plug, "t", "<b>bold</b> <a href='x'>link</a>", "")
+        plug._invoker.invoke(fmt_box_, 20)
+        check("the question window: its text is plain text, never rendered as rich text", fmt_ and fmt_[0][0] == Qtq_.TextFormat.PlainText
+              and fmt_[0][1] == "<b>bold</b> <a href='x'>link</a>")
+        q0_, w0_ = plug._question, P.QUESTION_WAIT
+        remembered_ = []
+        try:
+            plug._question = P.McpPlugin._question.__get__(plug); P.QUESTION_WAIT = 0.5
+            try:
+                plug._put_question(P.Ask("Moth Priest – slow?", "nobody answers", "again", lambda: remembered_.append(1))); late_ = ""
+            except P.ToolError as ex_:
+                late_ = str(ex_)
+            time.sleep(0.5)
+            open_ = plug._invoker.invoke(lambda: [w.windowTitle() for w in QApp_.topLevelWidgets() if isinstance(w, QMB_) and w.isVisible()], 20)
+        finally:
+            plug._question, P.QUESTION_WAIT = q0_, w0_
+        check("a question nobody answers in time fails the call, closes its window, remembers nothing, and leaves MO2 free again",
+              "no answer" in late_ and "Nothing was done" in late_ and open_ == [] and remembered_ == [])
+        from mo2_mcp import mcp as M_
+        check("text from the AI shown in a question: control characters and line breaks become visible marks, long text is cut with a count",
+              M_.shown("a\nb\tc\u202ed") == "a⏎b␣c�d" and len(M_.shown("x" * 1000)) < 260 and "800 more" in M_.shown("x" * 1000)
+              and M_.shown("plain text") == "plain text")
         plug._invoker.invoke(lambda: plug._on_ui(win))
         check("plugin: the status light is built, nothing waits when idle",
               plug._status is not None and plug._status.light is None and plug._invoker.invoke(plug._waits) == ("", ""))
@@ -2327,6 +2396,16 @@ def client():
         e,t = call("create_mod_from_overwrite", {"name":"SKSE","into_existing":True,"only":["engine.ini"]})
         check("clash in existing mod refused, file kept", e and "already exist" in t and os.path.exists(os.path.join(ow,"engine.ini")))
         was_active = "SKSE" in org.ml.active
+        asked_q.clear(); answer_q["next"] = "no"
+        e,t = call("create_mod_from_overwrite", {"name":"SKSE","into_existing":True,"replace_files":True})
+        with open(os.path.join(org.modsPath(),"SKSE","engine.ini")) as f: kept_text = f.read()
+        e2,t2 = call("create_mod_from_overwrite", {"name":"SKSE","into_existing":True,"replace_files":True,"dry_run":True})
+        check("create_mod_from_overwrite: replace_files is asked about in MO2, naming the mod and saying the old files are lost; "
+              "a No moves and replaces nothing; a dry run asks nothing",
+              e and "said no in MO2" in t and kept_text != "new" and os.path.exists(os.path.join(ow,"engine.ini")) and len(asked_q) == 1
+              and "SKSE" in asked_q[0][1] and "lost" in asked_q[0][1] and asked_q[0][2] == "" and not e2
+              and "1 file" in asked_q[0][1] and "engine.ini" in asked_q[0][1])
+        answer_q["next"] = "yes"
         e,t = call("create_mod_from_overwrite", {"name":"SKSE","into_existing":True,"replace_files":True}); r=json.loads(t)
         with open(os.path.join(org.modsPath(),"SKSE","engine.ini")) as f: replaced_text = f.read()
         check("into_existing moves the rest and replaces with replace_files",
@@ -2516,6 +2595,32 @@ def client():
         try:
             org.lol_token = "TOKEN-XYZ-987"
             fk_.reply = {"data": {"slug": "step-test", "private": True, "expires": None, "files": [{"clean_name": "modlist.txt"}]}}
+            asked_q.clear(); answer_q["next"] = "no"
+            e,t = call("share_load_order", {"name": "Step test", "private": False, "expires": "3h"})
+            check("share_load_order asks in MO2 before anything leaves the PC: the website, the profile, the list's name, public or private, "
+                  "the files, how long it stays; a No uploads nothing, and the question can't be switched off or remembered",
+                  e and "said no in MO2" in t and fk_.requests == [] and len(asked_q) == 1 and "loadorderlibrary.com" in asked_q[0][1]
+                  and "Step test" in asked_q[0][1] and "public" in asked_q[0][1] and org.profileName() in asked_q[0][1]
+                  and "INI" in asked_q[0][1] and "3 hours" in asked_q[0][1] and asked_q[0][2] == "" and "TOKEN" not in asked_q[0][1])
+            e,t = call("share_load_order", {"name": "Step test\nWho can see it: only people with the link (private)", "private": False,
+                                            "description": "see http://x.example", "backup": ""})
+            ut_ = asked_q[-1][1]
+            check("share_load_order: text from the AI can't fake a line of the question (a line break in the name), and the description that gets "
+                  "published and the backup that gets sent are shown too",
+                  e and "\nWho can see it: only people with the link (private)" not in ut_ and "everyone (public)" in ut_
+                  and "see http://x.example" in ut_ and "Backup:" in ut_ and fk_.requests == [])
+            org.lol_token = ""; n9_ = len(asked_q)
+            e,t = call("share_load_order", {"expires": "perm"}); e2,t2 = call("share_load_order", {"update": "step-test"})
+            org.lol_token = "TOKEN-XYZ-987"
+            check("share_load_order: a call that is refused anyway (anonymous and permanent, an update without a token) asks the user nothing",
+                  e and e2 and len(asked_q) == n9_)
+            from PyQt6.QtWidgets import QDialog as QDs_
+            ws_ = plug._invoker.invoke(lambda: (lambda d: (d.setWindowTitle("Other window"), d.setModal(True), d.show(), d)[3])(QDs_()))
+            e,t = call("share_load_order", {"name": "Step test"})
+            plug._invoker.invoke(lambda: (ws_.close(), ws_.deleteLater()))
+            check("share_load_order: while another window is open in MO2 the question is not asked and nothing is uploaded; the error names the window",
+                  e and "Other window" in t and len(asked_q) == n9_ and fk_.requests == [])
+            answer_q["next"] = "yes"
             e,t = call("share_load_order", {"name": "Step test"}); r_ = json.loads(t) if not e else {}
             check("share_load_order creates a list from a fresh (or reused) backup",
                   not e and r_["slug"] == "step-test" and r_["page"] == lolm_.SITE + "step-test" and r_["created"] is True
@@ -2766,6 +2871,65 @@ def client():
         check("wait_for_download still not finished", not e and json.loads(t)["status"]=="not finished")
         e,t = call("wait_for_download", {"download_id":99}); check("wait for unknown download refused", e and "Unknown" in t)
         e,t = call("download_mod", {"mod_id":0,"file_id":5}); check("bad mod id refused", e and "positive" in t)
+        # -- the install question says where the archive is and where it came from --
+        from mo2_mcp import tools_install as TI_
+        dl_ = org.downloadsPath(); arc_ = os.path.join(dl_, "Some Mod-123-1-0.7z"); open(arc_, "w").close()
+        with open(arc_ + ".meta", "w") as f: f.write("[General]\nmodID=123\nfileID=456\nmodName=Some Mod\nversion=1.0\n")
+        other_ = os.path.join(tmp, "elsewhere"); os.makedirs(other_, exist_ok=True); arc2_ = os.path.join(other_, "SkyUI_5_2_SE.7z"); open(arc2_, "w").close()
+        it1_ = TI_.install_text(arc_, "Some Mod", dl_); it2_ = TI_.install_text(arc2_, "", dl_)
+        it3_ = TI_.install_text(os.path.join(dl_, "sub", "..", "..", "elsewhere", "SkyUI_5_2_SE.7z"), "", dl_)
+        check("install question: an archive in MO2's downloads folder is shown with what its .meta says of Nexus, and the name it gets",
+              "Some Mod-123-1-0.7z" in it1_ and "in MO2's downloads folder" in it1_ and "mod 123" in it1_ and "file 456" in it1_
+              and "Some Mod" in it1_ and 'as "Some Mod"' in it1_)
+        check("install question: an archive from anywhere else is shown with its whole folder and a warning, also when the path climbs out with ..",
+              "NOT in MO2's downloads folder" in it2_ and other_ in it2_ and "No Nexus information" in it2_
+              and "NOT in MO2's downloads folder" in it3_ and other_ in it3_)
+        with open(arc2_ + ".meta", "w") as f: f.write("[General]\nmodID=3863\nmodName=SkyUI\n")
+        arc3_ = os.path.join(dl_, "Big-9-1.7z"); open(arc3_, "w").close()
+        with open(arc3_ + ".meta", "w") as f: f.write("[General]\n" + "junk=" + "x" * 200_000 + "\nmodID=9\n")
+        arc4_ = os.path.join(dl_, "Odd-5-1.7z"); open(arc4_, "w").close()
+        with open(arc4_ + ".meta", "w") as f: f.write("[General]\nmodID=5\nmodName=Nice\\nNOT a real line\n")
+        it4_ = TI_.install_text(arc2_, "", dl_); it5_ = TI_.install_text(arc3_, "", dl_); it6_ = TI_.install_text(arc4_, "evil\nin MO2's downloads folder", dl_)
+        check("install question: a .meta beside a file outside the downloads folder is not believed; only the start of a .meta is read; "
+              "a mod name from the AI can't fake a line",
+              "3863" not in it4_ and "No Nexus information" in it4_ and "mod 9" not in it5_
+              and "\nin MO2's downloads folder" not in it6_.split("as ", 1)[1])
+        from PyQt6.QtWidgets import QMessageBox as QMBi_, QApplication as QAppi_
+        from PyQt6.QtCore import Qt as Qti_
+        seen_i_ = []
+        def real_confirm_():
+            def press():
+                for w in QAppi_.topLevelWidgets():
+                    if isinstance(w, QMBi_) and w.isVisible():
+                        seen_i_.append((w.windowTitle(), w.text(), w.textFormat(), w.defaultButton().text())); w.reject()
+            QTimer.singleShot(50, press)
+            return P.McpPlugin._confirm_install(plug, arc_, "Some Mod")
+        ci_ = plug._invoker.invoke(real_confirm_, 20)
+        check("install question: the real window shows that text as plain text, with No as the default, and closing it is a no",
+              ci_ is False and seen_i_ and seen_i_[0][0] == P.CONFIRM_TITLE and "in MO2's downloads folder" in seen_i_[0][1] and "mod 123" in seen_i_[0][1]
+              and seen_i_[0][2] == Qti_.TextFormat.PlainText and seen_i_[0][3] == "No")
+        # -- MO2 asks the user before a download --
+        asked_q.clear(); dm_ = org.downloadManager(); d0_ = len(dm_.started)
+        e,t = call("download_mod", {"mod_id":0,"file_id":5})
+        check("download_mod: wrong ids are refused before the user is asked anything", e and "positive" in t and asked_q == [])
+        answer_q["next"] = "no"
+        e,t = call("download_mod", {"mod_id":199063,"file_id":7,"wait_seconds":1})
+        check("download_mod asks in MO2 first, naming the Nexus mod, the file and its page; a No stops it before anything is downloaded",
+              e and "said no in MO2" in t and len(dm_.started) == d0_ and len(asked_q) == 1 and "199063" in asked_q[0][1]
+              and "file 7" in asked_q[0][1] and "nexusmods.com/skyrimspecialedition/mods/199063" in asked_q[0][1]
+              and asked_q[0][2] != "" and "Moth Priest" in asked_q[0][0])
+        answer_q["next"] = "yes"
+        e,t = call("download_mod", {"mod_id":199063,"file_id":1,"wait_seconds":1}); e2,t2 = call("download_mod", {"mod_id":199063,"file_id":1,"wait_seconds":1})
+        check("download_mod: a Yes lets that one download through, and the next one is asked about again",
+              not e and not e2 and len(asked_q) == 3 and len(dm_.started) == d0_ + 2)
+        answer_q["next"] = "again"
+        e,t = call("download_mod", {"mod_id":199063,"file_id":1,"wait_seconds":1}); answer_q["next"] = "no"
+        e2,t2 = call("download_mod", {"mod_id":199063,"file_id":1,"wait_seconds":1})
+        check("download_mod: 'don't ask again' holds until MO2 restarts", not e and not e2 and len(asked_q) == 4)
+        plug._tools._downloads_trusted = False; org.ask_downloads = False
+        e,t = call("download_mod", {"mod_id":199063,"file_id":1,"wait_seconds":1})
+        check("download_mod: with ask_before_downloads off nothing is asked", not e and len(asked_q) == 4)
+        org.ask_downloads = True; answer_q["next"] = "yes"
         # -- nexus_files --
         from mo2_mcp import nexus as nx_
         from fixtures import FakeNexus
@@ -3527,8 +3691,9 @@ def client():
         ini_ = os.path.join(tmp, "ModOrganizer.ini"); ini_keep_ = open(ini_).read()
         exe_ = lambda i, title, binary: f"{i}\\title={title}\n{i}\\binary={binary}\n{i}\\arguments=\n{i}\\workingDirectory=\n"
         with open(ini_, "w") as f:
-            f.write("[customExecutables]\nsize=4\n" + exe_(1, "xEdit", "H:/T/SSEEdit.exe") + exe_(2, "XEdit", "H:/T2/SSEEdit.exe")
-                    + exe_(3, "LOOT", "H:/L/LOOT.exe") + exe_(4, "LOOT beta", "H:/L2/LOOT.exe"))
+            f.write("[customExecutables]\nsize=5\n" + exe_(1, "xEdit", "H:/T/SSEEdit.exe") + exe_(2, "XEdit", "H:/T2/SSEEdit.exe")
+                    + exe_(3, "LOOT", "H:/L/LOOT.exe") + exe_(4, "LOOT beta", "H:/L2/LOOT.exe")
+                    + "5\\title=Wrye\n5\\binary=H:/W/Wrye.exe\n5\\arguments=--game=Skyrim\n5\\workingDirectory=\n")
         try:
             n0_ = len(org.started)
             e,t = call("run_executable", {"executable": "xedit"})
@@ -3542,9 +3707,86 @@ def client():
             check("names: loot_sort with an 'executable' that fits two programs is refused", e and "'xEdit'" in t and "'XEdit'" in t)
             absx_ = os.path.join(tmp, "tools", "tool.exe")
             e,t = call("run_executable", {"executable": absx_})
-            check("names: run_executable with a full path still runs it", not e and org.started[-1] == absx_)
+            check("run_executable: a program that is not in MO2's list of executables is refused, even by its full path; nothing starts",
+                  e and "MO2's list of executables" in t and absx_ not in org.started)
             e,t = call("loot_sort", {"dry_run": True, "executable": "LOOT beta"})
             check("names: loot_sort with a chosen LOOT works", not e and json.loads(t)["executable"] == "LOOT beta")
+            # -- MO2 asks the user before a program starts --
+            plug._tools._trusted_programs.clear(); asked_q.clear(); answer_q["next"] = "no"; n1_ = len(org.started)
+            e,t = call("run_executable", {"executable": "XEdit", "args": ["-qac", "X.esp"]})
+            check("run_executable asks in MO2 first, with the program and its arguments; a No starts nothing",
+                  e and "said no in MO2" in t and len(org.started) == n1_ and len(asked_q) == 1
+                  and "XEdit" in asked_q[0][1] and '"-qac"' in asked_q[0][1] and '"X.esp"' in asked_q[0][1] and "H:/T2/SSEEdit.exe" in asked_q[0][1]
+                  and asked_q[0][2] != "")
+            answer_q["next"] = "again"
+            e,t = call("run_executable", {"executable": "XEdit"}); answer_q["next"] = "no"
+            e2,t2 = call("run_executable", {"executable": "XEdit", "args": ["-other"]})
+            e2b,t2b = call("run_executable", {"executable": "XEdit"})
+            e2c,t2c = call("run_executable", {"executable": "XEdit", "cwd": "C:\\Elsewhere"})
+            e3,t3 = call("run_executable", {"executable": "LOOT"})
+            check("run_executable: 'don't ask again' covers that exact command until MO2 restarts: other arguments, another working folder "
+                  "and other programs are asked about",
+                  not e and e2 and "said no in MO2" in t2 and not e2b and e2c and e3 and len(asked_q) == 5 and "-other" in asked_q[2][1]
+                  and "C:\\Elsewhere" in asked_q[3][1] and "LOOT" in asked_q[4][1] and len(org.started) == n1_ + 2)
+            e,t = call("run_executable", {"executable": absx_})
+            check("run_executable: a program outside MO2's list is refused before anything is asked", e and len(asked_q) == 5)
+            e,t = call("run_executable", {"executable": "xEdit"})
+            check("run_executable: 'don't ask again' for one program does not cover another whose title differs only in case",
+                  e and "said no in MO2" in t and len(asked_q) == 6)
+            e,t = call("run_executable", {"executable": "LOOT", "args": ["a b", "x\nArguments: (none)", "c" * 500] + [f"n{i}" for i in range(40)]})
+            qt_ = asked_q[-1][1]
+            check("run_executable: the question shows each argument on its own line in quotes; a line break inside an argument can't fake a line of the "
+                  "question, a very long argument and a very long list are cut, and the question stays short enough to fit a screen",
+                  e and '"a b"' in qt_ and "\nArguments: (none)" not in qt_ and "c" * 300 not in qt_ and "more" in qt_
+                  and qt_.count("\n") < 30 and "chosen by the AI" in qt_)
+            org.ask_programs = False; n2_ = len(asked_q)
+            e,t = call("run_executable", {"executable": "LOOT"}); e2,t2 = call("run_executable", {"executable": "LOOT", "args": ["--anything"]})
+            e3,t3 = call("run_executable", {"executable": "LOOT", "cwd": "C:\\Elsewhere"})
+            check("run_executable: with ask_before_programs off, a program from MO2's list starts unasked with the arguments set in MO2; "
+                  "with arguments or a working folder from the AI it is still asked about",
+                  not e and e2 and e3 and len(asked_q) == n2_ + 2)
+            org.ask_programs = True
+            e,t = call("loot_sort", {"executable": "LOOT beta"})
+            check("loot_sort asks before it starts LOOT, like run_executable", e and "said no in MO2" in t and "LOOT beta" in asked_q[-1][1])
+            e,t = call("loot_sort", {"executable": "Wrye"})
+            check("loot_sort: the question shows the whole command it will run: the arguments set in MO2 and its own",
+                  e and '"--game=Skyrim"' in asked_q[-1][1] and '"--auto-sort"' in asked_q[-1][1])
+            n3_ = len(asked_q); e,t = call("loot_sort", {"dry_run": True, "executable": "LOOT beta"})
+            check("loot_sort: a dry run starts nothing, so nothing is asked", not e and len(asked_q) == n3_)
+            answer_q["next"] = "yes"; plug._tools._trusted_programs.clear()
+            # -- read-only --
+            org.read_only = True; n4_ = len(asked_q); n5_ = len(org.started)
+            e,t = call("set_mods_enabled", {"names": ["Unused"], "enabled": False}); e2,t2 = call("run_executable", {"executable": "LOOT"})
+            e3,t3 = call("share_load_order", {"name": "x"}); e4,t4 = call("get_status")
+            e5,t5 = call("loot_sort", {"dry_run": True, "executable": "LOOT beta"}); e6,t6 = call("download_mod", {"mod_id": 199063, "file_id": 1})
+            check("read_only: every tool that changes, starts, downloads or uploads something is refused, naming the setting; nothing is asked or started; "
+                  "reading and dry runs still work, and get_status says so",
+                  e and "read-only" in t and "read_only" in t and e2 and "read-only" in t2 and e3 and "read-only" in t3 and e6 and "read-only" in t6
+                  and not e4 and json.loads(t4)["safety"]["read_only"] is True and not e5 and len(asked_q) == n4_ and len(org.started) == n5_)
+            def dummy_(tool_):
+                out_ = {}
+                for k_ in tool_.required:
+                    ty_ = tool_.properties[k_].get("type")
+                    out_[k_] = 1 if ty_ == "integer" else True if ty_ == "boolean" else ["x"] if ty_ == "array" else {} if ty_ == "object" else "x"
+                return out_
+            changing_ = [t_ for t_ in plug._tools.tools() if t_.writes or t_.sends]
+            still_ = [t_.name for t_ in changing_ if not (lambda r_: r_[0] and "read-only" in r_[1])(call(t_.name, dummy_(t_)))]
+            check("read_only: refused for every single tool that is marked as changing or sending something", len(changing_) >= 20 and still_ == [])
+            ms_ = os.path.join(org.profilePath(), "mo2mcp_menus.json")
+            if os.path.exists(ms_): os.remove(ms_)
+            e,t = call("check_menus", {"settings": False})
+            check("read_only: check_menus still answers, but does not write its note of the menus it saw", not e and not os.path.exists(ms_))
+            org.read_only = False
+            e,t = call("get_status")
+            check("get_status tells the AI what MO2 asks the user about",
+                  not e and json.loads(t)["safety"] == {"read_only": False, "asks_in_mo2": [
+                      "installing a mod", "uploading the load order", "replacing files in a mod, or compiling into a downloaded mod",
+                      "downloading from Nexus", "starting a program"]})
+            org.ask_programs = False; org.ask_downloads = False
+            e,t = call("get_status")
+            check("...and leaves out what the user switched off", not e and json.loads(t)["safety"]["asks_in_mo2"] == ["installing a mod", "uploading the load order",
+                                                                                                                 "replacing files in a mod, or compiling into a downloaded mod"])
+            org.ask_programs = True; org.ask_downloads = True
         finally:
             with open(ini_, "w") as f: f.write(ini_keep_)
         # -- inspect_nif --
@@ -4212,6 +4454,14 @@ def client():
             org.ml.active.add("Pap Base")
             e,t = call("compile_papyrus", {"mod": "Pap Downloaded", "scripts": ["Theirs"]})
             check("compile_papyrus: a mod installed from a download is refused", e and "someone else's mod" in t and not pcalls_)
+            asked_q.clear(); answer_q["next"] = "no"
+            e,t = call("compile_papyrus", {"mod": "Pap Downloaded", "scripts": ["Theirs"], "allow_downloaded": True})
+            e2,t2 = call("compile_papyrus", {"mod": "WIP Mine", "scripts": ["Nope"], "allow_downloaded": True})
+            check("compile_papyrus: allow_downloaded is asked about in MO2, naming the mod; a No compiles nothing; "
+                  "for a mod of the user's own nothing is asked",
+                  e and "said no in MO2" in t and not pcalls_ and len(asked_q) == 1 and "Pap Downloaded" in asked_q[0][1]
+                  and asked_q[0][2] == "" and "said no" not in t2)
+            answer_q["next"] = "yes"
             e,t = call("compile_papyrus", {"mod": "WIP Mine", "scripts": ["Nope"]})
             check("compile_papyrus: an unknown script is refused and the mod's sources are named", e and "MineBad, MineGood" in t)
             e,t = call("compile_papyrus", {"mod": "WIP Mine"}); check("compile_papyrus: scripts or all is needed", e and "all=true" in t)

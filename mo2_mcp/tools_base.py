@@ -22,7 +22,7 @@ from PyQt6.QtCore import QSettings
 from PyQt6.QtWidgets import QMainWindow
 
 from . import installs, records, saves, vfs
-from .mcp import ToolError
+from .mcp import Ask, ToolError
 from .procs import RunTracker
 
 log = logging.getLogger("mo2_mcp")
@@ -146,6 +146,7 @@ class ToolsBase:
         invoke: Callable[[Callable[[], Any], float], Any],
         main_window: Callable[[], QMainWindow | None] = lambda: None,
         post: Callable[[Callable[[], Any]], None] | None = None,
+        ask_user: Callable[[Ask], None] | None = None,
     ):
         self.org = organizer
         self.main_window = main_window  # MO2's window, once its UI is up (for the profile box)
@@ -153,7 +154,12 @@ class ToolsBase:
         self.confirm_install = confirm_install
         self.invoke = invoke  # run something on the GUI thread (for worker-thread tools)
         self.post = post or self._no_post  # run something on the GUI thread later, without waiting
+        # put a question to the user in MO2 from a worker-thread tool; raises ToolError unless they say yes
+        self.ask_user = ask_user or (lambda question: None)
         self.installs = installs.Installs()
+        # "Yes, and don't ask again": kept until MO2 closes, never written anywhere
+        self._trusted_programs: set[tuple[str, str, tuple[str, ...], str]] = set()   # (title, binary, arguments, working folder)
+        self._downloads_trusted = False
         self.pump_ticks = 0  # times the install's lock pump has run (see install_mod)
         # Downloads started by download_mod, keyed by our own id: (mod_id, file_id, start time, downloads folder).
         # MO2's own download ids are not stable (its list is re-sorted), so finished archives are found by their .meta.
@@ -189,6 +195,14 @@ class ToolsBase:
 
         self.invoke(start, 60)
         return done.wait(timeout)
+
+    def _on(self, setting: str, default: bool) -> bool:
+        """An on/off setting of the plugin (GUI thread). MO2 hands back a bool, or text when the settings file
+        was edited by hand."""
+        value = self.org.pluginSetting(PLUGIN_NAME, setting)
+        if isinstance(value, str):
+            return value.strip().lower() in ("true", "1", "yes", "on")
+        return default if value is None else bool(value)
 
     def _vfs_input(self) -> vfs.VfsInput:
         """MO2 state the virtual Data folder index needs (GUI thread: call through self.invoke)."""

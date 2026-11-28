@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -33,6 +34,37 @@ class RpcError(Exception):
         self.code = code
 
 
+def shown(value: object, limit: int = 200) -> str:
+    """Text that came from the AI (an argument, a name) or from a file, made safe to show in a question window:
+    line breaks and tabs become visible marks, other control and direction characters a replacement mark, and
+    long text is cut with a count. Without this, such text could fake a line of the question or push its real
+    lines off the screen."""
+    text = str(value)
+    out = []
+    for ch in text[:limit]:
+        if ch in "\r\n":
+            out.append("⏎")
+        elif ch == "\t":
+            out.append("␣")
+        elif unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp"):
+            out.append("\ufffd")
+        else:
+            out.append(ch)
+    cut = f"… ({len(text) - limit} more characters)" if len(text) > limit else ""
+    return "".join(out) + cut
+
+
+@dataclass
+class Ask:
+    """A question MO2 puts to the user before a tool runs (plugin.py shows it). `again` is the text of a third
+    button, "Yes, and don't ask again ...", or "" when the question must be asked every time; `remember` is
+    called when the user presses it."""
+    title: str
+    text: str
+    again: str = ""
+    remember: Callable[[], None] | None = None
+
+
 @dataclass
 class Tool:
     name: str
@@ -47,6 +79,10 @@ class Tool:
     backs_up: bool = False        # back up the profile's lists and INIs first (see backups.py)
     on_fomod: bool = False        # may run while MO2's FOMOD window is open (it drives that window)
     open_world: bool = False      # reaches outside this PC (a website): never marked read-only; uploads ask the user first
+    sends: bool = False           # uploads the user's files to a website (refused in read-only mode, like a change)
+    # The question to put to the user in MO2 before this call runs, or None when none is needed. Called on MO2's
+    # thread; may raise ToolError for arguments that are wrong anyway. Not called for a dry run.
+    ask: Callable[[dict[str, Any]], Ask | None] | None = None
 
     def schema(self) -> dict[str, Any]:
         return {

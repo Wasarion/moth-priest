@@ -80,6 +80,12 @@ class LookTools(ToolsBase):
             "overwrite_files": sum(len(f) for _, _, f in os.walk(self.org.overwritePath())),
             "runs_in_progress": [r.describe() for r in self.runs.active()],
         }
+        asks = ["installing a mod", "uploading the load order", "replacing files in a mod, or compiling into a downloaded mod"]
+        if self._on("ask_before_downloads", True):
+            asks.append("downloading from Nexus")
+        if self._on("ask_before_programs", True):
+            asks.append("starting a program")
+        result["safety"] = {"read_only": self._on("read_only", False), "asks_in_mo2": asks}
         untested = _untested(game.gameName(), game.gameVersion(), mo2_version)
         if untested:
             result["untested"] = untested

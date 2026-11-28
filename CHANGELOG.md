@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.52.0
+
+Safety that sits in the plugin itself. Until now several of these rules were only instructions to the AI.
+
+- **MO2 now asks you before more things**, in a window the AI can't answer, with No as the default:
+  - **a download from Nexus** (`download_mod`): the mod and file numbers and the page's address;
+  - **an upload** (`share_load_order`): the profile, the list's name, private or public, the files, how long it is kept. Always asked;
+  - **a program** (`run_executable`, `loot_sort`): the program, its file and the whole command line, one argument per line;
+  - **replacing files in a mod** (`create_mod_from_overwrite` with `replace_files`) and **compiling into a mod you downloaded** (`compile_papyrus` with `allow_downloaded`). Always asked.
+  - Downloads and programs have a third button, "Yes, and don't ask again until MO2 restarts". For programs it covers that exact command only (program, arguments and working folder).
+  - You have five minutes to answer. After that the call fails, the window closes, and nothing is done.
+  - Text that comes from the AI (arguments, a list's name, a description) is shown as plain text, cut when it is very long, with line breaks made visible, so it can't imitate a line of the question.
+  - While a question is open, the status light is amber ("waiting for you – your answer in MO2").
+- **`run_executable` starts only programs from MO2's list of executables.** It used to accept a full path to any program on the PC. That is refused now: add the program to MO2's executables first.
+- **The install question says more:** whether the archive lies in MO2's downloads folder (one from anywhere else is shown with its whole folder), and, for a file in the downloads folder, what its `.meta` says of Nexus. Before, it showed only the file name.
+- **New setting `read_only`:** the AI can only look. Every tool that changes, downloads or uploads something, or starts a program the AI names, is refused; reading tools and dry runs keep working, and `check_menus` then keeps no note of the menus it saw.
+- **New settings `ask_before_downloads` and `ask_before_programs`** (both on) to switch those two questions off. With `ask_before_programs` off, a start with arguments or a working folder chosen by the AI is still asked about.
+- `get_status` tells the AI what MO2 asks about (`safety`), so it can tell you to look at MO2.
+- These changes come from a security review of the whole plugin before the first public release. The review's other findings (the local server, hostile archive files) follow in separate updates.
+
 ## 0.51.0
 
 - **The plugin is now called Moth Priest inside MO2**, and it no longer speaks of one AI product. Any AI app that speaks MCP can use it; the Claude desktop app is named only as an example.

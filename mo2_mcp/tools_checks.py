@@ -296,7 +296,8 @@ class ChecksTools(ToolsBase):
 
     def check_menus(self, args: dict[str, Any]) -> Any:
         want_settings = args.get("settings") is not False
-        remember = args.get("remember") is not False
+        # in read-only mode the check still answers, but keeps no note of the menus it saw (nothing is written)
+        remember = args.get("remember") is not False and not self.invoke(lambda: self._on("read_only", False), 30)
         max_settings = max(0, int(args["max_settings"])) if args.get("max_settings") is not None else 25
         inp = self.invoke(self._vfs_input, 60)
         index = vfs.build(inp)

@@ -212,7 +212,8 @@ class Mo2Tools(LookTools, FilesTools, BackupTools, ChecksTools, LogsTools, Chang
                  "scripts this call compiled, unless anonymize=false.",
                  {"mod": s, "scripts": names, "all": b, "optimize": b, "allow_downloaded": b, "anonymize": b,
                   "timeout_seconds": {"type": "integer"}},
-                 self.compile_papyrus, ["mod"], writes=True, main_thread=False, timeout=MAX_WAIT + 200),
+                 self.compile_papyrus, ["mod"], writes=True, main_thread=False, timeout=MAX_WAIT + 200,
+                 ask=self.ask_compile_papyrus),
             Tool("decompile_papyrus", "Make script sources (.psc) for scripts that only exist compiled (.pex), with Papyrus "
                  "Analyzer's decompiler (a program the user installs; MO2 setting papyrus_analyzer, or a 'Papyrus Analyzer' "
                  "folder beside MO2's). For when compile_papyrus can't find another mod's script, e.g. MCM_ConfigBase or "
@@ -318,7 +319,7 @@ class Mo2Tools(LookTools, FilesTools, BackupTools, ChecksTools, LogsTools, Chang
                  "include_ini (default true). Refused when a file holds a personal path, email or the Windows username.",
                  {"backup": s, "name": s, "description": s, "update": s, "private": b,
                   "expires": {"type": "string", "enum": list(lol.EXPIRES)}, "include_ini": b},
-                 self.share_load_order, open_world=True, main_thread=False, timeout=180),
+                 self.share_load_order, open_world=True, sends=True, main_thread=False, timeout=180 + 400),
             Tool("backups", "The profile backups made before changes: each holds modlist.txt, plugins.txt, loadorder.txt, "
                  "archives.txt and the game INIs as they were (ready to upload to Load Order Library). compare=<name or "
                  "start of a name> shows what changed since: mods and plugins switched on or off, added, removed or moved, "
@@ -367,9 +368,12 @@ class Mo2Tools(LookTools, FilesTools, BackupTools, ChecksTools, LogsTools, Chang
                  timeout=REFRESH_WAIT + 400),
             Tool("rename_mod", "Rename a mod or separator (a separator keeps its separator status).",
                  {"name": s, "new_name": s}, self.rename_mod, ["name", "new_name"], writes=True, backs_up=True),
-            Tool("run_executable", "Start an MO2 executable by title (e.g. 'SSEEdit', 'LOOT') with the VFS. Returns at "
-                 "once with a run_id. Optional args replace the configured arguments.",
-                 {"executable": s, "args": names, "cwd": s}, self.run_executable, ["executable"], writes=True, backs_up=True),
+            Tool("run_executable", "Start a program from MO2's list of executables by its title (e.g. 'SSEEdit', 'LOOT') "
+                 "with the VFS. Only programs in that list can be started, never a path to another program. MO2 asks "
+                 "the user first, showing the command. Returns at once with a run_id. Optional args replace the "
+                 "configured arguments.",
+                 {"executable": s, "args": names, "cwd": s}, self.run_executable, ["executable"], writes=True, backs_up=True,
+                 destructive=True, ask=self.ask_run_executable),
             Tool("wait_for_run", f"Wait (max {MAX_WAIT} s per call) for a started program to finish; refreshes MO2 afterwards unless refresh=false.",
                  {"run_id": {"type": "integer"}, "timeout_seconds": {"type": "integer"}, "refresh": b},
                  self.wait_for_run, ["run_id"], main_thread=False, timeout=MAX_WAIT + 70),
@@ -378,7 +382,7 @@ class Mo2Tools(LookTools, FilesTools, BackupTools, ChecksTools, LogsTools, Chang
                  "lists the plugins that moved and LOOT's messages for enabled plugins. dry_run=true sorts nothing and "
                  "shows LOOT's last messages and what its last sort moved.",
                  {"executable": s, "dry_run": b, "timeout_seconds": {"type": "integer"}},
-                 self.loot_sort, writes=True, backs_up=True, main_thread=False, timeout=MAX_WAIT + 200),
+                 self.loot_sort, writes=True, backs_up=True, main_thread=False, timeout=MAX_WAIT + 200, ask=self.ask_loot_sort),
             Tool("install_mod", "Install an archive from the downloads folder (or an absolute path). ONLY after the "
                  "user approved this exact install in chat; MO2 also asks them to confirm. Comes back when done "
                  "(installed mod, install_id), when MO2's FOMOD installer opens (status fomod with its first page: then "
@@ -402,7 +406,8 @@ class Mo2Tools(LookTools, FilesTools, BackupTools, ChecksTools, LogsTools, Chang
                  "chat. Get mod_id and file_id with nexus_files. Waits up to wait_seconds (default 300) and returns the "
                  "archive name for install_mod.",
                  {"mod_id": {"type": "integer"}, "file_id": {"type": "integer"}, "wait_seconds": {"type": "integer"}},
-                 self.download_mod, ["mod_id", "file_id"], writes=True, main_thread=False, timeout=MAX_WAIT + 70),
+                 self.download_mod, ["mod_id", "file_id"], writes=True, main_thread=False, timeout=MAX_WAIT + 70,
+                 ask=self.ask_download_mod),
             Tool("wait_for_download", f"Wait (max {MAX_WAIT} s per call) for a download started with download_mod to finish.",
                  {"download_id": {"type": "integer"}, "timeout_seconds": {"type": "integer"}},
                  self.wait_for_download, ["download_id"], main_thread=False, timeout=MAX_WAIT + 70),

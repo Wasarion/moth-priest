@@ -155,7 +155,7 @@ Every change is one you could have made by hand in MO2. Before most of them the 
 | `set_mods_enabled` / `set_mod_priority` | Enable/disable and move mods (`priority` or `after` another mod/separator); a move refreshes MO2 so file conflicts are right straight away |
 | `set_plugins_enabled` / `set_plugin_priority` | Enable/disable and move plugins |
 | `create_separator` / `rename_mod` | Add a separator (optionally placed), rename mods and separators |
-| `create_mod_from_overwrite` | Move Overwrite (or some of its folders) into a new or existing mod; `dry_run` shows the plan first. Files are moved, never deleted |
+| `create_mod_from_overwrite` | Move Overwrite (or some of its folders) into a new or existing mod; `dry_run` shows the plan first. Files are moved, never deleted, unless `replace_files` is set: then files already in the mod are replaced, and MO2 asks you first |
 | `list_profiles` / `switch_profile` | List profiles; switch the active one exactly as MO2's profile box does (refused while MO2 is locked by a running program) |
 | `refresh` | Refresh MO2 (F5) and wait until it has finished |
 | `loot_sort` | Sort with your standalone LOOT (the LOOT executable configured in MO2, not MO2's built-in sort): runs it with LOOT's `--auto-sort` option, waits, refreshes and lists only the plugins that moved, plus LOOT's messages for your enabled plugins. `dry_run` shows LOOT's last messages and what its last sort moved without sorting |
@@ -165,7 +165,7 @@ Every change is one you could have made by hand in MO2. Before most of them the 
 | Tool | What it does |
 |---|---|
 | `list_executables` | Executables configured in MO2 |
-| `run_executable` / `wait_for_run` / `list_runs` | Start a configured executable through the VFS, wait for it, refresh afterwards |
+| `run_executable` / `wait_for_run` / `list_runs` | Start a program from MO2's list of executables through the VFS, wait for it, refresh afterwards. Only programs in that list can be started, and MO2 asks you first |
 
 ### Download and install mods
 
@@ -174,7 +174,7 @@ Only what you approved in chat, and an install always needs your Yes in MO2.
 | Tool | What it does |
 |---|---|
 | `nexus_files` | A Nexus mod's details and its files with the file IDs `download_mod` needs (main, update and optional first; old versions with `all`), plus which installed mods come from that Nexus page and their version and file IDs. Uses Nexus's public GraphQL API: no API key, no account |
-| `download_mod` / `wait_for_download` | Download a Nexus file into MO2's downloads folder through MO2's own Nexus login (needs Nexus Premium), and wait for it |
+| `download_mod` / `wait_for_download` | Download a Nexus file into MO2's downloads folder through MO2's own Nexus login (needs Nexus Premium), and wait for it. MO2 asks you first |
 | `install_mod` | Install an archive — **only after the user confirms a Yes/No dialog in MO2**. Comes back as soon as MO2's FOMOD installer opens, with its first page |
 | `fomod` | Read the FOMOD installer's current page, tick or untick options and press Next, Back, Install or Cancel — **only options the user approved in chat** |
 | `wait_for_install` | Wait for an install started with `install_mod` to finish |
@@ -235,6 +235,9 @@ The plugin itself needs nothing more. A few tools use a program you may already 
 | `extra_instructions` | *(empty)* | Text appended to the instructions the AI receives, e.g. "Follow the Step SkyrimSE 3.0 guide; personal mods go under My Additions." |
 | `papyrus_analyzer` | *(empty)* | Full path of `papyrus_analyzer.exe` for `decompile_papyrus` and `lint_papyrus`. Empty: the plugin looks in a folder `Papyrus Analyzer` beside MO2's program folder. |
 | `lol_token` | *(empty)* | Your [Load Order Library](https://loadorderlibrary.com) API token (create one under your profile → API on the site) for `share_load_order`. Empty: uploads are anonymous and expire. The plugin never shows, logs or returns it. |
+| `read_only` | off | Only let the AI look. Every tool that changes, downloads or uploads something, or starts a program the AI names, is refused; reading tools and dry runs keep working. |
+| `ask_before_downloads` | on | MO2 asks you before the AI downloads a file from Nexus. The question has a "don't ask again until MO2 restarts" button. |
+| `ask_before_programs` | on | MO2 asks you before the AI starts a program from MO2's list, and shows the command. "Don't ask again" covers that exact command until MO2 restarts. Off: programs start unasked with the arguments set in MO2; a start with arguments or a working folder chosen by the AI is still asked about. |
 
 ### Sharing on Load Order Library
 
@@ -243,12 +246,14 @@ The plugin itself needs nothing more. A few tools use a program you may already 
 ## Safety
 
 - Listens on `127.0.0.1` only; requests need the token from `connection.json`, a local `Host` header and no browser `Origin` header.
-- `install_mod` always shows a Yes/No dialog in MO2. In a FOMOD installer, `fomod` only ticks options by name, and the AI is told to choose only what you approved in chat; every name is checked before anything is clicked. While an install is in progress, every other change is refused, and a FOMOD window you opened yourself can't be driven. Changes are refused while a program started with `run_executable` is still running. A program you start yourself from MO2's own window does not block them: MO2's "locked" screen is not a window the plugin can see.
+- **The plugin asks you in MO2, in a window the AI can't answer, before:** installing a mod, downloading from Nexus, uploading your load order, starting a program, replacing files that are already in a mod (`replace_files`), and compiling scripts into a mod you downloaded (`allow_downloaded`). No is the default in every one of these windows, you have five minutes to answer (after that the call fails and the window closes), and text that comes from the AI is shown as plain text with line breaks made visible, so it can't imitate a line of the question. While a question is open the status light is amber. With the `read_only` setting on, none of this can happen at all. A few reading tools still do small things in that mode: `lint_papyrus` runs Papyrus Analyzer on your sources, `nexus_files` asks Nexus about a mod, and `wait_for_run` refreshes MO2.
+- `run_executable` and `loot_sort` start only programs from MO2's own list of executables. A path to any other program is refused, so text the AI has read on a mod page or in a log can never make it start one. If you want the AI to use a program, add it to MO2's executables first. Arguments decide what a program does, so a start with arguments chosen by the AI is always shown to you first.
+- `install_mod` always shows a Yes/No dialog in MO2. It names the file, says whether it lies in MO2's downloads folder (a file from anywhere else is shown with its whole folder), and shows what the download's `.meta` says of Nexus. In a FOMOD installer, `fomod` only ticks options by name, and the AI is told to choose only what you approved in chat; every name is checked before anything is clicked. While an install is in progress, every other change is refused, and a FOMOD window you opened yourself can't be driven. Changes are refused while a program started with `run_executable` is still running. A program you start yourself from MO2's own window does not block them: MO2's "locked" screen is not a window the plugin can see.
 - A name that fits more than one thing is refused with the exact names to use: a mod and a separator with the same name (the separator is then `<name>_separator`, and `list_mods` says so), two MO2 programs whose titles differ only in case, more than one LOOT when `loot_sort` isn't told which, or a mesh `source` that has the file in more than one archive. An exact, full name always works.
 - Changes are also refused while a modal window is open in MO2: MO2 blocks your own input to the mod list then, but such a window still runs the plugin's queued calls, so without this check a change could slip in underneath (found 24 Nov). The error names the window. Reading tools keep working.
-- `download_mod` uses MO2's own Nexus login (`IDownloadManager.startDownloadNexusFile`). The plugin never reads, stores or returns your Nexus API key. It shows no dialog in MO2, so the AI is told to download only files you approved in chat; the download only lands in MO2's downloads folder, and installing it still goes through `install_mod`'s dialog.
+- `download_mod` uses MO2's own Nexus login (`IDownloadManager.startDownloadNexusFile`). The plugin never reads, stores or returns your Nexus API key. MO2 asks you before each download and shows the Nexus mod and file numbers and the page's address (setting `ask_before_downloads`); the download only lands in MO2's downloads folder, and installing it still goes through `install_mod`'s question.
 - `nexus_files` sends only the Nexus mod ID and game to Nexus's public API, with no key or login, and is marked as reaching the internet. It never downloads anything.
-- `share_load_order` is the only tool that uploads your files (`download_mod` only fetches from Nexus). It is marked as reaching the internet (not read-only), its description tells the AI to ask you first, it sends only the backup's lists and INIs, it refuses files with personal paths, and your `lol_token` is used only in the request's `Authorization` header.
+- `share_load_order` is the only tool that uploads your files (`download_mod` only fetches from Nexus). MO2 asks you before every upload and shows the profile, the list's name, whether it is private or public, the files and how long the list is kept; this question can't be switched off. The tool sends only the backup's lists and INIs, it refuses files with personal paths, and your `lol_token` is used only in the request's `Authorization` header.
 - `connection.json` and `tools.json` are machine-specific and must never be committed (see `.gitignore`).
 - Anything that can read your user profile can read the token — the same trust boundary as MO2 itself. See [SECURITY.md](SECURITY.md).
 

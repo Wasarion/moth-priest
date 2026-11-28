@@ -16,8 +16,8 @@ import mobase
 from PyQt6.QtWidgets import QComboBox
 
 from . import dialogs, loot
-from .mcp import ToolError
-from .tools_base import MAX_WAIT, REFRESH_WAIT, ToolsBase, _flag, _pick
+from .mcp import Ask, ToolError, shown
+from .tools_base import MAX_WAIT, PLUGIN_NAME, REFRESH_WAIT, ToolsBase, _flag, _pick
 
 BAD_NAME = re.compile(r'[\\/:*?"<>|]')
 
@@ -27,6 +27,14 @@ def _check_name(name: str) -> str:
     if not name or BAD_NAME.search(name) or name.endswith((".", " ")) or len(name) > 200:
         raise ToolError('Invalid name. Avoid \\ / : * ? " < > | and a trailing dot or space.')
     return name
+
+
+ARGS_SHOWN = 12  # arguments listed in the question before a program starts (the rest are counted)
+
+
+def _loot_args(exe: dict[str, Any]) -> list[str]:
+    """The command line loot_sort gives LOOT: the arguments set in MO2, then --auto-sort."""
+    return [a for a in [str(exe["arguments"] or "").strip(), "--auto-sort"] if a]
 
 
 class ChangeTools(ToolsBase):
@@ -223,6 +231,15 @@ class ChangeTools(ToolsBase):
             raise ToolError(
                 f"{len(clashes)} file(s) already exist in '{target}' (e.g. {clashes[0]}). "
                 "Pass replace_files=true to replace them, or use a new mod name. Nothing was moved.")
+        if clashes:
+            # replace_files destroys files in a mod, and the AI sets it by itself: the user decides
+            some = "\n".join(f"  {shown(f, 120)}" for f in clashes[:8])
+            more = f"\n  … and {len(clashes) - 8} more" if len(clashes) > 8 else ""
+            self.ask_user(Ask(f"{PLUGIN_NAME} – replace files in a mod?",
+                              f"The AI wants to move files from Overwrite into the mod\n\n{shown(target)}\n\n"
+                              f"{len(clashes)} file{'' if len(clashes) == 1 else 's'} already in that mod would be "
+                              f"replaced by the one{'' if len(clashes) == 1 else 's'} from Overwrite. The replaced "
+                              f"files are lost:\n{some}{more}"))
 
         if not into:
             def create() -> str:
@@ -290,17 +307,50 @@ class ChangeTools(ToolsBase):
             raise ToolError("MO2 did not rename the mod (see read_log).")
         return {"old": old, "new": renamed.name(), "priority": ml.priority(renamed.name())}
 
-    def run_executable(self, args: dict[str, Any]) -> Any:
-        exe = str(args["executable"])
-        exe_args = [str(a) for a in args.get("args", [])]
-        titles = [str(e["title"]) for e in self.list_executables({})]
+    def _program(self, exe: str) -> dict[str, Any]:
+        """The MO2 executable this name stands for (GUI thread). Only programs in MO2's own list can be started: a
+        path to any other program is refused, so that text the AI has read somewhere can never make it start one.
+        The user adds a program to MO2's list first; that is their decision to trust it."""
+        entries = self.list_executables({})
+        titles = [str(e["title"]) for e in entries]
         picked = _pick(exe, titles, "program")
-        if picked is not None:
-            title = picked
-        elif os.path.isabs(exe):
-            title = exe
+        if picked is None:
+            raise ToolError(f"'{exe}' is not in MO2's list of executables, and only programs from that list can be "
+                            f"started. The user can add it in MO2 (the Executables window). Known: {', '.join(titles)}")
+        return next(e for e in entries if e["title"] == picked)
+
+    def _ask_program(self, entry: dict[str, Any], exe_args: list[str], cwd: str, from_ai: bool) -> Ask | None:
+        """The question before a program starts. from_ai: the arguments or the working folder come from the AI, not
+        from MO2's settings; such a command is asked about even when ask_before_programs is off, because arguments
+        decide what a program does. "Don't ask again" covers exactly this command (this program, these arguments,
+        this working folder) until MO2 closes."""
+        title, binary = str(entry["title"]), str(entry["binary"])
+        command = (title, binary.lower(), tuple(exe_args), cwd)
+        if command in self._trusted_programs:
+            return None
+        if not from_ai and not self._on("ask_before_programs", True):
+            return None
+        lines = ["The AI wants to start this program from MO2's list:", "", shown(title), shown(binary), ""]
+        if exe_args:
+            lines.append("Arguments chosen by the AI (not the ones set in MO2):" if from_ai else "Arguments:")
+            lines += [f'  "{shown(a, 120)}"' for a in exe_args[:ARGS_SHOWN]]
+            if len(exe_args) > ARGS_SHOWN:
+                lines.append(f"  … and {len(exe_args) - ARGS_SHOWN} more arguments")
         else:
-            raise ToolError(f"'{exe}' is not an MO2 executable. Known: {', '.join(titles)}")
+            lines.append(f"Arguments: the ones set in MO2 ({shown(entry['arguments']) or 'none'})")
+        if cwd:
+            lines.append(f'Working folder chosen by the AI: "{shown(cwd)}"')
+        return Ask(f"{PLUGIN_NAME} – start a program?", "\n".join(lines),
+                   "Yes, and don't ask again for this exact command until MO2 restarts",
+                   lambda: self._trusted_programs.add(command))
+
+    def ask_run_executable(self, args: dict[str, Any]) -> Ask | None:
+        exe_args, cwd = [str(a) for a in args.get("args", [])], str(args.get("cwd", ""))
+        return self._ask_program(self._program(str(args["executable"])), exe_args, cwd, bool(exe_args or cwd))
+
+    def run_executable(self, args: dict[str, Any]) -> Any:
+        exe_args = [str(a) for a in args.get("args", [])]
+        title = str(self._program(str(args["executable"]))["title"])
         handle = self.org.startApplication(title, exe_args, str(args.get("cwd", "")))
         if not handle or handle in (-1, 0xFFFFFFFFFFFFFFFF):
             raise ToolError(f"MO2 could not start '{title}'. Check MO2's log.")
@@ -325,9 +375,9 @@ class ChangeTools(ToolsBase):
             result["note"] = "Still running; call wait_for_run again."
         return result
 
-    def loot_sort(self, args: dict[str, Any]) -> Any:
-        """Sort with the standalone LOOT (an executable configured in MO2), never MO2's built-in sort."""
-        exes = self.invoke(lambda: self.list_executables({}), 30)
+    def _loot(self, args: dict[str, Any]) -> dict[str, Any]:
+        """The standalone LOOT in MO2's executables that loot_sort runs (GUI thread)."""
+        exes = self.list_executables({})
         wanted = str(args.get("executable", "")).strip()
         if wanted:
             title = _pick(wanted, [str(e["title"]) for e in exes], "program")
@@ -341,7 +391,15 @@ class ChangeTools(ToolsBase):
             shown = ", ".join(f"'{e['title']}'" for e in candidates)
             raise ToolError(f"More than one LOOT is set up in MO2 ({shown}): choose one with 'executable'. "
                             "Nothing was changed.")
-        exe = candidates[0]
+        return candidates[0]
+
+    def ask_loot_sort(self, args: dict[str, Any]) -> Ask | None:
+        exe = self._loot(args)
+        return self._ask_program(exe, _loot_args(exe), "", False)
+
+    def loot_sort(self, args: dict[str, Any]) -> Any:
+        """Sort with the standalone LOOT (an executable configured in MO2), never MO2's built-in sort."""
+        exe = self.invoke(lambda: self._loot(args), 30)
 
         def state() -> tuple[list[str], str]:
             pl = self.org.pluginList()
@@ -381,7 +439,7 @@ class ChangeTools(ToolsBase):
             return result
 
         started = time.time()
-        args_list = [a for a in [str(exe["arguments"] or "").strip(), "--auto-sort"] if a]
+        args_list = _loot_args(exe)
         run = self.invoke(lambda: self.run_executable({"executable": exe["title"], "args": args_list}), 60)
         timeout = min(float(args.get("timeout_seconds", 300)), MAX_WAIT)
         tracked = self.runs.get(int(run["run_id"]))

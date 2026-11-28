@@ -12,8 +12,8 @@ import mobase
 from PyQt6.QtCore import QTimer
 
 from . import dialogs, fomod, installs, nexus
-from .mcp import ToolError
-from .tools_base import MAX_WAIT, ToolsBase, _flag, log
+from .mcp import Ask, ToolError, shown
+from .tools_base import MAX_WAIT, PLUGIN_NAME, ToolsBase, _flag, log
 
 INSTALL_QUESTION_WAIT = 1800  # seconds the user has to answer MO2's Yes/No install question
 INSTALL_WAIT_MAX = 300  # seconds install_mod / wait_for_install wait at most per call
@@ -43,6 +43,44 @@ def _installed_file_ids(mod_path: str) -> list[int]:
         if fid > 0 and fid not in out:
             out.append(fid)
     return out
+
+
+META_READ = 64 * 1024  # bytes of a download's .meta that are read for the install question
+
+
+def install_text(archive: str, name: str, downloads: str) -> str:
+    """What the install question tells the user: the file, whether it lies in MO2's downloads folder (a file from
+    anywhere else is shown with its whole folder), what its .meta says of Nexus, and the name the mod gets. The
+    file name alone would let a file from anywhere pass for a download the user knows. The .meta is believed only
+    for a file in the downloads folder, where MO2 wrote it; anywhere else it could come with the file."""
+    real = os.path.realpath(archive)
+    here = os.path.dirname(os.path.normcase(real)) == os.path.normcase(os.path.realpath(downloads))
+    lines = ["The AI wants to install:", "", shown(os.path.basename(real))]
+    if here:
+        lines.append("in MO2's downloads folder")
+    else:
+        lines += ["NOT in MO2's downloads folder, but in:", shown(os.path.dirname(real), 300)]
+    keys: dict[str, str] = {}
+    if here:
+        try:
+            with open(real + ".meta", encoding="utf-8", errors="replace") as f:
+                keys = dict(line.strip().split("=", 1) for line in f.read(META_READ).splitlines() if "=" in line)
+        except OSError:
+            pass
+    if keys.get("modID", "0") not in ("", "0"):
+        about = f"Nexus: mod {shown(keys['modID'], 20)}"
+        if keys.get("modName"):
+            about += f" ({shown(keys['modName'], 80)})"
+        if keys.get("fileID", "0") not in ("", "0"):
+            about += f", file {shown(keys['fileID'], 20)}"
+        if keys.get("version"):
+            about += f", version {shown(keys['version'], 30)}"
+        lines.append(about)
+    else:
+        lines.append("No Nexus information with this file.")
+    if name:
+        lines += ["", f"as \"{shown(name, 120)}\""]
+    return "\n".join(lines)
 
 
 class InstallTools(ToolsBase):
@@ -230,11 +268,32 @@ class InstallTools(ToolsBase):
             raise ToolError("Unknown install_id.")
         return self._install_progress(rec, max(0.0, min(float(args.get("timeout_seconds") or 120), INSTALL_WAIT_MAX)))
 
-    def download_mod(self, args: dict[str, Any]) -> Any:
-        """Start a Nexus download through MO2. MO2 uses its own Nexus login; this plugin never sees the API key."""
+    @staticmethod
+    def _nexus_ids(args: dict[str, Any]) -> tuple[int, int]:
         mod_id, file_id = int(args["mod_id"]), int(args["file_id"])
         if mod_id <= 0 or file_id <= 0:
             raise ToolError("mod_id and file_id must be positive Nexus ids (from the mod page's Files tab).")
+        return mod_id, file_id
+
+    def ask_download_mod(self, args: dict[str, Any]) -> Ask | None:
+        """The question before a download. Only the numbers are certain here, so they and the page's address are
+        what the user is shown: a name would be the AI's word for it."""
+        mod_id, file_id = self._nexus_ids(args)
+        if not self._on("ask_before_downloads", True) or self._downloads_trusted:
+            return None
+        game = self.org.managedGame().gameNexusName()
+
+        def remember() -> None:
+            self._downloads_trusted = True
+        return Ask(f"{PLUGIN_NAME} – download from Nexus?",
+                   "The AI wants to download a file from Nexus Mods into MO2's downloads folder:\n\n"
+                   f"mod {mod_id}, file {file_id}\nhttps://www.nexusmods.com/{game}/mods/{mod_id}?tab=files\n\n"
+                   "Nothing is installed by this.",
+                   "Yes, and don't ask again for downloads until MO2 restarts", remember)
+
+    def download_mod(self, args: dict[str, Any]) -> Any:
+        """Start a Nexus download through MO2. MO2 uses its own Nexus login; this plugin never sees the API key."""
+        mod_id, file_id = self._nexus_ids(args)
         timeout = min(float(args.get("wait_seconds", 300)), MAX_WAIT)
 
         since = time.time() - 2  # small margin for file-system timestamp rounding

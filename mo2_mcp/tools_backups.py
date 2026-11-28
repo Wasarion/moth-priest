@@ -11,7 +11,7 @@ from typing import Any
 import mobase
 
 from . import backups, lol, snapshots, vfs
-from .mcp import ToolError
+from .mcp import Ask, ToolError, shown
 from .tools_base import BACKUP_FOLDER, PLUGIN_NAME, _flag, _plugin_flags, log
 from .tools_checks import ChecksTools
 
@@ -119,20 +119,39 @@ class BackupTools(ChecksTools):
                             "lol_token) to own the list.")
         # The list's name and description are checked as they will be sent, before any backup is made.
         user, computer = os.environ.get("USERNAME", ""), os.environ.get("COMPUTERNAME", "")
-        list_name = str(args.get("name") or f"{pname} (mo2-mcp)")
-        hits = [f"{field}: {k}" for field, value in (("name", list_name), ("description", str(args.get("description") or "")))
+        list_name = str(args.get("name") or "").strip() or f"{pname} (mo2-mcp)"
+        description = str(args.get("description") or "")
+        hits = [f"{field}: {k}" for field, value in (("name", list_name), ("description", description))
                 for k in lol.personal_kinds(value, user, computer)]
         if hits:
             raise ToolError("Not shared: the list's name or description would publish something personal. Nothing was "
                             "sent. " + "; ".join(hits))
         pdir, _, _ = self._backup_places()
         root = os.path.join(pdir, BACKUP_FOLDER)
+        name = ""
         if args.get("backup"):
             try:
                 name = backups.find(root, str(args["backup"]))
             except ValueError as e:
                 raise ToolError(str(e)) from e
-        else:
+        # Everything that can be checked without the files is checked: now the user decides, in MO2, with the values
+        # that will really be sent. Asked every time; the AI can't answer it.
+        private = args.get("private", True) is not False
+        kept = {"3h": "3 hours", "24h": "24 hours", "3d": "3 days", "1w": "1 week", "perm": "until you delete it"}[expires]
+        lines = [f"Profile: {shown(pname)}",
+                 f"List: {shown(list_name)}" + (f"  (replaces your list '{shown(slug)}')" if slug else ""),
+                 "Who can see it: " + ("only people with the link (private)" if private else "everyone (public)"),
+                 "Files: the mod list, the plugin list and the load order"
+                 + ("" if args.get("include_ini", True) is False else ", and the game's INI files"),
+                 f"Backup: {shown(name) if name else 'a new backup made now'}",
+                 f"Kept: {kept}",
+                 "As: " + ("your Load Order Library account" if token else "anonymous (can't be deleted before it expires)")]
+        if description:
+            lines.append(f"Description: {shown(description, 300)}")
+        self.ask_user(Ask(f"{PLUGIN_NAME} – upload your load order?",
+                          "The AI wants to upload your load order to the website Load Order Library "
+                          "(loadorderlibrary.com):\n\n" + "\n".join(lines)))
+        if not name:
             name = self.backup_now("share_load_order")
         files = lol.pick(os.path.join(root, name), args.get("include_ini", True) is not False)
         if not files:
