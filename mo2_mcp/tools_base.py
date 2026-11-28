@@ -21,7 +21,7 @@ import mobase
 from PyQt6.QtCore import QSettings
 from PyQt6.QtWidgets import QMainWindow
 
-from . import installs, records, vfs
+from . import installs, records, saves, vfs
 from .mcp import ToolError
 from .procs import RunTracker
 
@@ -84,6 +84,55 @@ def _pick(name: str, candidates: list[str], what: str, suffix_ok: str = "") -> s
                         "the separator. Nothing was changed.")
     shown = ", ".join(f"'{f}'" for f in fits)
     raise ToolError(f"'{name}' fits more than one {what}: {shown}. Use the exact name. Nothing was changed.")
+
+
+def _unreadable_archives(index: vfs.Vfs) -> list[dict[str, str]]:
+    """The archives the virtual-folder index could not read, for a tool's answer (file name, owner, error)."""
+    return [{"archive": os.path.basename(u["archive"]), "owner": u["owner"], "error": u["error"]} for u in index.unreadable]
+
+
+def _walk_visible(root: str) -> tuple[list[str], list[str]]:
+    """Files under root as MO2's Data tab sees them, and what MO2 hides (*.mohidden files and folders)."""
+    visible: list[str] = []
+    hidden: list[str] = []
+    for dirpath, dirs, fnames in os.walk(root):
+        for d in [d for d in dirs if d.lower().endswith(".mohidden")]:
+            dirs.remove(d)
+            hidden.append(os.path.relpath(os.path.join(dirpath, d), root).replace("\\", "/") + "/")
+        for f in fnames:
+            rel = os.path.relpath(os.path.join(dirpath, f), root).replace("\\", "/")
+            if f.lower().endswith(".mohidden"):
+                hidden.append(rel)
+            elif rel.lower() != "meta.ini":
+                visible.append(rel)
+    return visible, hidden
+
+
+def _saves_newest_first(folder: str) -> list[str]:
+    """The .ess files in a save folder, newest first."""
+    def mtime(path: str) -> float:
+        try:
+            return os.path.getmtime(path)
+        except OSError:  # the game's autosave rotation may delete it meanwhile
+            return 0.0
+
+    try:
+        found = [os.path.join(folder, f) for f in os.listdir(folder) if f.lower().endswith(".ess")]
+    except OSError:
+        return []
+    return sorted(found, key=mtime, reverse=True)
+
+
+def _plugin_flags(pl: Any, name: str) -> list[str]:
+    """M (master), L (light), Md (medium), as MO2 shows them."""
+    flags = []
+    if pl.isMasterFlagged(name) or pl.hasMasterExtension(name):
+        flags.append("M")
+    if pl.isLightFlagged(name) or pl.hasLightExtension(name):
+        flags.append("L")
+    if getattr(pl, "isMediumFlagged", None) and pl.isMediumFlagged(name):
+        flags.append("Md")
+    return flags
 
 
 class ToolsBase:
@@ -213,3 +262,31 @@ class ToolsBase:
     @staticmethod
     def _no_post(fn: Callable[[], Any]) -> None:
         raise ToolError("Installing needs MO2's thread (no post function was given).")
+
+    def _mods_in_order(self) -> list[str]:
+        ml = self.org.modList()
+        out = []
+        for name in ml.allModsByProfilePriority():
+            mod = ml.getMod(name)
+            if mod is None or mod.isOverwrite() or mod.isBackup():
+                continue
+            out.append(name)
+        return out
+
+    def _save_folder(self) -> str:
+        """The active profile's save folder (GUI thread)."""
+        if self.org.profile().localSavesEnabled():
+            return os.path.join(self.org.profilePath(), "saves")
+        return self.org.managedGame().savesDirectory().absolutePath()
+
+    def _newest_save(self) -> tuple[str, saves.Save] | str:
+        """The newest save of the active profile, read; or why there is none to read."""
+        folder = self.invoke(self._save_folder, 60)
+        found = _saves_newest_first(folder)
+        if not found:
+            return "no saves in the profile's save folder"
+        try:
+            with open(found[0], "rb") as f:
+                return os.path.basename(found[0]), saves.read(f.read())
+        except (OSError, saves.SaveError) as e:
+            return f"{os.path.basename(found[0])}: {e}"
