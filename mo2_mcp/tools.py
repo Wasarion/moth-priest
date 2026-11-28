@@ -74,8 +74,10 @@ class Mo2Tools(LookTools, FilesTools, BackupTools, ChecksTools, LogsTools, Chang
             Tool("check_hotkeys", "Every hotkey in the build and where two collide: the game's own keys (its control map, "
                  "or ControlMap_Custom.txt when keys were remapped in game), keys of MCM Helper menus, MCM Helper's "
                  "keybinds.json and known SKSE plugin settings (Community Shaders, Improved Camera, OAR, SSE Display "
-                 "Tweaks, Risa's All In One Menu, Crash Logger), by key name with modifiers. conflicts: same key in "
-                 "overlapping contexts (global, game, menu, photo mode). game_controls=true also lists the game's keys. "
+                 "Tweaks, Risa's All In One Menu, Crash Logger, Immersive Equipment Displays), by key name with modifiers. "
+                 "conflicts: same key in overlapping contexts (global, game, menu, photo mode). guessed_hotkeys: "
+                 "settings in other SKSE plugins' files that look like a hotkey (by name and value), listed apart as "
+                 "guesses, never as conflicts. game_controls=true also lists the game's keys. "
                  "Hotkeys of plain SkyUI menus live in the save and are not read. Reads only.",
                  {"game_controls": {"type": "boolean"}},
                  self.check_hotkeys, main_thread=False, timeout=300),

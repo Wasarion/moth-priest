@@ -183,26 +183,49 @@ class ChecksTools(ToolsBase):
             if path and got:
                 bindings += hotkeys.known_bindings(spec, path, got[0], files.holder(path) or "?")
 
+        # other SKSE plugins' settings files: settings that look like a hotkey, as guesses
+        guesses: list[hotkeys.Binding] = []
+        for path in sorted(index.files):
+            src = index.files[path][0]
+            # loose files only: an SKSE plugin reads its settings from disk, never from a BSA
+            if hotkeys.guess_here(path) and src.kind != "bsa" and src.size <= hotkeys.GUESS_MAX_BYTES:
+                got = files.raw(path)
+                if got:
+                    guesses += hotkeys.guessed_bindings(path, got[0], files.holder(path) or "?")
+
         def shown(b: hotkeys.Binding) -> dict[str, Any]:
             d: dict[str, Any] = {"key": b.combo(), "action": b.action, "mod": b.mod, "context": b.context, "from": b.source}
-            if b.key in hotkeys.NO_KEY:
+            if b.key in hotkeys.NO_KEY or b.key.startswith(("key 0x", "vk 0x")):
                 d["note"] = "no such key on a normal keyboard (Risa's All In One Menu moves the keys of menus it opens there)"
             return d
 
         clashes = hotkeys.conflicts(bindings)
         mods_ = [b for b in bindings if b.mod != "Skyrim"]
-        result["summary"] = {"conflicts": len(clashes), "mod_hotkeys": len(mods_), "game_controls": game}
+        result["summary"] = {"conflicts": len(clashes), "mod_hotkeys": len(mods_), "guessed": len(guesses), "game_controls": game}
         result["conflicts"] = [{"key": c["key"], "bindings": [shown(b) for b in c["bindings"]]} for c in clashes]
         result["mod_hotkeys"] = [shown(b) for b in sorted(mods_, key=lambda b: (b.combo().lower(), b.mod.lower()))]
+        guessed_rows = []
+        for g in sorted(guesses, key=lambda b: (b.combo().lower(), b.mod.lower(), b.source)):
+            row: dict[str, Any] = {"key": g.combo(), "setting": g.action, "mod": g.mod, "from": g.source}
+            same = [shown(b) for b in bindings if b.combo() == g.combo() and b.key not in hotkeys.NO_KEY]
+            if same:
+                row["same_key_as"] = same
+            guessed_rows.append(row)
+        result["guessed_hotkeys"] = guessed_rows
         if show_game:
             result["game_controls"] = [shown(b) for b in bindings[:game]]
-        result["not_read"] = ("Hotkeys set in plain SkyUI menus (no MCM Helper) live in the save, and SKSE plugins not "
-                              "in the known list (" + ", ".join(k.name for k in hotkeys.KNOWN) + ") are not read.")
+        result["not_read"] = ("Hotkeys set in plain SkyUI menus (no MCM Helper) live in the save. SKSE plugins not in "
+                              "the known list (" + ", ".join(k.name for k in hotkeys.KNOWN) + ") are only guessed "
+                              "(guessed_hotkeys).")
         result["note"] = ("Every hotkey from the game's control map (Gameplay keys), MCM Helper menus (keymap options, "
                           "keybinds.json) and known SKSE plugin settings, by key name (DirectInput and Windows key codes "
                           "are both turned into names). conflicts: the same key and modifiers from different places in "
                           "overlapping contexts - global (overlay and tool keys, work everywhere), game, menu (SkyUI's "
                           "inventory keys), photo mode. F13-F24 have no key on a keyboard and never conflict. "
+                          "guessed_hotkeys: settings in other SKSE plugins' .ini, .toml and .json files whose name looks "
+                          "like a hotkey and whose value is a key code, read as DirectInput codes. Each is a guess: the "
+                          "setting may be something else, and a plugin that uses Windows key codes gets the wrong key "
+                          "name. Guesses are never counted as conflicts; same_key_as lists the known uses of that key. "
                           "game_controls=true lists the game's keys too. Reads only.")
         return result
 

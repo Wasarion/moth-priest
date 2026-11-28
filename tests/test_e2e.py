@@ -2000,6 +2000,47 @@ def hotkeys_pure():
           and [b.combo() for b in H.known_bindings(sdt, sdt.files[0], b"[Limiter]\nComboKey=1\nToggleKey=0xD2\n", "SDT")] == ["Shift+Insert"]
           and [b.combo() for b in H.known_bindings(cl, cl.files[0], b"[Debug]\nEnable Thread Dump Hotkey = true\nThread Dump Hotkey = 17, 16, 123\n", "CL")] == ["Ctrl+Shift+F12"]
           and H.known_bindings(cl, cl.files[0], b"[Debug]\nEnable Thread Dump Hotkey = false\nThread Dump Hotkey = 17, 16, 123\n", "CL") == [])
+    check("hotkeys: a combination with a held key that is not Shift, Ctrl or Alt keeps that key's name",
+          [b.combo() for b in H.known_bindings(cl, cl.files[0], b"[Debug]\nThread Dump Hotkey = 16, 65, 83\n", "CL")] == ["Shift+A+S"])
+    ied = next(k for k in H.KNOWN if k.name == "Immersive Equipment Displays")
+    check("hotkeys: Immersive Equipment Displays' open key, a combination written with +, an empty setting",
+          [(b.combo(), b.action) for b in H.known_bindings(ied, ied.files[0], b"[GUI]\nToggleKeys = 0x2A+0x0E\nTogglePlayerDisplayKeys=\n", "IED")]
+          == [("Shift+Backspace", "Immersive Equipment Displays: open the menu")])
+    gs_ = H.guessed_bindings("skse\\plugins\\some.ini", b"[Main]\niHotkey = 34\nfKeyboardPanSpeed = 50\nbEnableHotkey = 1\nsKeyword = 30\n"
+                             b"ToggleKey=0\nuShortcut = 0x3C\nKeyCode = 300\nMenuKey = 42+59\nfHotkeyDelay = 2.5\niSomething = 34\nOddKey = 0x67\n", "Some Mod")
+    check("hotkeys: in an unknown plugin's INI, settings named like a hotkey with a key code are guesses; other names, "
+          "0, 1, decimals, gamepad codes and codes without a key name are not",
+          [(b.combo(), b.action, b.source) for b in gs_] == [("G", "iHotkey", "skse\\plugins\\some.ini [Main] iHotkey"),
+                                                             ("F2", "uShortcut", "skse\\plugins\\some.ini [Main] uShortcut"),
+                                                             ("Shift+F1", "MenuKey", "skse\\plugins\\some.ini [Main] MenuKey")]
+          and all(b.mod == "Some Mod" and b.file == "skse\\plugins\\some.ini" for b in gs_))
+    check("hotkeys: guesses in JSON and TOML files, at any depth; a damaged file reads as nothing",
+          [(b.combo(), b.action) for b in H.guessed_bindings("skse\\plugins\\a.json",
+              b'{"Controls": {"ToggleKey": 35, "names": ["key"], "apiKey": "x", "open": {"key": 47}, "keyboardLayout": 3, "enableHotkey": true}}', "A")]
+          == [("H", "ToggleKey"), ("V", "key")]
+          and [(b.combo(), b.action) for b in H.guessed_bindings("skse\\plugins\\b.toml", b"[input]\ntoggle_key = 68\nspeed = 3\n", "B")] == [("F10", "toggle_key")]
+          and H.guessed_bindings("skse\\plugins\\a.json", b"{nope", "A") == [] and H.guessed_bindings("skse\\plugins\\b.toml", b"= = =", "B") == [])
+    def gk_(text): return [(b.combo(), b.action) for b in H.guessed_bindings("skse\\plugins\\x.ini", b"[A]\n" + text.encode(), "M")]
+    check("hotkeys guesses: numbers written oddly never raise (leading zeros, far too many digits, other digit scripts)",
+          gk_("iHotkey = 034\nToggleKeys = 0x2A+034\nuKey = " + "9" * 5000 + "\nMenuKey = \u0663\u0664\nOtherKey = 0x\nLastKey = 0x22") == [("G", "iHotkey"), ("Shift+G", "ToggleKeys"), ("G", "LastKey")])
+    check("hotkeys guesses: names that only contain 'key' by accident or name a setting about a key are not hotkeys; keyboard keys are",
+          gk_("iMonkey = 5\niTurkey = 5\niHotkeyModifier = 42\niHotkeyCooldown = 5\niMaxKeys = 10\niGamepadHotkey = 4\nsHotkeyName = 34\n"
+              "iKeyboardHotkey = 34\nuKeyboardKey = 35\nuToggleUIKey = 24\ntoggle_key = 59\nkey = 47\n")
+          == [("G", "iKeyboardHotkey"), ("H", "uKeyboardKey"), ("O", "uToggleUIKey"), ("F1", "toggle_key"), ("V", "key")])
+    deep_ = b"[" * 100000 + b"]" * 100000
+    check("hotkeys guesses: a list of codes in JSON is a combination; a file nested absurdly deep reads as nothing; UTF-16 files are read",
+          [(b.combo(), b.action) for b in H.guessed_bindings("skse\\plugins\\a.json", b'{"hotkey": [42, 34], "other": [1, "x"]}', "A")] == [("Shift+G", "hotkey")]
+          and H.guessed_bindings("skse\\plugins\\a.json", deep_, "A") == []
+          and H.guessed_bindings("skse\\plugins\\a.toml", b"a = " + deep_, "A") == []
+          and [(b.combo(), b.action) for b in H.guessed_bindings("skse\\plugins\\a.json", '{"ToggleKey": 35}'.encode("utf-16"), "A")] == [("H", "ToggleKey")])
+    check("hotkeys: F13-F15 have names too, so the no-such-key rule covers them",
+          [H.dik_name(c) for c in (0x64, 0x65, 0x66)] == ["F13", "F14", "F15"] and H.dik_name(0x67) == "key 0x67")
+    check("hotkeys: which settings files are searched for guesses: SKSE plugin settings, not the known plugins' own folders or files",
+          [H.guess_here(p_) for p_ in ("skse\\plugins\\some.ini", "skse\\plugins\\sub\\cfg.toml", "skse\\plugins\\x.json",
+                                       "skse\\plugins\\openanimationreplacer.ini", "skse\\plugins\\communityshaders\\features\\x.json",
+                                       "skse\\plugins\\risaallinonemenu\\defaults\\other.ini", "skse\\plugins\\some.dll",
+                                       "skse\\some.ini", "mcm\\settings\\a.ini", "skse\\plugins\\devbench\\recordings\\r.json")]
+          == [True, True, True, False, False, False, False, False, False, True])
     B = H.Binding
     found = H.conflicts([B("E", "Activate", "Skyrim", "cm", "game", file="cm"), B("E", "Open", "Mod A", "a.ini k", "game", file="a.ini"),
                          B("E", "Look", "Mod B", "b.ini k", "menu", file="b.ini"),
@@ -4818,7 +4859,30 @@ def client():
             cf_ = {c["key"]: sorted(b["mod"] for b in c["bindings"]) for c in r.get("conflicts", [])}
             check("check_hotkeys: a mod's MCM Helper key on the game's Activate key, and two overlay keys on Home",
                   not e and cf_ == {"E": ["Key Mod", "Skyrim"], "Home": ["Key Risa", "Key Shaders"]}
-                  and r["summary"] == {"conflicts": 2, "mod_hotkeys": 4, "game_controls": 2} and "game_controls" not in r)
+                  and r["summary"] == {"conflicts": 2, "mod_hotkeys": 4, "guessed": 0, "game_controls": 2} and "game_controls" not in r
+                  and r["guessed_hotkeys"] == [])
+            hw_("Key Guess", "skse/plugins/guessmod.ini", b"[Keys]\niMenuHotkey = 199\nfKeyboardSpeed = 50.0\niOtherHotkey = 60\n")
+            hw_("Key Guess", "skse/plugins/guessmod/big.json", b'{"ToggleKey": 35, "pad": "' + b"x" * 300_000 + b'"}')
+            _mk(os.path.join(hroot_, "Key Guess", "KeyGuess.bsa"), {"skse\\plugins\\inbsa.ini": b"[A]\niHotkey = 34\n"})   # plugins read loose files only
+            hw_("Key Guess", "skse/plugins/immersiveequipmentdisplays.ini", b"[GUI]\nToggleKeys = 0x67\n")
+            org.pl.order.append("KeyGuess.esp"); org.pl.st["KeyGuess.esp"] = mobase.PluginState.ACTIVE
+            org.ml.order.append("Key Guess"); org.ml.mods["Key Guess"] = Mod("Key Guess", os.path.join(hroot_, "Key Guess")); org.ml.active.add("Key Guess")
+            e,t = call("check_hotkeys"); rg = json.loads(t) if not e else {}
+            check("check_hotkeys: hotkeys guessed from an unknown SKSE plugin's settings are listed apart, with the uses of the same key; "
+                  "they are never counted as conflicts, and very large files are not searched",
+                  not e and rg["summary"] == {"conflicts": 2, "mod_hotkeys": 5, "guessed": 2, "game_controls": 2}
+                  and [(g["key"], g["setting"], g["mod"], g["from"]) for g in rg["guessed_hotkeys"]]
+                      == [("F2", "iOtherHotkey", "Key Guess", "skse\\plugins\\guessmod.ini [Keys] iOtherHotkey"),
+                          ("Home", "iMenuHotkey", "Key Guess", "skse\\plugins\\guessmod.ini [Keys] iMenuHotkey")]
+                  and "same_key_as" not in rg["guessed_hotkeys"][0]
+                  and sorted(x["mod"] for x in rg["guessed_hotkeys"][1]["same_key_as"]) == ["Key Risa", "Key Shaders"]
+                  and "guess" in rg["note"])
+            ied_ = [b for b in rg["mod_hotkeys"] if b["action"].startswith("Immersive Equipment Displays")]
+            check("check_hotkeys: a settings file inside a BSA is not searched; a key code without a key name says so",
+                  all("inbsa" not in g["from"] for g in rg["guessed_hotkeys"]) and len(ied_) == 1 and ied_[0]["key"] == "key 0x67"
+                  and "normal keyboard" in ied_[0].get("note", ""))
+            org.pl.order.remove("KeyGuess.esp"); del org.pl.st["KeyGuess.esp"]
+            org.ml.order.remove("Key Guess"); del org.ml.mods["Key Guess"]; org.ml.active.discard("Key Guess")
             f20_ = [b for b in r.get("mod_hotkeys", []) if b["key"] == "F20"]
             check("check_hotkeys: a key with no key on the keyboard is listed with a note, never a conflict",
                   len(f20_) == 1 and "normal keyboard" in f20_[0].get("note", "") and "F20" not in cf_)

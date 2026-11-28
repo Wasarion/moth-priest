@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import re
+import tomllib
 from dataclasses import dataclass, field
 from typing import Iterable, Mapping
 
@@ -40,7 +41,7 @@ DIK = {
     0x3E: "F4", 0x3F: "F5", 0x40: "F6", 0x41: "F7", 0x42: "F8", 0x43: "F9", 0x44: "F10", 0x45: "Num Lock",
     0x46: "Scroll Lock", 0x47: "Num 7", 0x48: "Num 8", 0x49: "Num 9", 0x4A: "Num -", 0x4B: "Num 4",
     0x4C: "Num 5", 0x4D: "Num 6", 0x4E: "Num +", 0x4F: "Num 1", 0x50: "Num 2", 0x51: "Num 3", 0x52: "Num 0",
-    0x53: "Num .", 0x56: "<>", 0x57: "F11", 0x58: "F12", 0x9C: "Num Enter", 0x9D: "Right Ctrl", 0xB5: "Num /",
+    0x53: "Num .", 0x56: "<>", 0x57: "F11", 0x58: "F12", 0x64: "F13", 0x65: "F14", 0x66: "F15", 0x9C: "Num Enter", 0x9D: "Right Ctrl", 0xB5: "Num /",
     0xB7: "Print Screen", 0xB8: "Right Alt", 0xC5: "Pause", 0xC7: "Home", 0xC8: "Up", 0xC9: "Page Up",
     0xCB: "Left", 0xCD: "Right", 0xCF: "End", 0xD0: "Down", 0xD1: "Page Down", 0xD2: "Insert", 0xD3: "Delete",
     0xDB: "Left Win", 0xDC: "Right Win", 0xDD: "Apps", 0x94: "Kanji",
@@ -255,7 +256,10 @@ KNOWN = [
           (("HotkeyDIK", "open the launcher"),), "dik", shift="HotkeyShift", ctrl="HotkeyCtrl", alt="HotkeyAlt"),
     Known("Crash Logger", ("skse\\plugins\\crashlogger.ini",),
           (("Thread Dump Hotkey", "thread dump (hangs)"),), "vk", enabled="Enable Thread Dump Hotkey"),
+    Known("Immersive Equipment Displays", ("skse\\plugins\\immersiveequipmentdisplays.ini",),
+          (("ToggleKeys", "open the menu"), ("TogglePlayerDisplayKeys", "player's displays on/off")), "dik"),
 ]
+MODIFIERS = ["Ctrl", "Shift", "Alt"]
 
 
 def _settings(path: str, data: bytes) -> dict[str, object]:
@@ -304,17 +308,103 @@ def known_bindings(spec: Known, path: str, data: bytes, mod: str) -> list[Bindin
         value = s.get(setting.lower())
         if isinstance(value, list):                    # a key combo as a list of codes, the main key last
             codes = value
-        elif isinstance(value, str) and "," in value:  # "17, 16, 123": Ctrl, Shift, F12
-            codes = [x for x in re.split(r"[,\s]+", value) if x]
+        elif isinstance(value, str) and ("," in value or "+" in value):  # "17, 16, 123": Ctrl, Shift, F12; "0x2A+0x0E"
+            codes = [x for x in re.split(r"[,+\s]+", value) if x]
         else:
             codes = [value]
         names = [name_of(c) for c in (_int(x) for x in codes) if c is not None]
         names = [n for n in names if n]
         if not names:
             continue
-        held = [n.split()[-1] if n.split()[-1] in ("Shift", "Ctrl", "Alt") else n for n in names[:-1]]
         out.append(Binding(names[-1], f"{spec.name}: {action}", mod, f"{path} {setting}", spec.context,
-                           sorted(set(mods + held), key=["Ctrl", "Shift", "Alt"].index), path))
+                           _held(mods + names[:-1]), path))
+    return out
+
+
+def _held(names: list[str]) -> list[str]:
+    """The keys held with a hotkey: Ctrl, Shift, Alt first (Left/Right dropped), then any other key by name."""
+    short = [n.split()[-1] if n.split()[-1] in MODIFIERS else n for n in names]
+    return [m for m in MODIFIERS if m in short] + list(dict.fromkeys(n for n in short if n not in MODIFIERS))
+
+
+# -- guesses: other SKSE plugins' settings that look like a hotkey ---------------------
+# The idea of finding hotkeys by the names of settings is from "MO2 Hotkey Manager" by MissLafka (Nexus Mods,
+# Skyrim Special Edition mod 200842); no code is taken from it.
+GUESS_MAX_BYTES = 256 * 1024       # larger settings files are data, not settings
+# A name that says "hotkey": one of these words anywhere, or the word Key at its end (ToggleKey, uToggleUIKey,
+# toggle_key, key) - but not letters that merely end in "key" (iMonkey).
+_GUESS_WORD = re.compile(r"hotkey|keycode|shortcut|keybind", re.IGNORECASE)
+_GUESS_END = re.compile(r"Key(s|Code|DIK)?$|(^|_)key(s|code)?$")
+# ...and is not a setting about a key: its modifier, its name, a count, a gamepad button, a time.
+_GUESS_NOT = ("keyword", "enable", "delay", "speed", "time", "duration", "repeat", "count", "cooldown", "modifier",
+              "name", "index", "type", "max", "gamepad", "controller", "joy")
+_CODE = re.compile(r"^(0x[0-9a-fA-F]{1,4}|[0-9]{1,5})$")
+_KNOWN_FILES = {f for spec in KNOWN for f in spec.files}
+_KNOWN_FOLDERS = {f.split("\\")[2] for f in _KNOWN_FILES if f.count("\\") >= 3}
+
+
+def guess_here(path: str) -> bool:
+    """Is this file (VFS path, lower case) searched for guessed hotkeys? An SKSE plugin's .ini, .toml or .json
+    settings file that no known plugin (KNOWN) owns."""
+    parts = path.split("\\")
+    if parts[:2] != ["skse", "plugins"] or len(parts) < 3 or not path.endswith((".ini", ".toml", ".json")):
+        return False
+    return path not in _KNOWN_FILES and not (len(parts) > 3 and parts[2] in _KNOWN_FOLDERS)
+
+
+def _code(value: object) -> int | None:
+    """A whole-number key code: an int, or text like "34" or "0x22". Decimals and true/false are not codes."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        text = value.strip().strip('"')
+        if _CODE.match(text):
+            return int(text, 16) if text[:2].lower() == "0x" else int(text)
+    return None
+
+
+def guessed_bindings(path: str, data: bytes, mod: str) -> list[Binding]:
+    """Settings in a file of an SKSE plugin this module doesn't know that look like hotkeys: the name says so
+    (hotkey, keycode, shortcut, keybind, ...key) and the value is a DirectInput key code with a name, or several
+    joined by + or commas. A guess: the setting may be something else, and a plugin that uses Windows key codes
+    gets the wrong key name."""
+    found: list[tuple[str, str, object]] = []          # (where in the file, setting, value)
+    if path.endswith(".ini"):
+        found = [(f"[{section}] ", key, value) for section, key, value in menus.read_ini(data).values()]
+    else:
+        def walk(node: object) -> None:
+            if isinstance(node, dict):
+                for k, v in node.items():
+                    if isinstance(v, list) and v and all(isinstance(x, int) and not isinstance(x, bool) for x in v):
+                        found.append(("", str(k), v))          # a combination as a list of codes
+                    elif isinstance(v, (dict, list)):
+                        walk(v)
+                    else:
+                        found.append(("", str(k), v))
+            elif isinstance(node, list):
+                for v in node:
+                    walk(v)
+        try:
+            text = menus.decode(data)
+            walk(json.loads(text) if path.endswith(".json") else tomllib.loads(text))
+        except (ValueError, RecursionError):                   # not JSON/TOML, or nested absurdly deep
+            return []
+    out = []
+    for where, setting, value in found:
+        name = setting.lower()
+        if not (_GUESS_WORD.search(setting) or _GUESS_END.search(setting)) or any(word in name for word in _GUESS_NOT):
+            continue
+        if isinstance(value, list):
+            parts = value
+        else:
+            parts = re.split(r"[,+\s]+", value.strip().strip('"')) if isinstance(value, str) else [value]
+        codes = [_code(x) for x in parts if x != ""]
+        if not codes or any(c is None or c < 2 or c not in DIK for c in codes):
+            continue
+        names = [DIK[c] for c in codes if c is not None]
+        out.append(Binding(names[-1], setting, mod, f"{path} {where}{setting}", "guess", _held(names[:-1]), path))
     return out
 
 

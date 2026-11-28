@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.49.0
+
+- `check_hotkeys` lists guessed hotkeys of SKSE plugins it does not know (`guessed_hotkeys`). It searches the other `.ini`, `.toml` and `.json` settings files under `SKSE\Plugins` for settings whose name looks like a hotkey (`iHotkey`, `ToggleKey`, `KeyCode`, `Shortcut`, ...) and whose value is a key code, alone or several joined by `+` or commas.
+  - A guess is listed apart and never counted as a conflict. `same_key_as` names the known uses of the same key.
+  - The codes are read as DirectInput codes. A plugin that uses Windows key codes gets the wrong key name; the note says so.
+  - Only loose files are searched (an SKSE plugin does not read settings from a BSA), and files over 256 KB are skipped.
+  - The Hotkeys tab does not show the guesses yet.
+  - The idea is from "MO2 Hotkey Manager" by MissLafka (Nexus 200842); no code was taken.
+- `check_hotkeys` knows Immersive Equipment Displays (`ToggleKeys`, `TogglePlayerDisplayKeys`).
+- F13, F14 and F15 now have names, so the rule that F13-F24 never conflict covers them. A key code that has no key name (shown as `key 0x67`) gets the same "no such key on a normal keyboard" note.
+- Fixed: a key combination with a held key that is not Shift, Ctrl or Alt (for example `30, 31`) made `check_hotkeys` fail with an error. The held key now keeps its name (`A+S`).
+
 ## 0.48.0
 
 - New tool `vanilla_assets`: which of the base game's textures or meshes are still the game's own. Per folder: files, still vanilla, replaced, percent replaced, the mods that replace most, and the sizes of the textures still vanilla. Folders with the most vanilla files come first.
