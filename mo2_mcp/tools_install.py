@@ -1,0 +1,290 @@
+"""Downloading and installing mods: a Nexus mod's files, downloads through MO2's own Nexus login, and installs
+(with FOMOD installers), which always need the user's Yes in MO2.
+"""
+from __future__ import annotations
+
+import configparser
+import os
+import time
+from typing import Any
+
+import mobase
+from PyQt6.QtCore import QTimer
+
+from . import dialogs, fomod, installs, nexus
+from .mcp import ToolError
+from .tools_base import MAX_WAIT, ToolsBase, _flag, log
+
+INSTALL_QUESTION_WAIT = 1800  # seconds the user has to answer MO2's Yes/No install question
+INSTALL_WAIT_MAX = 300  # seconds install_mod / wait_for_install wait at most per call
+LOCK_PUMP_EVERY_MS = 50  # during installMod: every 50 ms MO2's thread...
+LOCK_PUMP_PAUSE = 0.005  # ...sleeps 5 ms, giving Python's lock to the plugin's server threads
+OTHER_WINDOW_GRACE = 3.0  # a non-FOMOD window open this long during an install is reported to the AI
+
+
+def _installed_file_ids(mod_path: str) -> list[int]:
+    """The Nexus file ids MO2 noted in a mod's meta.ini, one per archive installed into the mod
+    ([installedFiles] 1\\fileid, 2\\fileid, ... size=N). Zero or unreadable entries are left out."""
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        cp.read(os.path.join(mod_path, "meta.ini"), encoding="utf-8")
+        if not cp.has_section("installedFiles"):
+            return []
+        sec = cp["installedFiles"]
+        count = int(sec.get("size", "0") or 0)
+    except (configparser.Error, OSError, ValueError, UnicodeDecodeError):
+        return []
+    out: list[int] = []
+    for i in range(1, count + 1):
+        try:
+            fid = int(sec.get(f"{i}\\fileid", "0") or 0)
+        except ValueError:
+            continue
+        if fid > 0 and fid not in out:
+            out.append(fid)
+    return out
+
+
+class InstallTools(ToolsBase):
+    """Tools that download or install. Only what the user approved in chat; MO2 asks before every install."""
+
+    @staticmethod
+    def _find_download(folder: str, mod_id: int, file_id: int, since: float) -> str | None:
+        """Newest finished archive in folder whose .meta names this Nexus mod and file, written after since."""
+        best: tuple[float, str] | None = None
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            return None
+        for meta in names:
+            if not meta.lower().endswith(".meta"):
+                continue
+            archive = meta[:-5]
+            path = os.path.join(folder, archive)
+            if archive.lower().endswith(".unfinished") or not os.path.isfile(path):
+                continue
+            mtime = os.path.getmtime(path)
+            if mtime < since:
+                continue
+            try:
+                with open(os.path.join(folder, meta), encoding="utf-8", errors="replace") as f:
+                    keys = dict(line.strip().split("=", 1) for line in f if "=" in line)
+            except OSError:
+                continue
+            if keys.get("modID") == str(mod_id) and keys.get("fileID") == str(file_id):
+                if best is None or mtime > best[0]:
+                    best = (mtime, archive)
+        return best[1] if best else None
+
+    def _download_result(self, dl_id: int, timeout: float) -> dict[str, Any]:
+        """Wait up to timeout for the archive to appear in the downloads folder. Worker threads only."""
+        with self._dl_lock:
+            mod_id, file_id, since, folder = self._downloads[dl_id]
+        deadline = time.monotonic() + timeout
+        while True:
+            archive = self._find_download(folder, mod_id, file_id, since)
+            if archive or time.monotonic() >= deadline:
+                break
+            time.sleep(1.0)
+        result: dict[str, Any] = {"download_id": dl_id}
+        if archive:
+            return result | {"status": "complete", "archive": archive,
+                             "note": "Install it with install_mod (archive name above) once the user agrees."}
+        return result | {"status": "not finished",
+                         "note": "Not in the downloads folder yet; call wait_for_download again. "
+                                 "If MO2's Downloads tab shows it as failed or paused, tell the user."}
+
+    def _pump_lock(self) -> None:
+        """Sleep briefly on MO2's thread: time.sleep gives up Python's lock, so the server threads can run."""
+        self.pump_ticks += 1
+        time.sleep(LOCK_PUMP_PAUSE)
+
+    def install_mod(self, args: dict[str, Any]) -> Any:
+        """Ask the user (Yes/No in MO2), then post MO2's installMod and come back when it is done, when its FOMOD
+        window opens, when another window waits for the user, or after wait_seconds (installs.py)."""
+        path = str(args["archive"])
+        if not os.path.isabs(path):
+            path = os.path.join(self.invoke(self.org.downloadsPath, 30), path)
+        if not os.path.isfile(path):
+            raise ToolError(f"Archive not found: {path}")
+        busy = self.installs.running()
+        if busy:
+            raise ToolError(f"An install is in progress (install {busy.id}): finish it with fomod or wait_for_install first.")
+        suggestion = str(args.get("name", ""))
+        def ask() -> bool:  # the window check again, in the same job as the question: nothing can open in between
+            window = dialogs.open_dialog()
+            if window:
+                raise ToolError(f"A window is open in MO2 (\"{window}\"): answer or close it first, then try again. "
+                                "Nothing was changed.")
+            return self.confirm_install(path, suggestion)
+
+        if not self.invoke(ask, INSTALL_QUESTION_WAIT):
+            raise ToolError("The user declined the installation in MO2.")
+        rec = self.installs.start(path)
+
+        def job() -> None:  # on MO2's thread; installMod returns only when the install (FOMOD window included) is over
+            # MO2's Python bridge keeps Python's lock (the GIL) for the whole installMod call, so the plugin's server
+            # threads would freeze while the FOMOD window is open (found live, 24 Nov). A timer on MO2's thread runs
+            # inside the installer's event loop and gives the lock away for a moment each time.
+            pump = QTimer()
+            pump.timeout.connect(self._pump_lock)
+            pump.start(LOCK_PUMP_EVERY_MS)
+            try:
+                mod = self.org.installMod(path, suggestion)
+                if mod is None:
+                    self.installs.finish(rec.id, cancelled=True)
+                    return
+                name = mod.name()
+                self.installs.finish(rec.id, {"installed": name, "priority": self.org.modList().priority(name),
+                                              "enabled": False,
+                                              "note": "New mods are installed disabled; enable with set_mods_enabled."})
+            except Exception as e:  # noqa: BLE001 - recorded, never left "running"
+                log.exception(f"Claude MCP: install {rec.id} failed")
+                self.installs.finish(rec.id, error=f"{type(e).__name__}: {e}")
+            finally:
+                pump.stop()
+                pump.deleteLater()
+        self.post(job)
+        return self._install_progress(rec, max(0.0, min(float(args.get("wait_seconds") or 60), INSTALL_WAIT_MAX)))
+
+    def _install_outcome(self, rec: installs.Install) -> dict[str, Any]:
+        if rec.status == "done" and rec.result is not None:
+            return {**rec.result, "install_id": rec.id}
+        if rec.status == "failed":
+            raise ToolError(f"Installation failed: {rec.error}")
+        raise ToolError(f"Installation cancelled or failed (install {rec.id}).")
+
+    def _install_progress(self, rec: installs.Install, wait: float) -> dict[str, Any]:
+        """Wait up to `wait` s for the install to end or a window to need the user. A window other than the FOMOD
+        installer is reported once it has stayed open OTHER_WINDOW_GRACE s (progress windows close by themselves)."""
+        deadline = time.monotonic() + wait
+        other_since: tuple[str, float] | None = None
+        while True:
+            if not rec.running:
+                return self._install_outcome(rec)
+
+            def look() -> tuple[str, dict[str, Any] | None]:
+                dlg = fomod.find()
+                if dlg is not None:
+                    return "", fomod.describe(dlg)
+                if fomod.progress_open():  # MO2 extracting or copying files: still installing, nothing to answer
+                    return "", None
+                return dialogs.open_dialog(), None
+            try:
+                window, page = self.invoke(look, 30)
+            except TimeoutError:  # MO2's thread busy with the install itself: keep waiting
+                window, page = "", None
+            if page is not None:
+                return {"status": "fomod", "install_id": rec.id, "fomod": page,
+                        "note": "Show the user this page and propose options. Only after their OK call fomod with "
+                                "select/unselect and action next (or install on the last page)."}
+            now = time.monotonic()
+            if window:
+                if other_since is None or other_since[0] != window:
+                    other_since = (window, now)
+                elif now - other_since[1] >= OTHER_WINDOW_GRACE:
+                    return {"status": "dialog", "install_id": rec.id, "window": window,
+                            "note": "A window is open in MO2. If it asks something, the user answers it in MO2; "
+                                    "then call wait_for_install."}
+            else:
+                other_since = None
+            if now >= deadline:
+                if rec.done.wait(0):
+                    continue
+                return {"status": "installing", "install_id": rec.id, "note": "Still installing; call wait_for_install."}
+            rec.done.wait(0.25)
+
+    def fomod_step(self, args: dict[str, Any]) -> Any:
+        rec = self.installs.get(int(args["install_id"]))
+        if rec is None:
+            raise ToolError("Not an install started by Claude (unknown install_id). A FOMOD window the user opened "
+                            "is theirs to answer.")
+        if not rec.running:
+            return self._install_outcome(rec)
+        select = [str(x) for x in args.get("select") or []]
+        unselect = [str(x) for x in args.get("unselect") or []]
+        action = str(args.get("action") or "")
+
+        def act() -> tuple[str, str]:
+            dlg = fomod.find()
+            if dlg is None:
+                working = fomod.progress_open()
+                return ("working", working) if working else ("other", dialogs.open_dialog())
+            fomod.apply(dlg, select, unselect, action)
+            return "ok", ""
+        try:
+            state, window = self.invoke(act, 60)
+        except ValueError as e:
+            raise ToolError(str(e)) from None
+        if state == "working":
+            raise ToolError(f"MO2 is still working (\"{window}\"): call wait_for_install, then fomod again. "
+                            "Nothing was changed.")
+        if state == "other" and window:
+            raise ToolError(f"The FOMOD window is not in front: \"{window}\" is open in MO2. The user answers it "
+                            "there; then call fomod again.")
+        return self._install_progress(rec, 30 if action in ("install", "cancel") or state == "other" else 0)
+
+    def wait_for_install(self, args: dict[str, Any]) -> Any:
+        rec = self.installs.get(int(args["install_id"]))
+        if rec is None:
+            raise ToolError("Unknown install_id.")
+        return self._install_progress(rec, max(0.0, min(float(args.get("timeout_seconds") or 120), INSTALL_WAIT_MAX)))
+
+    def download_mod(self, args: dict[str, Any]) -> Any:
+        """Start a Nexus download through MO2. MO2 uses its own Nexus login; this plugin never sees the API key."""
+        mod_id, file_id = int(args["mod_id"]), int(args["file_id"])
+        if mod_id <= 0 or file_id <= 0:
+            raise ToolError("mod_id and file_id must be positive Nexus ids (from the mod page's Files tab).")
+        timeout = min(float(args.get("wait_seconds", 300)), MAX_WAIT)
+
+        since = time.time() - 2  # small margin for file-system timestamp rounding
+
+        def start() -> tuple[int, str]:
+            return int(self.org.downloadManager().startDownloadNexusFile(mod_id, file_id)), self.org.downloadsPath()
+
+        mo2_id, folder = self.invoke(start, 60)
+        if mo2_id < 0:
+            raise ToolError("MO2 could not start the download. Is MO2 logged in to Nexus (Settings > Nexus)? See read_log.")
+        with self._dl_lock:
+            dl_id = len(self._downloads) + 1
+            self._downloads[dl_id] = (mod_id, file_id, since, folder)
+        log.info(f"Claude MCP: download {dl_id} started for Nexus mod {mod_id}, file {file_id}")
+        return {"mod_id": mod_id, "file_id": file_id} | self._download_result(dl_id, timeout)
+
+    def nexus_files(self, args: dict[str, Any]) -> Any:
+        """A Nexus mod's details and files from Nexus's public API (no key), and the installed mods from it."""
+        from .plugin import VERSION
+        mod_id = int(args["mod_id"])
+        if mod_id <= 0:
+            raise ToolError("mod_id must be a positive Nexus mod id (the number in the mod page's address).")
+
+        def collect() -> tuple[str, list[tuple[str, str, bool, str]]]:
+            ml = self.org.modList()
+            found = []
+            for name in ml.allMods():
+                mod = ml.getMod(name)
+                if mod is None or mod.isSeparator() or mod.nexusId() != mod_id:
+                    continue
+                found.append((name, mod.version().displayString(), _flag(ml.state(name), mobase.ModState.ACTIVE),
+                              mod.absolutePath()))
+            return self.org.managedGame().gameNexusName(), found
+
+        domain, found = self.invoke(collect, 60)
+        installed = [{"name": n, "version": v, "enabled": on, "file_ids": _installed_file_ids(path)}
+                     for n, v, on, path in found]
+        try:
+            game = self._nexus_games.get(domain)
+            if game is None:
+                game = self._nexus_games[domain] = nexus.game_id(domain, VERSION)
+            node, files = nexus.lookup(game, mod_id, VERSION)
+            return nexus.shape(domain, mod_id, node, files, installed, bool(args.get("all")))
+        except nexus.NexusError as e:
+            raise ToolError(str(e)) from None
+
+    def wait_for_download(self, args: dict[str, Any]) -> Any:
+        dl_id = int(args["download_id"])
+        with self._dl_lock:
+            known = dl_id in self._downloads
+        if not known:
+            raise ToolError("Unknown download_id. Only downloads started with download_mod can be waited for.")
+        return self._download_result(dl_id, min(float(args.get("timeout_seconds", 120)), MAX_WAIT))

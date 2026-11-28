@@ -1,5 +1,8 @@
 """Files and conflicts: which mod wins a file or a record, what two mods' files and records have in common, a patch
 plan for xEdit, and what swapping one mod for another would change.
+
+get_mod_conflicts follows the approach of Antiarc123's "MCP - MO2" plugin (Nexus Mods site mod 2549,
+GPL-3.0-or-later).
 """
 from __future__ import annotations
 

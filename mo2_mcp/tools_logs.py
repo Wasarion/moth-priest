@@ -1,5 +1,8 @@
 """Saves, crashes and logs: what a save holds, what a crash log or a Windows crash dump points at, and the logs of
 the modding tools.
+
+read_log follows the approach of Antiarc123's "MCP - MO2" plugin (Nexus Mods site mod 2549,
+GPL-3.0-or-later).
 """
 from __future__ import annotations
 
