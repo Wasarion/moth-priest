@@ -38,9 +38,9 @@ No extra software is needed: the plugin runs on MO2's own Python, and the bridge
 AI client ⇄ (stdio) ⇄ bridge.ps1 ⇄ (HTTP, 127.0.0.1 + token) ⇄ mo2_mcp plugin inside MO2 ⇄ MO2 plugin API (mobase)
 ```
 
-- The plugin starts a small HTTP server bound to `127.0.0.1` only. Every request must carry a random token that the plugin writes to `connection.json` in its own folder.
+- The plugin starts a small HTTP server bound to `127.0.0.1` only. Every request must carry a random token. The token is new every time MO2 starts and is kept, with the port, in a file in your own Windows profile (`%LOCALAPPDATA%\Moth Priest`); `connection.json` in the plugin's folder only says where that file is.
 - MO2's plugin API is not thread-safe, so every call is handed to MO2's GUI thread and runs exactly as if you had clicked it.
-- `bridge.ps1` is what your MCP client starts. It forwards each JSON-RPC message to the plugin. When MO2 is closed it answers by itself, so the client keeps the tools listed and simply gets "MO2 is not running" until you start it.
+- `bridge.ps1` is what your MCP client starts. Before it sends anything, it asks the program on the port to prove that it is the plugin; then it forwards each JSON-RPC message. When MO2 is closed it answers by itself, so the client keeps the tools listed and simply gets "MO2 is not running" until you start it.
 
 ### Status light
 
@@ -200,7 +200,7 @@ For making your own mods and patches.
 Requirements: Windows, Mod Organizer 2 **2.5.x** (with its Python plugin support), an MCP client that can start a local (stdio) server.
 
 1. Download this repository and copy the `mo2_mcp` folder to `<MO2 install>\plugins\mo2_mcp`.
-2. Start MO2. The plugin appears as **Moth Priest** under *Settings → Plugins* and writes `connection.json` and `tools.json` next to itself.
+2. Start MO2. The plugin appears as **Moth Priest** under *Settings → Plugins* and writes `connection.json` and `tools.json` next to itself (`connection.json` is removed again when MO2 closes).
 3. Add the bridge to your MCP client. For the Claude desktop app, open its config (*Settings → Developer → Edit Config*; in some versions *Settings → Desktop app → Extensions*) and add inside `"mcpServers"`:
 
    ```json
@@ -245,7 +245,7 @@ The plugin itself needs nothing more. A few tools use a program you may already 
 
 ## Safety
 
-- Listens on `127.0.0.1` only; requests need the token from `connection.json`, a local `Host` header and no browser `Origin` header.
+- Listens on `127.0.0.1` only; requests need the token, a local `Host` header and no browser `Origin` header. The token is new at every start of MO2 and lies in your own Windows profile, where other accounts on the PC can't read it (administrators can read everything). The port is taken for MO2 alone, and the bridge first makes the program on the port prove that it is the plugin, so another program that gets hold of the port can't pose as MO2 and is sent neither the token nor what the AI asked.
 - **The plugin asks you in MO2, in a window the AI can't answer, before:** installing a mod, downloading from Nexus, uploading your load order, starting a program, replacing files that are already in a mod (`replace_files`), and compiling scripts into a mod you downloaded (`allow_downloaded`). No is the default in every one of these windows, you have five minutes to answer (after that the call fails and the window closes), and text that comes from the AI is shown as plain text with line breaks made visible, so it can't imitate a line of the question. While a question is open the status light is amber. With the `read_only` setting on, none of this can happen at all. A few reading tools still do small things in that mode: `lint_papyrus` runs Papyrus Analyzer on your sources, `nexus_files` asks Nexus about a mod, and `wait_for_run` refreshes MO2.
 - `run_executable` and `loot_sort` start only programs from MO2's own list of executables. A path to any other program is refused, so text the AI has read on a mod page or in a log can never make it start one. If you want the AI to use a program, add it to MO2's executables first. Arguments decide what a program does, so a start with arguments chosen by the AI is always shown to you first.
 - `install_mod` always shows a Yes/No dialog in MO2. It names the file, says whether it lies in MO2's downloads folder (a file from anywhere else is shown with its whole folder), and shows what the download's `.meta` says of Nexus. In a FOMOD installer, `fomod` only ticks options by name, and the AI is told to choose only what you approved in chat; every name is checked before anything is clicked. While an install is in progress, every other change is refused, and a FOMOD window you opened yourself can't be driven. Changes are refused while a program started with `run_executable` is still running. A program you start yourself from MO2's own window does not block them: MO2's "locked" screen is not a window the plugin can see.
@@ -255,7 +255,7 @@ The plugin itself needs nothing more. A few tools use a program you may already 
 - `nexus_files` sends only the Nexus mod ID and game to Nexus's public API, with no key or login, and is marked as reaching the internet. It never downloads anything.
 - `share_load_order` is the only tool that uploads your files (`download_mod` only fetches from Nexus). MO2 asks you before every upload and shows the profile, the list's name, whether it is private or public, the files and how long the list is kept; this question can't be switched off. The tool sends only the backup's lists and INIs, it refuses files with personal paths, and your `lol_token` is used only in the request's `Authorization` header.
 - `connection.json` and `tools.json` are machine-specific and must never be committed (see `.gitignore`).
-- Anything that can read your user profile can read the token — the same trust boundary as MO2 itself. See [SECURITY.md](SECURITY.md).
+- A program that runs as you can read the token — the same trust boundary as MO2 itself. See [SECURITY.md](SECURITY.md).
 
 ## Development
 

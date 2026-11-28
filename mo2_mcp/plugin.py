@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import hmac
 import json
 import logging
 import os
 import secrets
+import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -29,11 +32,14 @@ from .tools_install import install_text
 # MO2's log handler prints the raw message without %-formatting, so log with f-strings.
 log = logging.getLogger("mo2_mcp")
 
-VERSION = "0.52.1"
+VERSION = "0.53.0"
 HERE = Path(__file__).resolve().parent
-CONNECTION_FILE = HERE / "connection.json"   # port + token, read by bridge.ps1
+CONNECTION_FILE = HERE / "connection.json"   # the port and where the token file is, read by bridge.ps1
 TOOLS_CACHE = HERE / "tools.json"            # tool list for the bridge while MO2 is closed
 MAX_BODY = 1 << 20
+REQUEST_TIMEOUT = 15.0  # seconds a caller has to send its whole request; a tool may then run for as long as it needs
+MAX_CONNECTIONS = 32    # callers served at once; the bridge sends one request per connection
+MAX_NONCE = 128         # longest nonce the server answers with a proof
 
 INSTRUCTIONS = """Controls the user's running Mod Organizer 2 instance.
 - Read before you change: get_status, list_mods, list_plugins.
@@ -323,73 +329,216 @@ class McpPlugin(mobase.IPlugin):
     def start(self) -> None:
         port = self._port()
         server = self.build_server()
-        token = _load_or_create_token()
-        self._httpd = ThreadingHTTPServer(("127.0.0.1", port), _make_handler(server, token, port))
-        self._httpd.daemon_threads = True
+        # A new token at every start: one left in a file by an earlier run opens nothing. The port is bound first,
+        # so the token is only ever written while this server holds the port.
+        token = secrets.token_urlsafe(32)
+        self._httpd = McpHttpServer(("127.0.0.1", port), _make_handler(server, token, port))
         threading.Thread(target=self._httpd.serve_forever, name="mo2-mcp", daemon=True).start()
-        _write_json(CONNECTION_FILE, {"port": port, "token": token, "version": VERSION})
-        _write_json(TOOLS_CACHE, server.tool_list())
+        try:
+            # A connection.json left by a crash may name another port: it goes before the new token exists, so
+            # that nobody finds the new token together with the old port.
+            _remove(CONNECTION_FILE)
+            secret = secret_file()
+            secret.parent.mkdir(parents=True, exist_ok=True)
+            # The token file names the port too: the bridge takes both from this file, which only the user can
+            # write. connection.json only points to it (its port and version are there for people to read).
+            _write_json(secret, {"port": port, "token": token})
+            _write_json(CONNECTION_FILE, {"port": port, "version": VERSION, "token_file": str(secret)})
+            _write_json(TOOLS_CACHE, server.tool_list())
+        except OSError:
+            self.stop()  # not left running where no bridge can find it
+            raise
         log.info(f"Moth Priest server listening on 127.0.0.1:{port}")
 
     def stop(self) -> None:
         if self._httpd is not None:
+            # The files go first, the port after: while they exist, the port they name is still ours.
+            _remove(CONNECTION_FILE)
+            _remove(secret_file())
             self._httpd.shutdown()
             self._httpd.server_close()
             self._httpd = None
 
 
+def secret_file() -> Path:
+    """Where the token is kept. On Windows that is the user's own LOCALAPPDATA, which other accounts on the PC
+    can't read; MO2 itself often lies in a folder every account may read (anything created under C:\\ outside the
+    user's profile). One file per MO2 install, named after the plugin's folder. Without LOCALAPPDATA (the tests),
+    next to connection.json."""
+    local = os.environ.get("LOCALAPPDATA", "")
+    if not local:
+        return CONNECTION_FILE.with_name("connection.secret.json")
+    install = hashlib.sha256(str(CONNECTION_FILE.parent).lower().encode("utf-8")).hexdigest()[:16]
+    return Path(local) / PLUGIN_NAME / f"connection-{install}.json"
+
+
+def connection() -> dict[str, Any]:
+    """The port and the token of the running server, read the way the bridge reads them: connection.json says
+    where the token file is, and the token file holds both."""
+    found = json.loads(CONNECTION_FILE.read_text(encoding="utf-8"))
+    secret = json.loads(Path(found["token_file"]).read_text(encoding="utf-8"))
+    return {"port": secret["port"], "token": secret["token"]}
+
+
+class McpHttpServer(ThreadingHTTPServer):
+    """The local server. On Windows the port is taken for this process alone: without that, another program could
+    bind the same port beside it and receive what was meant for MO2. (Elsewhere, which is only the tests, address
+    reuse stays on so that a restart on the same port works at once.) At most MAX_CONNECTIONS callers at a time."""
+    daemon_threads = True
+    allow_reuse_address = os.name != "nt"
+
+    def __init__(self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler]) -> None:
+        self._open = 0
+        self._open_lock = threading.Lock()
+        super().__init__(address, handler)
+
+    def server_bind(self) -> None:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)  # Windows only
+        if exclusive is not None:
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        with self._open_lock:
+            full = self._open >= MAX_CONNECTIONS
+            if not full:
+                self._open += 1
+        if full:
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:  # the thread could not be started: this caller is not connected after all
+            with self._open_lock:
+                self._open -= 1
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            with self._open_lock:
+                self._open -= 1
+
+
 def _make_handler(server: McpServer, token: str, port: int) -> type[BaseHTTPRequestHandler]:
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    token_bytes = token.encode("ascii")
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
+        def setup(self) -> None:
+            # Two time limits. The socket's own limit is for each single read or write, so a caller that goes
+            # silent, or does not take its answer, is dropped. The timer is for the request as a whole, so a
+            # caller that sends a byte now and then is dropped just the same. A tool call that runs for minutes
+            # is not cut short: the timer is stopped once the request is in, and while the tool runs nothing is
+            # read from or written to the connection.
+            super().setup()
+            self.connection.settimeout(REQUEST_TIMEOUT)
+            self._deadline = threading.Timer(REQUEST_TIMEOUT, self._too_slow)
+            self._deadline.daemon = True
+            self._deadline.start()
+
+        def _too_slow(self) -> None:
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)  # wakes the read that is waiting; the handler then ends
+            except OSError:
+                pass
+
+        def handle(self) -> None:
+            try:
+                super().handle()
+            except OSError as e:  # the caller went away, or was dropped for being too slow: no news for MO2's log
+                log.debug(f"http: connection ended: {e}")
+
+        def finish(self) -> None:
+            self._deadline.cancel()
+            try:
+                super().finish()
+            except OSError:  # the last bytes could not be sent to a caller that is gone
+                pass
+
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             log.debug("http: " + (format % args))
 
-        def _send(self, code: int, body: bytes = b"") -> None:
+        def _send(self, code: int, body: bytes = b"", proof: str = "") -> None:
             self.send_response(code)
             if body:
                 self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            if proof:
+                self.send_header("X-MO2-Proof", proof)
+            self.send_header("Connection", "close")  # one request per connection: no idle connections kept open
+            self.close_connection = True
             self.end_headers()
             if body:
                 self.wfile.write(body)
+
+        def _early(self, code: int, proof: str = "") -> None:
+            """An answer given before the body was read. What the caller sent is taken in first (up to the limit):
+            Windows resets a connection that is closed with unread data, and the caller might never see the answer."""
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if 0 < length <= MAX_BODY:
+                self.rfile.read(length)
+            self._send(code, proof=proof)
 
         def do_GET(self) -> None:  # noqa: N802
             self._send(405)
 
         def do_POST(self) -> None:  # noqa: N802
             # Host check blocks DNS rebinding, Origin check blocks browsers, the token blocks
-            # every other local program that has not read connection.json.
-            if self.path != "/mcp" or self.headers.get("Host", "") not in allowed_hosts:
-                return self._send(404)
+            # every other local program that can't read the token file.
+            if self.path not in ("/mcp", "/hello") or self.headers.get("Host", "") not in allowed_hosts:
+                return self._early(404)
             if self.headers.get("Origin"):
-                return self._send(403)
-            if not hmac.compare_digest(self.headers.get("X-MO2-Token", ""), token):
-                return self._send(401)
-            length = int(self.headers.get("Content-Length") or 0)
+                return self._early(403)
+            # The caller may ask the server to prove that it knows the token (the bridge does): a keyed hash of
+            # the caller's random number. Another program that merely holds the port can't make it.
+            nonce = self.headers.get("X-MO2-Nonce", "").encode("utf-8", "replace")
+            proof = hmac.new(token_bytes, nonce, hashlib.sha256).hexdigest() if 0 < len(nonce) <= MAX_NONCE else ""
+            if self.path == "/hello":
+                # "Who is on this port?" The bridge asks this first, without the token, and sends the token and
+                # the AI's message only to a program that has answered with the proof. The proof gives nothing
+                # away: it can't be turned back into the token, and it fits this one random number only.
+                return self._early(204, proof) if proof else self._early(400)
+            given = self.headers.get("X-MO2-Token", "").encode("utf-8", "replace")
+            if not hmac.compare_digest(given, token_bytes):
+                return self._early(401)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return self._send(400)
             if length <= 0 or length > MAX_BODY:
                 return self._send(413)
-            reply = server.handle_payload(self.rfile.read(length))
+            body = self.rfile.read(length)
+            self._deadline.cancel()  # the request is in: from here on the tool may take the time it needs
+            reply = server.handle_payload(body)
             if reply is None:
-                return self._send(202)
-            self._send(200, reply)
+                return self._send(202, proof=proof)
+            self._send(200, reply, proof)
 
     return Handler
-
-
-def _load_or_create_token() -> str:
-    try:
-        token = json.loads(CONNECTION_FILE.read_text(encoding="utf-8"))["token"]
-        if isinstance(token, str) and len(token) >= 32:
-            return token
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return secrets.token_urlsafe(32)
 
 
 def _write_json(path: Path, data: Any) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    os.replace(tmp, path)
+    for attempt in range(5):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:  # Windows: another program (the bridge, reading) has the file open this moment
+            if attempt == 4:
+                raise
+            time.sleep(0.05)
+
+
+def _remove(path: Path) -> None:
+    try:
+        path.unlink()
+    except OSError:
+        pass

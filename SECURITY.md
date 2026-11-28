@@ -23,12 +23,17 @@ The AI reads text that other people wrote: mod pages on Nexus, mod names and not
 ## How it is protected
 
 - The HTTP server binds to `127.0.0.1` only and is never reachable from the network.
-- Every request needs a 256-bit random token stored in `connection.json` next to the plugin (compared in constant time).
+- Every request needs a 256-bit random token (compared in constant time). The token is made anew every time MO2 starts, so one from an earlier run opens nothing. It is kept, together with the port, in `%LOCALAPPDATA%\Moth Priest`, inside your own Windows profile, which other accounts on the PC can't read (administrator accounts can read everything on a PC). `connection.json` next to the plugin only says where that file is, and both files are removed when MO2 closes.
+- On Windows the port (`127.0.0.1:<port>`, the address the bridge uses) is taken for MO2's process alone, so no other program can listen on it beside MO2.
+- The bridge checks who is on the port before it sends anything. It sends a random number and goes on only if the answer carries a keyed hash of that number, which takes the token to make. A program that has got hold of the port (after a crash of MO2, for one) can't make it: it is sent neither the token nor the AI's message, and the AI is told that MO2 is not reachable. The answer to every message is checked the same way. The bridge takes the port and the token only from the file in your profile, so a changed `connection.json` can't send it elsewhere.
+- A caller has 15 seconds to send its whole request and each connection serves one request, so a stuck or half-sent request is dropped. At most 32 connections are served at a time. This keeps forgotten connections from piling up; it does not stop a program on your PC that keeps opening new ones from keeping the server busy while it runs. Such a program gets no access, it can only be in the way.
 - Requests must use a `127.0.0.1`/`localhost` `Host` header (blocks DNS rebinding) and must not carry a browser `Origin` header (blocks web pages).
 - Request bodies are limited to 1 MiB.
 - Mod installs, downloads, uploads and program starts require your confirmation in MO2 (see above).
 
-The trust boundary is your Windows user account: a program running as you can read `connection.json`, just as it could edit MO2's files directly.
+The trust boundary is your Windows user account: a program running as you can read the token, just as it could edit MO2's files directly.
+
+One thing the plugin can't protect is its own folder. If MO2 is installed where other accounts on the PC may write (a folder made directly under `C:\` or on another drive often is), such an account could change the plugin's files, or any other file of MO2. On a PC you share with people you don't trust, keep MO2 in a folder only you can write to.
 
 ### Files from mods
 
@@ -36,7 +41,7 @@ The reading tools open files that came with mods: archives, plugins, meshes, scr
 
 ## Never commit
 
-`mo2_mcp/connection.json` (your token) and `mo2_mcp/tools.json`. Both are in `.gitignore`. If you ever leaked a token, delete `connection.json` and restart MO2 to get a new one.
+`mo2_mcp/connection.json` (it names a folder in your Windows profile), `mo2_mcp/connection.secret.json` and `mo2_mcp/tools.json`. All are in `.gitignore`. A token that leaked stops working the next time MO2 starts.
 
 ## Reporting a vulnerability
 

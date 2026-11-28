@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.53.0
+
+The local server between the bridge and MO2, hardened. From the security review before the first public release; this is its last part.
+
+- **A new token every time MO2 starts.** Before, the token was made once and kept for good, so a copy of it worked for ever.
+- **The token is kept where other accounts on the PC can't read it** (administrators aside): in `%LOCALAPPDATA%\Moth Priest`, inside your own Windows profile, together with the port. Before, it lay in `connection.json` in the plugin's folder, and an MO2 installed outside your profile is often readable by every account. `connection.json` now only says where that file is (and shows the port and the version). Both files are removed when MO2 closes.
+- **The port can't be shared.** On Windows the server takes its port for MO2's process alone. Before, another program could listen on the same port beside MO2.
+- **The bridge checks who is on the port before it sends anything.** It sends a random number and goes on only if the answer comes with a keyed hash of that number, which takes the token to make. A program that has got hold of MO2's port (after a crash of MO2, for one) can't pose as MO2: it is sent neither the token nor the AI's message, and the AI is told that MO2 is not reachable, after 15 seconds at most. The answer to each message is checked the same way, before it is read. The bridge takes the port and the token only from the file in your profile, and checks that the port is a number.
+- **Time limits.** A caller has 15 seconds to send its whole request; before, a connection that said nothing held a thread for ever. Each connection serves one request and at most 32 are served at once. A tool that runs for minutes is not affected.
+- A `Content-Length` that is no number is answered with 400 instead of an error in MO2's log. If the connection files can't be written at start, the server is stopped again and the status light says why, instead of running where no bridge can find it.
+- **The bridge is now tested on Windows with every change** (`tests/bridge_trial.py`, a new job in CI): the real `bridge.ps1` against the plugin's server code, with MO2 closed, with changed connection files and with other programs on the port.
+- **After this update, restart your AI app as well as MO2**, so that it starts the new bridge. The old bridge can't read the new token file and would only say that MO2 is not reachable.
+
 ## 0.52.1
 
 Limits for hostile files. The plugin reads archives, plugins and DLLs inside MO2's own process, so a file made to cause trouble could freeze or crash MO2. From the security review before the first public release.

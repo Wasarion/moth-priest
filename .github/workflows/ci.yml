@@ -25,3 +25,14 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python tests/test_e2e.py
+
+  bridge:
+    # The bridge is PowerShell and the server takes its port in a Windows-only way: both are tried on Windows.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Bridge trial
+        run: python tests/bridge_trial.py

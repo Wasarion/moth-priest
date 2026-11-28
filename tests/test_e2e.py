@@ -220,7 +220,7 @@ asked_q = []; answer_q = {"next": "yes"}
 plug._question = lambda title, text, again: (asked_q.append((title, text, again)), answer_q["next"])[1]
 # rebuild server so the patched confirm is used
 plug.stop(); plug.start()
-conn = json.loads(P.CONNECTION_FILE.read_text())
+conn = P.connection()   # the port and the token, as the bridge finds them
 results = {}; failures=[]
 
 def rpc(method, params=None, id_=1, token=None, host=None):
@@ -2262,6 +2262,180 @@ def client():
         try: urllib.request.urlopen(req, timeout=5); code = 200
         except urllib.error.HTTPError as e: code = e.code
         check("browser Origin -> 403", code==403)
+        # -- the local server, hardened --
+        import hashlib as hl_, hmac as hm_, socket as sk_
+        url_ = f"http://127.0.0.1:{conn['port']}/mcp"
+        def raw_(headers, body=b'{"jsonrpc":"2.0","id":9,"method":"ping"}'):
+            rq_ = urllib.request.Request(url_, data=body, method="POST", headers=headers)
+            try:
+                with urllib.request.urlopen(rq_, timeout=20) as r_: return r_.status, dict(r_.headers), r_.read()
+            except urllib.error.HTTPError as ex_: return ex_.code, dict(ex_.headers), b""
+        ptr_ = json.loads(P.CONNECTION_FILE.read_text())
+        check("connection.json next to the plugin holds no token any more: the port, the version and where the token file is",
+              "token" not in ptr_ and ptr_["port"] == conn["port"] and ptr_["version"] == P.VERSION
+              and json.loads(open(ptr_["token_file"]).read())["token"] == conn["token"] and len(conn["token"]) >= 40)
+        st_, hd_, _b = raw_({"X-MO2-Token": conn["token"], "X-MO2-Nonce": "abc123"})
+        check("the server proves it knows the token (a keyed hash of the caller's nonce), and closes each connection after its answer",
+              st_ == 200 and hd_.get("X-MO2-Proof") == hm_.new(conn["token"].encode(), b"abc123", hl_.sha256).hexdigest()
+              and hd_.get("Connection") == "close")
+        st2_, hd2_, _b = raw_({"X-MO2-Token": "x" * 43, "X-MO2-Nonce": "abc123"}); st3_, hd3_, _b = raw_({"X-MO2-Token": conn["token"]})
+        st4_, hd4_, _b = raw_({"X-MO2-Token": conn["token"], "X-MO2-Nonce": "n" * 500})
+        check("no proof without the right token, none without a nonce, none for an absurdly long nonce",
+              st2_ == 401 and "X-MO2-Proof" not in hd2_ and st3_ == 200 and "X-MO2-Proof" not in hd3_ and st4_ == 200 and "X-MO2-Proof" not in hd4_)
+        check("a token header with other than plain characters is just a wrong token", raw_({"X-MO2-Token": "t\u00f6k\u00e9n" * 8})[0] == 401)
+        def sock_(data, wait=3.0):
+            c_ = sk_.create_connection(("127.0.0.1", conn["port"]), timeout=wait)
+            try:
+                c_.sendall(data)
+                try: return c_.recv(4096)
+                except (sk_.timeout, TimeoutError): return None
+            finally: c_.close()
+        head_ = f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{conn['port']}\r\nX-MO2-Token: {conn['token']}\r\n".encode()
+        check("a Content-Length that is no number is answered with 400", b" 400 " in (sock_(head_ + b"Content-Length: abc\r\n\r\n") or b""))
+        rt0_ = P.REQUEST_TIMEOUT; P.REQUEST_TIMEOUT = 0.5
+        try:
+            slow1_ = sock_(head_ + b"Content-Length: 100\r\n\r\n{}", wait=3.0)   # says 100 bytes, sends 2
+            slow2_ = sock_(b"POST /mcp HTT", wait=3.0)                                # stops in the middle of the first line
+        finally:
+            P.REQUEST_TIMEOUT = rt0_
+        check("a caller that sends half a request is dropped after the time limit instead of holding a thread for ever",
+              slow1_ is not None and b" 200 " not in slow1_ and slow2_ is not None)
+        def until_(cond_, wait=3.0):
+            t_ = time.time()
+            while time.time() - t_ < wait:
+                if cond_(): return True
+                time.sleep(0.02)
+            return cond_()
+        until_(lambda: plug._httpd._open == 0)
+        mc0_ = P.MAX_CONNECTIONS; P.MAX_CONNECTIONS = 2
+        idle_ = [sk_.create_connection(("127.0.0.1", conn["port"]), timeout=5) for _ in range(2)]
+        try:
+            until_(lambda: plug._httpd._open == 2)
+            try: over_ = rpc("ping")[0]
+            except Exception as ex_: over_ = type(ex_).__name__
+        finally:
+            for c_ in idle_: c_.close()
+            P.MAX_CONNECTIONS = mc0_
+        until_(lambda: plug._httpd._open == 0)
+        check("more connections at once than the limit are turned away, and service returns when they are gone", over_ != 200 and rpc("ping")[0] == 200)
+        tok0_, tf0_ = conn["token"], ptr_["token_file"]
+        plug.stop()
+        gone_ = not P.CONNECTION_FILE.exists() and not os.path.exists(tf0_)
+        plug.start(); conn.update(P.connection())
+        check("the token is new at every start, and stopping removes both connection files",
+              gone_ and conn["token"] != tok0_ and rpc("ping", token=tok0_)[0] == 401 and rpc("ping")[0] == 200)
+        la0_ = os.environ.get("LOCALAPPDATA"); os.environ["LOCALAPPDATA"] = os.path.join(tmp, "localappdata")
+        try:
+            sf_ = str(P.secret_file()); other_cf_ = P.CONNECTION_FILE; P.CONNECTION_FILE = P.Path(tmp) / "elsewhere" / "connection.json"
+            sf2_ = str(P.secret_file()); P.CONNECTION_FILE = other_cf_
+        finally:
+            if la0_ is None: del os.environ["LOCALAPPDATA"]
+            else: os.environ["LOCALAPPDATA"] = la0_
+        check("on Windows the token file lies in the user's own LOCALAPPDATA (folder Moth Priest), one per MO2 install; without that folder, next to the plugin",
+              sf_.startswith(os.path.join(tmp, "localappdata", "Moth Priest")) and sf_ != sf2_ and sf_.endswith(".json")
+              and str(P.secret_file()).startswith(str(P.CONNECTION_FILE.parent)))
+        import socketserver as ss_
+        check("the server class asks for no address reuse on Windows (only a look at the setting: that the port really can't be shared is tried on Windows by tests/bridge_trial.py)",
+              P.McpHttpServer.allow_reuse_address is (os.name != "nt") and issubclass(P.McpHttpServer, ss_.ThreadingMixIn))
+        # -- after the review of this change --
+        def hello_(headers, method="POST"):
+            rq_ = urllib.request.Request(f"http://127.0.0.1:{conn['port']}/hello", data=b"" if method == "POST" else None, method=method, headers=headers)
+            try:
+                with urllib.request.urlopen(rq_, timeout=10) as r_: return r_.status, dict(r_.headers)
+            except urllib.error.HTTPError as ex_: return ex_.code, dict(ex_.headers)
+        h1_ = hello_({"X-MO2-Nonce": "n0nce"})
+        check("hello: without any token the server proves that it is the plugin, so the bridge can check who is on the port before it sends anything",
+              h1_[0] == 204 and h1_[1].get("X-MO2-Proof") == hm_.new(conn["token"].encode(), b"n0nce", hl_.sha256).hexdigest())
+        check("hello: no nonce or an absurdly long one gets 400 and no proof; a browser Origin 403; a foreign Host 404; GET 405",
+              hello_({})[0] == 400 and "X-MO2-Proof" not in hello_({})[1] and hello_({"X-MO2-Nonce": "n" * 500})[0] == 400
+              and hello_({"X-MO2-Nonce": "a", "Origin": "http://evil.example"})[0] == 403
+              and hello_({"X-MO2-Nonce": "a", "Host": "evil.example"})[0] == 404 and hello_({"X-MO2-Nonce": "a"}, method="GET")[0] == 405)
+        sec_ = json.loads(open(json.loads(P.CONNECTION_FILE.read_text())["token_file"]).read())
+        check("the token file names the port too, so the bridge need not believe connection.json about it", sec_ == {"port": conn["port"], "token": conn["token"]})
+        rt0_ = P.REQUEST_TIMEOUT; P.REQUEST_TIMEOUT = 0.6
+        try:
+            c_ = sk_.create_connection(("127.0.0.1", conn["port"]), timeout=3); c_.sendall(b"POST /mcp HTTP/1.1\r\nX-Slow: "); c_.settimeout(0.02)
+            t0_ = time.time(); dropped_ = None
+            while time.time() - t0_ < 3.0 and dropped_ is None:
+                try:
+                    c_.sendall(b"a")                      # a byte every quarter second: each single read is in time
+                    if c_.recv(16) == b"": dropped_ = time.time() - t0_
+                except (sk_.timeout, TimeoutError): pass
+                except OSError: dropped_ = time.time() - t0_
+                time.sleep(0.25)
+            c_.close()
+        finally:
+            P.REQUEST_TIMEOUT = rt0_
+        check("a caller that sends a byte now and then is dropped too: the time limit is for the whole request, not for each read",
+              dropped_ is not None and dropped_ < 2.0)
+        until_(lambda: plug._httpd._open == 0)
+        pr0_ = ss_.ThreadingMixIn.process_request; a_, b_ = sk_.socketpair()
+        def boom_(self, request, client_address): raise RuntimeError("can't start new thread")
+        ss_.ThreadingMixIn.process_request = boom_
+        try:
+            try: plug._httpd.process_request(a_, ("127.0.0.1", 1)); raised_ = False
+            except RuntimeError: raised_ = True
+        finally:
+            ss_.ThreadingMixIn.process_request = pr0_; a_.close(); b_.close()
+        check("a caller whose thread can't be started does not count as connected for ever", raised_ and plug._httpd._open == 0)
+        sd0_ = plug._httpd.shutdown; at_stop_ = []
+        def sd_(): at_stop_.append(P.CONNECTION_FILE.exists() or P.secret_file().exists()); sd0_()
+        plug._httpd.shutdown = sd_
+        plug.stop()
+        check("stop(): both connection files are removed before the port is given up", at_stop_ == [False])
+        P.CONNECTION_FILE.write_text(json.dumps({"port": 1, "version": "old", "token_file": "x"}))   # as left behind by a crash
+        wj0_ = P._write_json; order_ = []
+        def wj_(path, data): order_.append((P.Path(path).name, P.CONNECTION_FILE.exists())); return wj0_(path, data)
+        P._write_json = wj_
+        try: plug.start()
+        finally: P._write_json = wj0_
+        conn.update(P.connection())
+        check("start(): a connection.json left by an earlier run is gone before the new token is written",
+              order_[0] == (P.secret_file().name, False) and rpc("ping")[0] == 200)
+        plug.stop()
+        def wjfail_(path, data): raise PermissionError(13, "held open")
+        P._write_json = wjfail_
+        try:
+            try: plug.start(); err_ = None
+            except OSError as ex_: err_ = ex_
+        finally: P._write_json = wj0_
+        try: sk_.create_connection(("127.0.0.1", conn["port"]), timeout=2).close(); listening_ = True
+        except OSError: listening_ = False
+        check("start(): when the connection files can't be written, the server is stopped again and not left running where no bridge finds it",
+              isinstance(err_, PermissionError) and not listening_ and plug._httpd is None and not P.CONNECTION_FILE.exists())
+        plug.start(); conn.update(P.connection())
+        check("...and the next start works", rpc("ping")[0] == 200)
+        c_ = sk_.create_connection(("127.0.0.1", conn["port"]), timeout=5)
+        try:
+            c_.sendall(f"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{conn['port']}\r\nX-MO2-Token: wrong\r\nContent-Length: 10\r\n\r\n".encode())
+            c_.settimeout(0.5)
+            try: early_ = c_.recv(100)
+            except (sk_.timeout, TimeoutError): early_ = None
+            c_.settimeout(5); c_.sendall(b"0123456789"); late_ = c_.recv(100)
+        finally: c_.close()
+        check("a refusal (here: wrong token) is sent only after the caller's body is taken in, so that closing the connection can't cut the answer off (Windows resets a connection closed with unread data)",
+              early_ is None and b" 401 " in late_)
+        import struct as st_
+        he0_ = plug._httpd.handle_error; errs_ = []
+        plug._httpd.handle_error = lambda request, client_address: errs_.append(client_address)
+        try:
+            c_ = sk_.create_connection(("127.0.0.1", conn["port"]), timeout=5); c_.sendall(b"POST /mcp HTTP/1.1\r\nX-Half: ")
+            until_(lambda: plug._httpd._open == 1)
+            c_.setsockopt(sk_.SOL_SOCKET, sk_.SO_LINGER, st_.pack("ii", 1, 0)); c_.close()   # the caller vanishes: a reset
+            until_(lambda: plug._httpd._open == 0)
+        finally:
+            plug._httpd.handle_error = he0_
+        check("a caller that vanishes in the middle of a request (or is dropped for being slow) leaves no error with a traceback in MO2's log", errs_ == [])
+        rp0_ = os.replace; tries_ = []
+        def rp_(a, b):
+            tries_.append(1)
+            if len(tries_) < 3: raise PermissionError(13, "held open")
+            return rp0_(a, b)
+        os.replace = rp_
+        try: P._write_json(P.Path(tmp) / "retry.json", {"a": 1}); wrote_ = json.loads((P.Path(tmp) / "retry.json").read_text())
+        except OSError as ex_: wrote_ = repr(ex_)
+        finally: os.replace = rp0_
+        check("a file that another program holds open for a moment (the bridge reading it) is written at the next try", wrote_ == {"a": 1} and len(tries_) == 3)
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
         nxt_ = next((t_ for t_ in r["result"]["tools"] if t_["name"] == "nexus_files"), {}).get("annotations", {})
         check("nexus_files reaches a website: open world, not read-only", nxt_.get("openWorldHint") is True and nxt_.get("readOnlyHint") is False)
