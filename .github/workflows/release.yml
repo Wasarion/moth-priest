@@ -36,7 +36,7 @@ jobs:
         run: gh release upload "$TAG" dist/*.zip --clobber
       - name: Keep the zip as a download of this run
         if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: moth-priest-zip
           path: dist/*.zip
