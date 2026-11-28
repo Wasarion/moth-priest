@@ -1,4 +1,4 @@
-# Working on mo2-mcp
+# Working on Moth Priest (repository moth-priest)
 
 This is Wasarion's (Mercury71) learning project: a small MCP server plugin for Mod Organizer 2. He is learning GitHub and Python through it, so changes must be easy for him to follow.
 
