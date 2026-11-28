@@ -1697,6 +1697,11 @@ def activity_pure():
           and c.ok is True and c.finished is not None and "_backup" not in c.result)
     a.finish(a.start("fomod", {}), False, "Unknown option 'X'")
     check("light: red after a failed call, naming the tool", a.light() == ("red", "Moth Priest: last call failed – fomod"))
+    an_ = Activity(); an_.finish(an_.start("install_mod", {"archive": "a.7z"}), False, "The user said no in MO2. Nothing was done.", declined=True)
+    check("light: after the user said no it is green again and says so: a No is the user's choice, not a failure",
+          an_.light() == ("green", "Moth Priest: idle – you said no to install_mod") and an_.recent()[0].declined is True and an_.recent()[0].ok is False)
+    an_.finish(an_.start("fomod", {}), False, "boom")
+    check("light: a real error after that is red as before", an_.light() == ("red", "Moth Priest: last call failed – fomod") and an_.recent()[1].declined is False)
     check("light: amber while an install waits, over a failed call",
           a.light(installing="FOMOD installer") == ("amber", "Moth Priest: waiting for you – FOMOD installer"))
     j = a.start("install_mod", {"archive": "x.7z"})
@@ -1767,6 +1772,14 @@ def status_ui_tests():
     check("status ui: ...and is filled in when it finishes, still one row",
           ui.tree.topLevelItemCount() == 2 and any("✓" in r2.text(c) and "profile: Step" in r2.text(c) for c in range(ui.tree.columnCount()))
           and ui.light.text() == "Moth Priest: idle")
+    a.finish(a.start("download_mod", {"mod_id": 1}), False, "The user said no in MO2. Nothing was done.", declined=True)
+    ui.update()
+    rown_ = ui.tree.topLevelItem(2)
+    from mo2_mcp import statusui as su_
+    check("status ui: a No from the user is a grey row with a dash, not a red one with ✗, and the light is green",
+          rown_ is not None and rown_.text(3).startswith("– ") and "✗" not in rown_.text(3)
+          and rown_.foreground(3).color().name() == su_.DECLINED and row.foreground(3).color().name() == su_.FAILED
+          and ui.light.text() == "Moth Priest: idle – you said no to download_mod")
     for _ in range(210): a.finish(a.start("ping", {}), True, "ok")
     ui.update()
     check("status ui: at most 200 rows", ui.tree.topLevelItemCount() == 200)
@@ -2971,6 +2984,8 @@ def client():
               not e and rw_.get("refreshed") is False and org.refreshed == before and "Busy window" in rw_.get("note", ""))
         os.makedirs(org.downloadsPath(),exist_ok=True); open(os.path.join(org.downloadsPath(),"a.7z"),"w").close()
         e,t = call("install_mod", {"archive":"a.7z"}); check("install declined in dialog -> isError", e and "declined" in t)
+        check("install declined: the AI is told, and in MO2 it counts as the user's choice (light green, not red)",
+              plug._activity.light() == ("green", "Moth Priest: idle – you said no to install_mod") and plug._activity.recent()[-1].declined)
         e,t = call("install_mod", {"archive":"missing.7z"}); check("install missing archive", e and "not found" in t)
         from PyQt6.QtWidgets import QDialog as QDq_
         asked_ = []; cf0_ = plug._tools.confirm_install
@@ -3954,6 +3969,8 @@ def client():
                   e and "said no in MO2" in t and len(org.started) == n1_ and len(asked_q) == 1
                   and "XEdit" in asked_q[0][1] and '"-qac"' in asked_q[0][1] and '"X.esp"' in asked_q[0][1] and "H:/T2/SSEEdit.exe" in asked_q[0][1]
                   and asked_q[0][2] != "")
+            check("a No to a question: the AI gets an error, MO2 shows it as the user's choice (light green, the call marked declined)",
+                  plug._activity.light() == ("green", "Moth Priest: idle – you said no to run_executable") and plug._activity.recent()[-1].declined)
             answer_q["next"] = "again"
             e,t = call("run_executable", {"executable": "XEdit"}); answer_q["next"] = "no"
             e2,t2 = call("run_executable", {"executable": "XEdit", "args": ["-other"]})
@@ -5309,6 +5326,17 @@ def client():
             check("menus tab: built with the Hotkeys tab (as panels: the test window has no Downloads tab) and hooked to mod, plugin and profile changes",
                   plug._menus is not None and plug._hotkeys is not None and {k for k, _ in org.ml.hooks} == {"state", "installed", "removed"}
                   and {k for k, _ in org.pl.hooks} == {"state", "refreshed"} and len(org.profile_hooks) >= 1)
+            import inspect as insp_
+            def one_arg_(cb_):
+                ps_ = list(insp_.signature(cb_).parameters.values())
+                return len(ps_) == 1 and ps_[0].kind in (ps_[0].POSITIONAL_ONLY, ps_[0].POSITIONAL_OR_KEYWORD)
+            state_hooks_ = [cb_ for k_, cb_ in org.ml.hooks + org.pl.hooks if k_ == "state"]
+            def marks_(cb_, *args_):
+                plug._menus.stale = False; plug._invoker.invoke(lambda: cb_(*args_), 10); return plug._menus.stale
+            check("the hooks for a changed mod or plugin state take one argument, all changes at once: the form MO2 2.5 asks for (the other form puts a 'deprecated' warning in MO2's log at every start)",
+                  len(state_hooks_) >= 2 and all(one_arg_(cb_) for cb_ in state_hooks_)
+                  and marks_([cb_ for k_, cb_ in org.ml.hooks if k_ == "state"][-1], {"Some Mod": 1})
+                  and marks_([cb_ for k_, cb_ in org.pl.hooks if k_ == "state"][-1], {"Some.esp": 1}))
             def ui_setup_():
                 from PyQt6.QtWidgets import QMainWindow as QMW_
                 from mo2_mcp.menusui import MenusUi as MU_

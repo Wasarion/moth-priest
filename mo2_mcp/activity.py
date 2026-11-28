@@ -30,6 +30,7 @@ class Call:
     ok: bool | None = None
     result: str = ""
     backup: str = ""
+    declined: bool = False  # not done because the user said no in MO2: their choice, not a failure
 
 
 def _cut(text: str, limit: int) -> str:
@@ -94,7 +95,7 @@ class Activity:
             self._calls.append(call)
         return call.id
 
-    def finish(self, call_id: int, ok: bool, result: Any) -> None:
+    def finish(self, call_id: int, ok: bool, result: Any, declined: bool = False) -> None:
         backup = result.get("_backup", "") if isinstance(result, dict) else ""
         summary = summarize_result(result)
         with self._lock:
@@ -102,6 +103,7 @@ class Activity:
                 if call.id == call_id:
                     call.finished = time.monotonic()
                     call.ok = ok
+                    call.declined = declined
                     call.result = summary
                     call.backup = backup if isinstance(backup, str) else ""
                     return
@@ -111,7 +113,8 @@ class Activity:
             return [dataclasses.replace(c) for c in self._calls]
 
     def light(self, installing: str = "", running: str = "", now: float | None = None) -> tuple[str, str]:
-        """The light's colour and text. First match wins: server off, waiting for you, working, running, failed, idle, grey."""
+        """The light's colour and text. First match wins: server off, waiting for you, working, running, the user
+        said no (green: their choice), failed, idle, grey."""
         if self.server_error:
             return "red", f"Moth Priest: server off – {self.server_error}"
         if installing:  # before "working": the install question opens inside the install_mod call
@@ -125,6 +128,8 @@ class Activity:
             return "blue", f"Moth Priest: running {running}"
         if calls:
             last = max(calls, key=lambda c: c.finished or 0.0)  # the one that finished last
+            if last.declined:
+                return "green", f"Moth Priest: idle – you said no to {last.tool}"
             if last.ok is False:
                 return "red", f"Moth Priest: last call failed – {last.tool}"
             return "green", "Moth Priest: idle"

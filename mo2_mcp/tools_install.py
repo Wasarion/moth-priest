@@ -12,7 +12,7 @@ import mobase
 from PyQt6.QtCore import QTimer
 
 from . import dialogs, fomod, installs, nexus
-from .mcp import Ask, ToolError, shown
+from .mcp import Ask, Declined, ToolError, shown
 from .tools_base import MAX_WAIT, PLUGIN_NAME, ToolsBase, _flag, log
 
 INSTALL_QUESTION_WAIT = 1800  # seconds the user has to answer MO2's Yes/No install question
@@ -157,7 +157,7 @@ class InstallTools(ToolsBase):
             return self.confirm_install(path, suggestion)
 
         if not self.invoke(ask, INSTALL_QUESTION_WAIT):
-            raise ToolError("The user declined the installation in MO2.")
+            raise Declined("The user declined the installation in MO2.")
         rec = self.installs.start(path)
 
         def job() -> None:  # on MO2's thread; installMod returns only when the install (FOMOD window included) is over

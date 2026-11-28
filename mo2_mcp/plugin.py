@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import QMainWindow, QMessageBox
 from .activity import Activity
 from .invoker import MainThreadInvoker
 from . import dialogs, fomod, menusui, statusui
-from .mcp import Ask, McpServer, Tool, ToolError
+from .mcp import Ask, Declined, McpServer, Tool, ToolError
 from .procs import RunTracker
 from .tools import Mo2Tools
 from .tools_base import PLUGIN_NAME
@@ -32,7 +32,7 @@ from .tools_install import install_text
 # MO2's log handler prints the raw message without %-formatting, so log with f-strings.
 log = logging.getLogger("mo2_mcp")
 
-VERSION = "0.53.0"
+VERSION = "0.53.1"
 HERE = Path(__file__).resolve().parent
 CONNECTION_FILE = HERE / "connection.json"   # the port and where the token file is, read by bridge.ps1
 TOOLS_CACHE = HERE / "tools.json"            # tool list for the bridge while MO2 is closed
@@ -150,11 +150,15 @@ class McpPlugin(mobase.IPlugin):
             def stale(*_: Any) -> None:
                 for tab in tabs:
                     tab.mark_stale()
+            def states_changed(states: Any) -> None:
+                # One argument, all changes at once: the form MO2 2.5 asks for. A callback that could also take
+                # two (name, state) is treated as the old form, and MO2 then logs a "deprecated" warning at start.
+                stale()
             mods, plugins = self._organizer.modList(), self._organizer.pluginList()
-            mods.onModStateChanged(stale)
+            mods.onModStateChanged(states_changed)
             mods.onModInstalled(stale)
             mods.onModRemoved(stale)
-            plugins.onPluginStateChanged(stale)
+            plugins.onPluginStateChanged(states_changed)
             plugins.onRefreshed(stale)
             self._organizer.onProfileChanged(stale)
         except Exception as e:  # noqa: BLE001 — the tabs are a nicety too
@@ -248,7 +252,7 @@ class McpPlugin(mobase.IPlugin):
                             f"{max(1, round(QUESTION_WAIT / 60))} minutes. Nothing was done, and the question is closed. "
                             "Ask the user to be at MO2, then try again.") from None
         if answer == "no":
-            raise ToolError(f"The user said no in MO2 (\"{question.title}\"). Nothing was done.")
+            raise Declined(f"The user said no in MO2 (\"{question.title}\"). Nothing was done.")
         if answer == "again" and question.remember is not None:
             question.remember()
 

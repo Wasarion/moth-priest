@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.53.1
+
+Small things found when looking at the plugin in MO2.
+
+- **Your No is no longer shown as a failure.** After you answer No to a question (install, download, upload, program), the status light used to turn red with "last call failed" and the row in the Moth Priest tab was red with ✗. Now the light goes back to green ("idle – you said no to <tool>") and the row is grey with a dash. The AI is told exactly as before that you said no and that nothing was done. A question nobody answers in time still counts as a failure.
+- **No more warnings in MO2's log at start.** MO2 2.5 logged two "deprecated" warnings from the plugin every time it started (`onModStateChanged`, `onPluginStateChanged`). The plugin now uses the form MO2 asks for.
+
 ## 0.53.0
 
 The local server between the bridge and MO2, hardened. From the security review before the first public release; this is its last part.

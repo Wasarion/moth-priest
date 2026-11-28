@@ -28,6 +28,11 @@ class ToolError(Exception):
     """An expected failure, reported to the model as a tool result with isError=true."""
 
 
+class Declined(ToolError):
+    """The user said no in MO2. The model gets it like any ToolError (nothing was done, here is why); in MO2 it
+    is shown as the user's own choice, not as a failure."""
+
+
 class RpcError(Exception):
     def __init__(self, code: int, message: str):
         super().__init__(message)
@@ -225,7 +230,8 @@ class McpServer:
             return reply
         finally:  # also when something unexpected escapes, so the light never stays on "working"
             if self.activity:
-                self.activity.finish(call_id, ok, result)
+                self.activity.finish(call_id, ok, str(result) if isinstance(result, Declined) else result,
+                                     declined=isinstance(result, Declined))
 
     def _run_tool(self, tool: Tool, args: Any) -> tuple[bool, Any, dict[str, Any]]:
         """(ok, the value or the error text, the MCP reply)."""
@@ -240,6 +246,8 @@ class McpServer:
             return failed(str(e))
         try:
             value = self.executor(tool, args)
+        except Declined as e:  # the model reads it as an error; the record keeps that it was the user's No
+            return False, e, failed(str(e))[2]
         except ToolError as e:
             return failed(str(e))
         except Exception as e:  # noqa: BLE001

@@ -22,6 +22,7 @@ log = logging.getLogger("mo2_mcp")
 REFRESH_MS = 500
 COLOURS = {"grey": "#8a8f98", "green": "#3fb950", "blue": "#4493f8", "amber": "#e3a008", "red": "#f85149"}
 FAILED = "#f85149"
+DECLINED = "#808080"  # a call the user said no to: grey, not the red of a failure
 COLUMNS = ["Time", "Tool", "Asked", "Result", "Took", "Backup"]
 DOT = 16
 LIGHT_TEXT = 60  # characters in the status bar; the tooltip has the whole text
@@ -176,12 +177,13 @@ class StatusUi:
                 added = True
             if call.id in self._pending and call.finished is not None:
                 self._pending.discard(call.id)
-                item.setText(3, ("✓ " if call.ok else "✗ ") + call.result)
+                item.setText(3, ("✓ " if call.ok else "– " if call.declined else "✗ ") + call.result)
                 item.setToolTip(3, call.result)
                 item.setText(4, f"{call.finished - call.started:.1f} s")
                 item.setText(5, call.backup)
                 if not call.ok:
+                    colour = QColor(DECLINED if call.declined else FAILED)
                     for col in range(len(COLUMNS)):
-                        item.setForeground(col, QBrush(QColor(FAILED)))
+                        item.setForeground(col, QBrush(colour))
         if added:
             self.tree.scrollToBottom()
