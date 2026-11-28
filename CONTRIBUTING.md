@@ -11,7 +11,7 @@ Thanks for helping. Small, focused pull requests are easiest to review.
 ## Making a release
 
 1. `VERSION` in `mo2_mcp/plugin.py` and the top section of `CHANGELOG.md` say the version to release (both come in through a pull request).
-2. On GitHub: **Releases → Draft a new release**, with the tag `v` + that version (`v2.0.0` for version 2.0.0), then **Publish**.
+2. On GitHub: **Releases → Draft a new release**, with the tag `v` + that version (`v1.0.0` for version 1.0.0), then **Publish**.
 3. The workflow "Release zip" builds `Moth-Priest-<version>.zip` and attaches it to the release a minute later. If the tag and the version don't agree, it stops and attaches nothing: delete the release and its tag and make it again with the right tag.
 4. Upload that same zip to Nexus Mods.
 

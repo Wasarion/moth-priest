@@ -32,6 +32,16 @@ No extra software is needed: the plugin runs on MO2's own Python, and the bridge
 
 > Status: a personal learning project, in daily use on one Step SkyrimSE build (MO2 2.5.2, Skyrim Special Edition 1.7.104). The current version and what changed are in the [changelog](CHANGELOG.md); what has been tested on a live MO2 is under [Development](#development). Feedback and pull requests welcome.
 
+## Quick start
+
+1. Download `Moth-Priest-<version>.zip` from [Releases](https://github.com/Wasarion/moth-priest/releases) (or the Files tab on Nexus Mods).
+2. Close MO2 and unpack the zip into MO2's `plugins` folder, so you get `<MO2>\plugins\mo2_mcp`. Don't install it with MO2's own install button: it is a plugin for MO2, not a mod for the game.
+3. Start MO2 and open **Tools → Moth Priest → Connect**. Click **Connect the Claude app for me**.
+4. Quit the Claude app completely (also from the system tray) and start it again.
+5. Ask it: *"What is MO2 warning me about?"*
+
+More detail is under [Install](#install).
+
 ## How it works
 
 ```
@@ -197,9 +207,9 @@ For making your own mods and patches.
 
 ## Install
 
-Requirements: Windows, Mod Organizer 2 **2.5.x** (with its Python plugin support), an MCP client that can start a local (stdio) server.
+Requirements: Windows, Mod Organizer 2 **2.5.x** (with its Python plugin support), an MCP client that can start a local (stdio) server. Tested with the Claude desktop app.
 
-1. Download this repository and copy the `mo2_mcp` folder to `<MO2 install>\plugins\mo2_mcp`.
+1. Close MO2. Download `Moth-Priest-<version>.zip` from [Releases](https://github.com/Wasarion/moth-priest/releases) or Nexus Mods and unpack it into `<MO2 install>\plugins`, so you get `<MO2 install>\plugins\mo2_mcp`. To update, unpack the new zip over the old folder. (From the source code: copy the repository's `mo2_mcp` folder there.)
 2. Start MO2. **Moth Priest** is now in MO2's **Tools** menu (the puzzle-piece button), and its light is at the right end of the status bar. The plugin writes `connection.json` and `tools.json` next to itself (`connection.json` is removed again when MO2 closes).
 3. Connect your AI app. In MO2: **Tools → Moth Priest → Connect**.
    - **Claude desktop app:** click **Connect the Claude app for me**. MO2 asks first, then adds Moth Priest to the app's list of tools. It changes nothing else in the app's settings and keeps a copy of them as they were. It finds the settings of the normal app and of the Microsoft Store version.
@@ -285,6 +295,7 @@ What ran live, and what did not yet:
 ## Limits
 
 - Only tested with Skyrim Special Edition and MO2 2.5.2. Other games MO2 manages may work but are untested.
+- Only tested with the Claude desktop app. Other AI apps that can start a local MCP server should work, but haven't been tried.
 - `switch_profile` and `list_notifications` work through MO2's own window (MO2's plugin interface has no way to do them), so they depend on MO2's window layout and may need updating for a future MO2 version.
 
 ## Credits

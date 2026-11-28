@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0
+
+The first public release, on Nexus Mods and GitHub. What the plugin does is the same as in 0.56.0; this section sums up what Moth Priest is. The sections below are the versions made while it was developed.
+
+- **63 tools** in nine groups: look at the build, files and conflicts, health checks, saves, crashes and logs, snapshots and backups, change the mod list, run programs, download and install mods, and Creation Kit and Papyrus. The README lists them all.
+- **You stay in charge.** MO2 asks you, in a window the AI can't answer, before an install, a download, an upload, a program start or replacing files in a mod. No is the default. New mods arrive disabled, files are moved but never deleted, and nothing changes while xEdit, DynDOLOD or a window in MO2 is busy. The `read_only` setting lets the AI only look.
+- **Safe connection.** The server listens only on your own PC, with a new token at every MO2 start, kept in your Windows profile.
+- **Easy to set up.** Unpack the zip into MO2's plugins folder, then Tools → Moth Priest → Connect → "Connect the Claude app for me". No other software to install.
+- **In MO2:** a status light in the status bar, a Moth Priest tab that lists what the AI did, Menus and Hotkeys tabs, and a panel for settings and connecting.
+- Tested on MO2 2.5.2 with Skyrim Special Edition 1.7.104 and the Claude desktop app.
+
 ## 0.56.0
 
 Connecting the AI app without touching its settings file. Found when installing from the release zip on a fresh MO2, as a new user would: pasting lines into the Claude app's JSON settings by hand went wrong twice (a missing comma, then one too many), and the app then ignores the whole file.

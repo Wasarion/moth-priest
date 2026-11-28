@@ -1,7 +1,7 @@
 """Builds the release zip of Moth Priest: the file that goes on GitHub Releases and on Nexus Mods.
 
     python tools/build_release.py                 builds dist/Moth-Priest-<version>.zip
-    python tools/build_release.py --tag v2.0.0    the same, but stops if the tag is not "v" + the plugin's version
+    python tools/build_release.py --tag v1.0.0    the same, but stops if the tag is not "v" + the plugin's version
 
 The zip holds one folder, mo2_mcp, to unpack into Mod Organizer 2's "plugins" folder. It needs only Python's
 standard library. Building the same commit twice gives the same file, byte for byte."""
@@ -31,7 +31,9 @@ Install
 2. Unpack this zip into the "plugins" folder of your Mod Organizer 2 install. You then have the folder
        <MO2>\\plugins\\mo2_mcp
    with plugin.py, bridge.ps1 and the other files in it. When you update, let the new files replace the old ones.
-3. Start Mod Organizer 2. "Moth Priest" is listed under Settings > Plugins.
+   Don't use MO2's own "Install a new mod" button or Nexus's "Mod Manager Download" for this zip: Moth Priest
+   is a plugin for MO2 itself, not a mod for the game.
+3. Start Mod Organizer 2. "Moth Priest" is now in MO2's Tools menu (the puzzle-piece button).
 4. Connect your AI app: in MO2 open Tools > Moth Priest > Connect.
    - Claude desktop app: click "Connect the Claude app for me". MO2 asks first.
    - Another AI app: the same page shows the exact lines to add, with a Copy button.
