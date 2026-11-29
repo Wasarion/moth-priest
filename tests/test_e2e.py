@@ -2712,7 +2712,7 @@ def client():
         check("nexus_files reaches a website: open world, not read-only", nxt_.get("openWorldHint") is True and nxt_.get("readOnlyHint") is False)
         lt_ = next((t_ for t_ in r["result"]["tools"] if t_["name"] == "lint_papyrus"), {}).get("annotations", {})
         check("lint_papyrus is read-only", lt_.get("readOnlyHint") is True)
-        check("tools/list has 64 tools", len(names)==64 and "check_game_folder" in names and "vanilla_assets" in names and "lint_papyrus" in names and "decompile_papyrus" in names and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 65 tools", len(names)==65 and "moth_report" in names and "check_game_folder" in names and "vanilla_assets" in names and "lint_papyrus" in names and "decompile_papyrus" in names and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -3860,6 +3860,48 @@ def client():
         finally:
             for f_ in made_:
                 if os.path.exists(f_): os.remove(f_)
+            GF_.FILE = None
+        # -- the Moth Report --
+        from mo2_mcp import mothreport as MR_
+        GF_.FILE = os.path.join(tmp, "gf-report", "game-folder.json")
+        st_file_ = os.path.join(org.profilePath(), MR_.STATE_FILE)
+        ow_file_ = os.path.join(org.overwritePath(), "left-behind.txt")
+        mast0_ = dict(org.pl.mast)
+        try:
+            if os.path.exists(st_file_): os.remove(st_file_)
+            ap_ = next(p_ for p_ in org.pl.order if org.pl.st[p_] == mobase.PluginState.ACTIVE and p_.endswith(".esp"))
+            org.pl.mast[ap_] = ["Gone.esm"]
+            open(ow_file_, "w").write("x")
+            e,t = call("moth_report"); r=json.loads(t)
+            print(r["text"])
+            check("moth_report: a missing master makes it red, files in Overwrite need you, and it is the first report",
+                  not e and r["verdict"] == "red" and r["text"].startswith("THE MOTH REPORT — Step — ")
+                  and "🔴 Don't play yet." in r["text"] and f"{ap_} needs Gone.esm, which is missing" in r["text"]
+                  and "1 file waits in Overwrite" in r["text"] and MR_.FIRST in r["text"] and r["first_report"] is True)
+            check("moth_report: the state and the text are saved in the profile folder",
+                  os.path.isfile(st_file_) and r["saved"] == os.path.join(org.profilePath(), MR_.TEXT_FILE)
+                  and open(r["saved"], encoding="utf-8").read() == r["text"])
+            org.ml.active.discard("Address Library"); org.pl.mast = dict(mast0_); os.remove(ow_file_)
+            before_ = open(st_file_, encoding="utf-8").read()
+            r = json.loads(call("moth_report", {"remember": False})[1])
+            check("moth_report: what changed since the last report; remember=false saves nothing",
+                  "1 mod switched off: Address Library" in r["text"] and "Gone.esm" not in r["text"] and "saved" not in r
+                  and open(st_file_, encoding="utf-8").read() == before_)
+            org.read_only = True
+            r = json.loads(call("moth_report")[1])
+            check("moth_report: with read_only on it answers but saves nothing", "saved" not in r and open(st_file_, encoding="utf-8").read() == before_
+                  and "1 mod switched off: Address Library" in r["text"])
+            gf_before_ = GF_.load(os.path.join(tmp, "game"))
+            json.loads(call("check_game_folder")[1])
+            check("check_game_folder: with read_only on it doesn't remember the check either", GF_.load(os.path.join(tmp, "game")) == gf_before_)
+            org.read_only = False
+            r = json.loads(call("moth_report")[1])
+            r2 = json.loads(call("moth_report")[1])
+            check("moth_report: after a saved report, the next one says nothing has changed",
+                  "1 mod switched off: Address Library" in r["text"] and "Nothing has changed." in r2["text"] and r2["first_report"] is False)
+        finally:
+            org.ml.active.add("Address Library"); org.pl.mast = mast0_; org.read_only = False
+            if os.path.exists(ow_file_): os.remove(ow_file_)
             GF_.FILE = None
         # -- Community Shaders --
         e,t = call("check_community_shaders"); r=json.loads(t)
@@ -5879,7 +5921,7 @@ def client():
             for n_ in hk_mods_:
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             if os.path.exists(custom_): os.remove(custom_)
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==64)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==65)
         # -- the token's new home, the panel, the entry in MO2's Tools menu --
         from mo2_mcp import keep as K_, panelui as PU_
         K_.put("lol_token", "")

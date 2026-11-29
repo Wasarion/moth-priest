@@ -32,9 +32,10 @@ from .tools_files import FilesTools
 from .tools_install import INSTALL_WAIT_MAX, InstallTools
 from .tools_logs import LogsTools
 from .tools_look import LookTools
+from .tools_report import ReportTools
 
 
-class Mo2Tools(LookTools, FilesTools, BackupTools, ChecksTools, LogsTools, ChangeTools, InstallTools, CreationKitTools):
+class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, LogsTools, ChangeTools, InstallTools, CreationKitTools):
     """Every tool in one object: each group above adds its tools, and tools() lists them for the AI."""
 
     def tools(self) -> list[Tool]:
@@ -325,6 +326,14 @@ class Mo2Tools(LookTools, FilesTools, BackupTools, ChecksTools, LogsTools, Chang
                  "start of a name> shows what changed since: mods and plugins switched on or off, added, removed or moved, "
                  "and INI lines. Reads only.",
                  {"compare": s}, self.backups, main_thread=False),
+            Tool("moth_report", "The Moth Report: a short plain-text report on the build for the user. A verdict first "
+                 "(safe to play / play, but read this first / don't play yet), what needs the user (missing masters, "
+                 "SKSE plugins or SKSE that don't fit the game, a program from MO2 still running, game-folder "
+                 "warnings, MO2's notifications, files in Overwrite, new crash logs), what changed since the last "
+                 "report of this profile (mods, plugins, load order, game version, game folder), and the build in one "
+                 "line. Quick (seconds). Show the user the text as it is. Reads only; keeps the report in the profile "
+                 "folder (remember=false only looks).",
+                 {"remember": b}, self.moth_report, main_thread=False, timeout=180),
             Tool("check_game_folder", "What lies in the game's own folder and its real Data folder besides the plain game, "
                  "where MO2 doesn't look: files grouped by owner (SKSE, Creation Kit, CKPE, ENB, ReShade, Engine Fixes "
                  "part 2, unknown) with their versions; attention for unknown program files, DLLs Windows loads into "
