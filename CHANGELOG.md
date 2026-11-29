@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.1
+## 1.1.0
 
 - **The Moth Report.** One click on the moth in MO2's toolbar (or Tools → Moth Report) opens a short plain-text report: a verdict first (🟢 *Your game is safe to play*, 🟡 *Play, but read this first*, 🔴 *Don't play yet*), what needs you, what has changed since your last report of this profile (mods, plugins, load order, game version, game folder), and the build in one line. The quick checks take seconds: missing masters, SKSE and SKSE plugins that don't fit the game, a program from MO2 still running, the game folder, MO2's notifications, Overwrite and new crash logs. **The Full Moth Report** button adds the slow checks in the background. The last report is kept as `Moth Report.txt` in the profile folder. New tool `moth_report` gives the AI the same report. Reads only.
 - `check_game_folder` no longer remembers its check when the `read_only` setting is on.
