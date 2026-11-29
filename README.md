@@ -70,6 +70,8 @@ Click it to show or hide the **Moth Priest** tab next to MO2's Log tab: one line
 
 One click on the moth in MO2's toolbar (or **Tools → Moth Report**) opens a short report in plain text:
 
+![The Moth Report open over MO2 on a Step SkyrimSE build: green, your game is safe to play; nothing has changed since the last report. The moth button at the right end of MO2's toolbar is framed in gold](docs/img/moth-report.png)
+
 ```
 THE MOTH REPORT — Step Guide 3.0 — 2026-11-29 09:58
 
@@ -91,6 +93,9 @@ Shall the moths look deeper? Ask for The Full Moth Report (it takes a few minute
 - **The verdict:** 🔴 *Don't play yet* for a plugin whose master is off or missing, an SKSE plugin or SKSE itself that doesn't fit the game, or a program from MO2 still running. 🟡 *Play, but read this first* for warnings in the game folder, MO2's own notifications, files left in Overwrite or a crash log newer than the last report. 🟢 otherwise.
 - **What has changed** is compared with the last report of the same profile: mods added, removed, switched on or off and updated, plugins, load order, the game version and the game folder.
 - These quick checks take seconds. **The Full Moth Report** button adds the slow ones (outputs, missing meshes and textures, scripts, archives, animations, interface, FaceGen, textures) in the background.
+
+  ![The Full Moth Report on the same build: yellow, play but read this first; three generated outputs are out of date, and one line for each slow check](docs/img/moth-report-full.png)
+
 - **Copy** puts the report on the clipboard. The last report is kept in the profile folder as `Moth Report.txt`. The report changes nothing in your build. Your AI app gets the same report with `moth_report`.
 
 ### Menus tab
