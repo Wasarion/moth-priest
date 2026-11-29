@@ -66,6 +66,33 @@ A light in MO2's status bar (bottom right; View → Status bar if you've hidden 
 
 Click it to show or hide the **Moth Priest** tab next to MO2's Log tab: one line per tool call with the time, the tool, a short summary of what it was asked, ✓ or ✗ with the result or error (a grey dash when you said no), how long it took, and the backup it made. Refusals and bad arguments are listed too. The last 200 calls are kept, only while MO2 runs; token and key values are never shown. The light only shows status: to steer or stop the AI, tell it in chat.
 
+### The Moth Report
+
+One click on the moth in MO2's toolbar (or **Tools → Moth Report**) opens a short report in plain text:
+
+```
+THE MOTH REPORT — Step Guide 3.0 — 2026-11-29 09:58
+
+🟢 Your game is safe to play.
+
+What needs you
+  Nothing. The moths found no trouble.
+
+What has changed since your last report (2026-11-28 21:10)
+  • 1 mod updated: USSEP 4.3.9 → 4.3.10
+  • Load order: 2 plugins moved
+
+The build
+  396 of 412 mods on · 512 plugins on · game 1.7.104 · SKSE 2.3.1 · last backup 2026-11-29 08:12
+
+Shall the moths look deeper? Ask for The Full Moth Report (it takes a few minutes).
+```
+
+- **The verdict:** 🔴 *Don't play yet* for a plugin whose master is off or missing, an SKSE plugin or SKSE itself that doesn't fit the game, or a program from MO2 still running. 🟡 *Play, but read this first* for warnings in the game folder, MO2's own notifications, files left in Overwrite or a crash log newer than the last report. 🟢 otherwise.
+- **What has changed** is compared with the last report of the same profile: mods added, removed, switched on or off and updated, plugins, load order, the game version and the game folder.
+- These quick checks take seconds. **The Full Moth Report** button adds the slow ones (outputs, missing meshes and textures, scripts, archives, animations, interface, FaceGen, textures) in the background.
+- **Copy** puts the report on the clipboard. The last report is kept in the profile folder as `Moth Report.txt`. The report changes nothing in your build. Your AI app gets the same report with `moth_report`.
+
 ### Menus tab
 
 A **Menus** tab sits in MO2's right-hand tab row, after Downloads (or, if that row isn't found, next to the Moth Priest tab): every settings menu in your build (`check_menus`), grouped by how it keeps its settings:
@@ -133,6 +160,7 @@ Each one reads the whole build as the game sees it and reports what looks wrong.
 | `check_interface` | Checks every interface file (`.swf`) the game sees, by the mod or archive that wins it: compression, SWF version, and whether it replaces a base-game file or is new. Flags menus made for ActionScript 3 (Skyrim can't run them) and SkyUI-based menus that another mod's copy, not built on SkyUI, now beats. Checks `interface/fontconfig.txt` (missing font libraries, mapped fonts no library defines) and translation files (not UTF-16 with a BOM, or provided by more than one mod). Filters by mod or path (menus only). Reads only |
 | `check_scripts` | Checks Papyrus scripts in three parts. **Overrides:** a script more than one mod provides where the winning copy lacks properties, states or functions another mod's copy has (marked when plugin records still set a missing property). **Properties:** script properties the winning plugin records set that the winning script and its parents don't declare (the game logs "property not found"; DynDOLOD warns about them), and scripts records name that nothing provides. **Log:** errors and warnings in `Papyrus.0.log` by script and the mod that wins it (needs `bEnableLogging=1`). Base-game copies and Bethesda's own records are only counted unless `include_official`; scripts on quest aliases are not checked. Reads only |
 | `check_archives` | Every BSA archive in your enabled mods and the game's Data folder: can it be read, is it an LE archive (version 104, which Skyrim SE can't use), does anything load it (an active plugin with the same name, `<name> - Textures.bsa` included, or the game INI), is its plugin disabled, and is the same archive name in two mods (the higher one wins). `deep` (with `mod`, one mod at a time) also unpacks every file to find damaged ones. Reads only |
+| `moth_report` | The Moth Report (see above): a verdict (safe to play / play, but read this first / don't play yet), what needs you, what changed since the last report of this profile, and the build in one line. full=true adds The Full Moth Report (the slow checks). Reads only |
 | `check_game_folder` | What lies in the game's own folder and its real Data folder besides the plain game, where MO2 doesn't look: files grouped by owner (SKSE, Creation Kit, CKPE, ENB, ReShade, Engine Fixes part 2, unknown) with the version inside each program file; attention for unknown program files, DLLs Windows loads into the game by their name (dxgi.dll, d3d11.dll, winhttp.dll …), .asi files, an SKSE that doesn't fit the game version, and plugins, SKSE DLLs or loose scripts in the real Data folder; and what was added, removed or changed since the last check (kept in a small file in your Moth Priest folder). Reads only |
 | `check_outputs` | Whether generated output is out of date: for each Pandora, PGPatcher, xLODGen, TexGen and DynDOLOD output mod, when it was made, which enabled mods have relevant files newer than it, whether the profile's lists were saved since, masters its plugins need that are no longer enabled, and for Pandora which patches were ticked in the last run. Reads only |
 | `check_community_shaders` | Community Shaders: which mod provides `CommunityShaders.dll` (and other copies), every feature `.ini` with its version and winning mod, separate feature mods that override the version the core ships, each feature's status at the last game start and the warnings in `CommunityShaders.log`, and the shader cache. Reads only |

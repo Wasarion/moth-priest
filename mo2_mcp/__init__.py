@@ -10,10 +10,10 @@ Install: copy this folder to <MO2>/plugins/mo2_mcp and restart MO2.
 
 import mobase
 
-from .plugin import McpPlugin, PanelTool
+from .plugin import McpPlugin, PanelTool, ReportTool
 
 
 def createPlugins() -> list[mobase.IPlugin]:
-    """The plugin itself, and the entry in MO2's Tools menu that opens its panel."""
+    """The plugin itself, and its two entries in MO2's Tools menu: the panel and the Moth Report."""
     main = McpPlugin()
-    return [main, PanelTool(main)]
+    return [main, PanelTool(main), ReportTool(main)]

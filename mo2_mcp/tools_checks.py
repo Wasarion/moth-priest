@@ -1546,7 +1546,7 @@ class ChecksTools(ToolsBase):
         return result
 
     def check_game_folder(self, args: dict[str, Any]) -> Any:
-        remember = args.get("remember", True) is not False
+        remember = args.get("remember", True) is not False and not self._on("read_only", False)
 
         def collect() -> tuple[str, str, str, str]:
             game = self.org.managedGame()

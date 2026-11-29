@@ -1271,6 +1271,85 @@ def gamefolder_pure():
           GF.place({}).name == "game-folder.local.json" and "game-folder.local.json" in open(os.path.join(os.path.dirname(__file__), "..", ".gitignore")).read()
           and str(GF.place({"LOCALAPPDATA": base_})) == os.path.join(base_, "Moth Priest", "game-folder.json"))
 
+def mothreport_pure():
+    """The Moth Report: facts and the last report's state become a verdict, what needs you, what changed, and text."""
+    from mo2_mcp import mothreport as MR
+    d_ = tempfile.mkdtemp()
+    t0_ = time.mktime((2026, 11, 28, 21, 10, 0, 0, 0, -1)); t1_ = t0_ + 12 * 3600
+    def facts_(when, mods, plugins, items=(), **kw):
+        return MR.Facts(profile="Step Guide 3.0", when=when, mods=[{"name": n, "enabled": e, "version": v} for n, e, v in mods],
+                        plugins=[{"name": n, "enabled": e} for n, e in plugins], items=list(items), **kw)
+    mods0_ = [("SKSE", True, "2.3.1"), ("USSEP", True, "4.3.9"), ("Old Mod", True, ""), ("Spare", False, "")]
+    plugins0_ = [("Skyrim.esm", True), ("Unofficial Skyrim Special Edition Patch.esp", True), ("Old.esp", True), ("A.esp", True), ("B.esp", True)]
+    f0_ = facts_(t0_, mods0_, plugins0_, game_version="1.7.104", skse_version="2.3.1",
+                 crash_logs=[("crash-2026-11-01-10-00-00.log", t0_ - 86400 * 20)], last_backup=t0_ - 3600)
+    r0_ = MR.build(f0_, None)
+    text0_ = MR.render(r0_)
+    print(text0_)
+    check("mothreport: nothing found is green, the first report says so and raises no alarm for old crash logs",
+          r0_.verdict == "green" and r0_.changes is None and r0_.items == []
+          and "🟢 Your game is safe to play." in text0_ and "This is the first report. Next time I'll tell you what changed." in text0_)
+    check("mothreport: the text has its title, the build line and the offer of the Full report",
+          text0_.startswith("THE MOTH REPORT — Step Guide 3.0 — 2026-11-28 21:10") and "3 of 4 mods on" in text0_
+          and "5 plugins on" in text0_ and "game 1.7.104" in text0_ and "SKSE 2.3.1" in text0_ and "last backup 2026-11-28 20:10" in text0_
+          and "The Full Moth Report" in text0_ and "Nothing. The moths found no trouble." in text0_)
+    amber_ = MR.build(facts_(t1_, mods0_, plugins0_, [MR.Item("amber", "12 files wait in Overwrite.")]), None)
+    red_ = MR.build(facts_(t1_, mods0_, plugins0_, [MR.Item("amber", "a"), MR.Item("red", "Old.esp needs Gone.esm, which is not on.")]), None)
+    check("mothreport: the worst finding decides the verdict, and red findings come first",
+          amber_.verdict == "amber" and "🟡 Play, but read this first." in MR.render(amber_)
+          and red_.verdict == "red" and red_.items[0].level == "red" and "🔴 Don't play yet." in MR.render(red_)
+          and "🔴 Old.esp needs Gone.esm, which is not on." in MR.render(red_))
+    st0_ = MR.state(f0_)
+    mods1_ = [("SKSE", True, "2.3.1"), ("USSEP", True, "4.3.10"), ("Spare", True, ""), ("New One", True, "1.0"), ("New Two", False, "")]
+    plugins1_ = [("Skyrim.esm", True), ("Unofficial Skyrim Special Edition Patch.esp", True), ("B.esp", True), ("A.esp", False), ("New.esp", True)]
+    f1_ = facts_(t1_, mods1_, plugins1_, game_version="1.7.105", skse_version="2.3.1",
+                 crash_logs=[("crash-2026-11-29-08-00-00.log", t1_ - 600), ("crash-2026-11-01-10-00-00.log", t0_ - 86400 * 20)],
+                 game_folder_changes={"since": "2026-11-28 21:10", "added": ["dxgi.dll"], "removed": [], "changed": [{"name": "winhttp.dll", "was": "0.6.233.0", "now": "0.7.0.0"}]})
+    r1_ = MR.build(f1_, st0_)
+    ch_ = " | ".join(r1_.changes or [])
+    print("mothreport changes:", ch_)
+    check("mothreport: mods added, removed, switched on and updated since the last report",
+          "2 mods added: New One, New Two" in ch_ and "1 mod removed: Old Mod" in ch_ and "1 mod switched on: Spare" in ch_
+          and "1 mod updated: USSEP 4.3.9 → 4.3.10" in ch_)
+    check("mothreport: plugins switched on/off, added, removed and moved; the game version and the game folder",
+          "1 plugin switched off: A.esp" in ch_ and "1 plugin added: New.esp" in ch_ and "1 plugin removed: Old.esp" in ch_
+          and "Load order: 1 plugin moved" in ch_ and "Game updated: 1.7.104 → 1.7.105" in ch_
+          and "Game folder: added dxgi.dll; changed winhttp.dll 0.6.233.0 → 0.7.0.0" in ch_)
+    check("mothreport: only a crash log newer than the last report needs you",
+          [i.text for i in r1_.items if "crash" in i.text.lower()] == ["A new crash log since the last report: crash-2026-11-29-08-00-00.log. "
+                                                                       "Ask for read_crash_log, or open it in Documents\\My Games\\Skyrim Special Edition\\SKSE."]
+          and r1_.verdict == "amber" and "What has changed since your last report (2026-11-28 21:10)" in MR.render(r1_))
+    many_ = MR.build(facts_(t1_, [(f"M{i:02}", True, "") for i in range(12)], []), {"when": t0_, "mods": [], "plugins": []})
+    check("mothreport: long lists are cut to five names and a count", "12 mods added: M00, M01, M02, M03, M04 and 7 more" in " | ".join(many_.changes or []))
+    same_ = MR.build(f0_, st0_)
+    check("mothreport: no changes say so", same_.changes == ["Nothing has changed."])
+    full_ = MR.render(r0_, full=["Outputs: all up to date.", "Missing files: none."])
+    check("mothreport: the Full report is its own section and replaces the offer",
+          "The Full Moth Report\n  • Outputs: all up to date.\n  • Missing files: none." in full_ and "Shall the moths look deeper" not in full_)
+    path_ = MR.save(d_, st0_, text0_)
+    check("mothreport: the state and the text are kept in the profile folder",
+          MR.load(d_) == json.loads(json.dumps(st0_)) and path_ == os.path.join(d_, "Moth Report.txt")
+          and open(path_, encoding="utf-8").read() == text0_)
+    res_ = {"check_outputs": {"outputs": [{"mod": "Pandora_Output", "verdict": "out of date: rerun Pandora"}, {"mod": "DynDOLOD Output", "verdict": "up to date"}]},
+            "missing_assets": {"missing": 3, "vanilla_missing": 10, "nif_textures": {"missing": 2}},
+            "check_scripts": {"properties": {"undeclared": 4, "missing_scripts": 1}, "overrides": {"overridden": 2}, "log": {"found": True, "errors": 7}},
+            "check_archives": {"summary": {"archives": 40, "problems": 0}},
+            "check_animations": {"files": 900, "problems": {"le": 1, "xml": 0}},
+            "check_interface": {"problems": {"as3": 0, "lost_skyui": 0}},
+            "check_facegen": {"npcs": 300, "head_mismatch": 2, "old_look": 5},
+            "check_textures": RuntimeError("archive locked")}
+    fi_, fl_ = MR.full_lines(res_)
+    print("mothreport full:", fl_, [i.text for i in fi_])
+    check("mothreport: The Full Moth Report has one line per check, in a fixed order, and a check that failed says so",
+          len(fl_) == 8 and fl_[0].startswith("Outputs: 1 of 2 out of date") and fl_[-1] == "Textures: could not run: archive locked"
+          and fl_[3] == "Archives: 40 checked, none with problems" and "Missing meshes and textures: 5" in fl_[1])
+    check("mothreport: out-of-date outputs, missing files and scripts, Oldrim animations and dark faces need you",
+          {i.level for i in fi_} == {"amber"} and any("Pandora_Output" in i.text and "rerun Pandora" in i.text for i in fi_)
+          and any("1 script" in i.text for i in fi_) and any("Oldrim" in i.text for i in fi_) and any("dark face" in i.text for i in fi_)
+          and not any("Archives" in i.text or "Interface" in i.text for i in fi_))
+    open(os.path.join(d_, MR.STATE_FILE), "w").write("[1, 2")
+    check("mothreport: a damaged state file counts as no previous report", MR.load(d_) is None and MR.load(os.path.join(d_, "none")) is None)
+
 def skseinfo_pure():
     """SKSE DLLs: which game versions they are built for."""
     from mo2_mcp import skseinfo as si
@@ -2425,6 +2504,7 @@ def client():
         skseinfo_pure()
         peinfo_pure()
         gamefolder_pure()
+        mothreport_pure()
         modcompare_files_pure()
         modcompare_records_pure()
         modcompare_scripts_pure()
@@ -2649,7 +2729,7 @@ def client():
         check("nexus_files reaches a website: open world, not read-only", nxt_.get("openWorldHint") is True and nxt_.get("readOnlyHint") is False)
         lt_ = next((t_ for t_ in r["result"]["tools"] if t_["name"] == "lint_papyrus"), {}).get("annotations", {})
         check("lint_papyrus is read-only", lt_.get("readOnlyHint") is True)
-        check("tools/list has 64 tools", len(names)==64 and "check_game_folder" in names and "vanilla_assets" in names and "lint_papyrus" in names and "decompile_papyrus" in names and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 65 tools", len(names)==65 and "moth_report" in names and "check_game_folder" in names and "vanilla_assets" in names and "lint_papyrus" in names and "decompile_papyrus" in names and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -3797,6 +3877,107 @@ def client():
         finally:
             for f_ in made_:
                 if os.path.exists(f_): os.remove(f_)
+            GF_.FILE = None
+        # -- the Moth Report --
+        from mo2_mcp import mothreport as MR_
+        GF_.FILE = os.path.join(tmp, "gf-report", "game-folder.json")
+        st_file_ = os.path.join(org.profilePath(), MR_.STATE_FILE)
+        ow_file_ = os.path.join(org.overwritePath(), "left-behind.txt")
+        mast0_ = dict(org.pl.mast)
+        try:
+            if os.path.exists(st_file_): os.remove(st_file_)
+            ap_ = next(p_ for p_ in org.pl.order if org.pl.st[p_] == mobase.PluginState.ACTIVE and p_.endswith(".esp"))
+            org.pl.mast[ap_] = ["Gone.esm"]
+            open(ow_file_, "w").write("x")
+            e,t = call("moth_report"); r=json.loads(t)
+            print(r["text"])
+            check("moth_report: a missing master makes it red, files in Overwrite need you, and it is the first report",
+                  not e and r["verdict"] == "red" and r["text"].startswith("THE MOTH REPORT — Step — ")
+                  and "🔴 Don't play yet." in r["text"] and f"{ap_} needs Gone.esm, which is missing" in r["text"]
+                  and "1 file waits in Overwrite" in r["text"] and MR_.FIRST in r["text"] and r["first_report"] is True)
+            check("moth_report: MO2's own notices about Overwrite and missing masters aren't said twice",
+                  "MO2 says: Files in Overwrite" not in r["text"] and "MO2 says: Missing master" not in r["text"])
+            check("moth_report: the state and the text are saved in the profile folder",
+                  os.path.isfile(st_file_) and r["saved"] == os.path.join(org.profilePath(), MR_.TEXT_FILE)
+                  and open(r["saved"], encoding="utf-8").read() == r["text"])
+            org.ml.active.discard("Address Library"); org.pl.mast = dict(mast0_); os.remove(ow_file_)
+            before_ = open(st_file_, encoding="utf-8").read()
+            r = json.loads(call("moth_report", {"remember": False})[1])
+            check("moth_report: what changed since the last report; remember=false saves nothing",
+                  "1 mod switched off: Address Library" in r["text"] and "Gone.esm" not in r["text"] and "saved" not in r
+                  and open(st_file_, encoding="utf-8").read() == before_)
+            org.read_only = True
+            r = json.loads(call("moth_report")[1])
+            check("moth_report: with read_only on it answers but saves nothing", "saved" not in r and open(st_file_, encoding="utf-8").read() == before_
+                  and "1 mod switched off: Address Library" in r["text"])
+            gf_before_ = GF_.load(os.path.join(tmp, "game"))
+            json.loads(call("check_game_folder")[1])
+            check("check_game_folder: with read_only on it doesn't remember the check either", GF_.load(os.path.join(tmp, "game")) == gf_before_)
+            org.read_only = False
+            r = json.loads(call("moth_report")[1])
+            r2 = json.loads(call("moth_report")[1])
+            r3 = json.loads(call("moth_report", {"full": True, "remember": False})[1])
+            print(r3["text"])
+            check("moth_report: full=true adds The Full Moth Report, one line per check, and keeps the changes since the last saved report",
+                  "\nThe Full Moth Report\n" in r3["text"] and r3["text"].count("\n  • ") >= 9 and "Shall the moths" not in r3["text"]
+                  and "Nothing has changed." in r3["text"] and r3["full"] is True)
+            check("moth_report: after a saved report, the next one says nothing has changed",
+                  "1 mod switched off: Address Library" in r["text"] and "Nothing has changed." in r2["text"] and r2["first_report"] is False)
+            # the window
+            from mo2_mcp import reportui as RU_
+            from PyQt6.QtWidgets import QToolBar, QPushButton as QPB_, QPlainTextEdit as QPT_
+            def wait_text_(want, secs=120):
+                end_ = time.time() + secs
+                while time.time() < end_:
+                    txt_ = plug._invoker.invoke(lambda: plug._report_window.findChild(QPT_, "reportText").toPlainText()
+                                                if plug._report_window is not None else "")
+                    if want in txt_: return txt_
+                    time.sleep(0.2)
+                return txt_
+            plug._invoker.invoke(plug.show_report)
+            first_ = plug._invoker.invoke(lambda: plug._report_window.findChild(QPT_, "reportText").toPlainText())
+            got_ = wait_text_("THE MOTH REPORT")
+            buttons_ = plug._invoker.invoke(lambda: {b.objectName(): (b.text(), b.isEnabled()) for b in plug._report_window.findChildren(QPB_)})
+            check("Moth Report window: opens at once with a waiting line, then shows the report; Full can be asked for",
+                  "The moths are reading your build" in first_ and got_.startswith("THE MOTH REPORT — Step")
+                  and buttons_.get("fullButton") == ("The Full Moth Report", True) and "copyButton" in buttons_ and "closeButton" in buttons_
+                  and plug._invoker.invoke(lambda: plug._report_window.windowTitle()) == "The Moth Report")
+            plug._invoker.invoke(lambda: plug._report_window.findChild(QPB_, "copyButton").click())
+            check("Moth Report window: Copy puts the report on the clipboard",
+                  plug._invoker.invoke(lambda: QApplication.clipboard().text()) == got_)
+            plug._invoker.invoke(lambda: plug._report_window.findChild(QPB_, "fullButton").click())
+            mid_ = plug._invoker.invoke(lambda: plug._report_window.findChild(QPT_, "reportText").toPlainText())
+            done_ = wait_text_("\nThe Full Moth Report\n", 600)
+            check("Moth Report window: The Full Moth Report says the moths look deeper, then replaces the offer with its section",
+                  "The moths are looking deeper" in mid_ and "\nThe Full Moth Report\n" in done_ and "Shall the moths" not in done_
+                  and plug._invoker.invoke(lambda: plug._report_window.findChild(QPB_, "fullButton").isEnabled()) is False)
+            w1_ = plug._report_window
+            plug._invoker.invoke(plug.show_report)
+            check("Moth Report window: asking again while it is open brings the same window forward with a new report",
+                  plug._report_window is w1_ and wait_text_("Shall the moths").startswith("THE MOTH REPORT"))
+            def late_():
+                w_ = plug._report_window; before_ = w_.text.toPlainText()
+                w_._done(w_._made - 1, None, "AN OLD REPORT", "", False); return w_.text.toPlainText() == before_
+            check("Moth Report window: a late answer for a report that was replaced is dropped", plug._invoker.invoke(late_))
+            plug._invoker.invoke(lambda: plug._report_window.close())
+            def toolbar_():
+                mw_ = QMainWindow(); tb_ = QToolBar(mw_); tb_.setObjectName("toolBar"); mw_.addToolBar(tb_)
+                hits_ = []
+                a1_ = RU_.install_toolbar_button(mw_, lambda: hits_.append(1)); a2_ = RU_.install_toolbar_button(mw_, lambda: hits_.append(2))
+                a1_.trigger()
+                res_ = (a1_ is a2_, [a.objectName() for a in tb_.actions()].count("mothReportAction"), a1_.text(), hits_,
+                        RU_.install_toolbar_button(QMainWindow(), lambda: None))
+                mw_.deleteLater(); return res_
+            same_, n_, txt_, hits_, none_ = plug._invoker.invoke(toolbar_)
+            check("Moth Report: one moth button in MO2's toolbar (added once), it opens the report; no toolbar, no button",
+                  same_ and n_ == 1 and txt_ == "Moth Report" and hits_ == [1] and none_ is None)
+            from mo2_mcp import ReportTool as RT_
+            rt_ = RT_(plug)
+            check("Moth Report: its own entry in MO2's Tools menu, belonging to Moth Priest",
+                  rt_.displayName() == "Moth Report" and rt_.master() == "Moth Priest" and rt_.name() == "Moth Priest report")
+        finally:
+            org.ml.active.add("Address Library"); org.pl.mast = mast0_; org.read_only = False
+            if os.path.exists(ow_file_): os.remove(ow_file_)
             GF_.FILE = None
         # -- Community Shaders --
         e,t = call("check_community_shaders"); r=json.loads(t)
@@ -5816,7 +5997,7 @@ def client():
             for n_ in hk_mods_:
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             if os.path.exists(custom_): os.remove(custom_)
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==64)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==65)
         # -- the token's new home, the panel, the entry in MO2's Tools menu --
         from mo2_mcp import keep as K_, panelui as PU_
         K_.put("lol_token", "")
@@ -5879,8 +6060,9 @@ def client():
         made_ = PKG_.createPlugins(); tool_ = P.PanelTool(plug)
         def tool_opens_():
             tool_.display(); v_ = plug._panel is not None and plug._panel.isVisible(); plug._panel.close(); return v_
-        check("MO2 is handed two plugins: Moth Priest itself, and the entry 'Moth Priest' in its Tools menu, which belongs to it, has the moth as its icon and opens the panel",
-              len(made_) == 2 and isinstance(made_[0], P.McpPlugin) and isinstance(made_[1], P.PanelTool) and not hasattr(PKG_, "createPlugin")
+        check("MO2 is handed three plugins: Moth Priest itself, the entry 'Moth Priest' in its Tools menu, which belongs to it, has the moth as its icon and opens the panel, and the entry 'Moth Report'",
+              len(made_) == 3 and isinstance(made_[0], P.McpPlugin) and isinstance(made_[1], P.PanelTool) and not hasattr(PKG_, "createPlugin")
+              and isinstance(made_[2], P.ReportTool) and made_[2].master() == made_[0].name() and not made_[2].icon().isNull()
               and made_[1].master() == made_[0].name() and made_[1].name() != made_[0].name() and made_[1].displayName() == "Moth Priest"
               and made_[1].settings() == [] and not made_[1].icon().isNull() and plug._invoker.invoke(tool_opens_, 20))
         # -- "Connect the Claude app for me" (clientconfig.py and the panel's button) --
