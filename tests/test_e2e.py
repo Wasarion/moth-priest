@@ -3895,6 +3895,8 @@ def client():
                   not e and r["verdict"] == "red" and r["text"].startswith("THE MOTH REPORT — Step — ")
                   and "🔴 Don't play yet." in r["text"] and f"{ap_} needs Gone.esm, which is missing" in r["text"]
                   and "1 file waits in Overwrite" in r["text"] and MR_.FIRST in r["text"] and r["first_report"] is True)
+            check("moth_report: MO2's own notices about Overwrite and missing masters aren't said twice",
+                  "MO2 says: Files in Overwrite" not in r["text"] and "MO2 says: Missing master" not in r["text"])
             check("moth_report: the state and the text are saved in the profile folder",
                   os.path.isfile(st_file_) and r["saved"] == os.path.join(org.profilePath(), MR_.TEXT_FILE)
                   and open(r["saved"], encoding="utf-8").read() == r["text"])
@@ -3953,6 +3955,10 @@ def client():
             plug._invoker.invoke(plug.show_report)
             check("Moth Report window: asking again while it is open brings the same window forward with a new report",
                   plug._report_window is w1_ and wait_text_("Shall the moths").startswith("THE MOTH REPORT"))
+            def late_():
+                w_ = plug._report_window; before_ = w_.text.toPlainText()
+                w_._done(w_._made - 1, None, "AN OLD REPORT", "", False); return w_.text.toPlainText() == before_
+            check("Moth Report window: a late answer for a report that was replaced is dropped", plug._invoker.invoke(late_))
             plug._invoker.invoke(lambda: plug._report_window.close())
             def toolbar_():
                 mw_ = QMainWindow(); tb_ = QToolBar(mw_); tb_.setObjectName("toolBar"); mw_.addToolBar(tb_)

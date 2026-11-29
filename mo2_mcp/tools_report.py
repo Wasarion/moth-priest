@@ -114,14 +114,18 @@ class ReportTools(LookTools, BackupTools, LogsTools):
             items.append(Item("red", f"{info['executable']} is still running (started from MO2). Let it finish, "
                                      "or close it, before you play."))
 
+        waiting = sum(len(files) for _, _, files in os.walk(overwrite))
         try:
             notes = self.invoke(lambda: self.list_notifications({}), 30)
             for row in notes.get("notifications", []):
-                items.append(Item("amber", f"MO2 says: {row['problem']}"))
+                problem = str(row["problem"])
+                # Said below in the report's own words already.
+                if (waiting and "overwrite" in problem.lower()) or (masters and "master" in problem.lower()):
+                    continue
+                items.append(Item("amber", f"MO2 says: {problem}"))
         except Exception as e:  # noqa: BLE001
             items.append(Item("amber", f"Could not read MO2's notifications: {e}"))
 
-        waiting = sum(len(files) for _, _, files in os.walk(overwrite))
         if waiting:
             items.append(Item("amber", (f"{waiting} files wait" if waiting != 1 else "1 file waits") + " in Overwrite. "
                                        f"Move {'them' if waiting != 1 else 'it'} into a mod (right-click Overwrite → "
