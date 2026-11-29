@@ -3921,6 +3921,54 @@ def client():
                   and "Nothing has changed." in r3["text"] and r3["full"] is True)
             check("moth_report: after a saved report, the next one says nothing has changed",
                   "1 mod switched off: Address Library" in r["text"] and "Nothing has changed." in r2["text"] and r2["first_report"] is False)
+            # the window
+            from mo2_mcp import reportui as RU_
+            from PyQt6.QtWidgets import QToolBar, QPushButton as QPB_, QPlainTextEdit as QPT_
+            def wait_text_(want, secs=120):
+                end_ = time.time() + secs
+                while time.time() < end_:
+                    txt_ = plug._invoker.invoke(lambda: plug._report_window.findChild(QPT_, "reportText").toPlainText()
+                                                if plug._report_window is not None else "")
+                    if want in txt_: return txt_
+                    time.sleep(0.2)
+                return txt_
+            plug._invoker.invoke(plug.show_report)
+            first_ = plug._invoker.invoke(lambda: plug._report_window.findChild(QPT_, "reportText").toPlainText())
+            got_ = wait_text_("THE MOTH REPORT")
+            buttons_ = plug._invoker.invoke(lambda: {b.objectName(): (b.text(), b.isEnabled()) for b in plug._report_window.findChildren(QPB_)})
+            check("Moth Report window: opens at once with a waiting line, then shows the report; Full can be asked for",
+                  "The moths are reading your build" in first_ and got_.startswith("THE MOTH REPORT — Step")
+                  and buttons_.get("fullButton") == ("The Full Moth Report", True) and "copyButton" in buttons_ and "closeButton" in buttons_
+                  and plug._invoker.invoke(lambda: plug._report_window.windowTitle()) == "The Moth Report")
+            plug._invoker.invoke(lambda: plug._report_window.findChild(QPB_, "copyButton").click())
+            check("Moth Report window: Copy puts the report on the clipboard",
+                  plug._invoker.invoke(lambda: QApplication.clipboard().text()) == got_)
+            plug._invoker.invoke(lambda: plug._report_window.findChild(QPB_, "fullButton").click())
+            mid_ = plug._invoker.invoke(lambda: plug._report_window.findChild(QPT_, "reportText").toPlainText())
+            done_ = wait_text_("\nThe Full Moth Report\n", 600)
+            check("Moth Report window: The Full Moth Report says the moths look deeper, then replaces the offer with its section",
+                  "The moths are looking deeper" in mid_ and "\nThe Full Moth Report\n" in done_ and "Shall the moths" not in done_
+                  and plug._invoker.invoke(lambda: plug._report_window.findChild(QPB_, "fullButton").isEnabled()) is False)
+            w1_ = plug._report_window
+            plug._invoker.invoke(plug.show_report)
+            check("Moth Report window: asking again while it is open brings the same window forward with a new report",
+                  plug._report_window is w1_ and wait_text_("Shall the moths").startswith("THE MOTH REPORT"))
+            plug._invoker.invoke(lambda: plug._report_window.close())
+            def toolbar_():
+                mw_ = QMainWindow(); tb_ = QToolBar(mw_); tb_.setObjectName("toolBar"); mw_.addToolBar(tb_)
+                hits_ = []
+                a1_ = RU_.install_toolbar_button(mw_, lambda: hits_.append(1)); a2_ = RU_.install_toolbar_button(mw_, lambda: hits_.append(2))
+                a1_.trigger()
+                res_ = (a1_ is a2_, [a.objectName() for a in tb_.actions()].count("mothReportAction"), a1_.text(), hits_,
+                        RU_.install_toolbar_button(QMainWindow(), lambda: None))
+                mw_.deleteLater(); return res_
+            same_, n_, txt_, hits_, none_ = plug._invoker.invoke(toolbar_)
+            check("Moth Report: one moth button in MO2's toolbar (added once), it opens the report; no toolbar, no button",
+                  same_ and n_ == 1 and txt_ == "Moth Report" and hits_ == [1] and none_ is None)
+            from mo2_mcp import ReportTool as RT_
+            rt_ = RT_(plug)
+            check("Moth Report: its own entry in MO2's Tools menu, belonging to Moth Priest",
+                  rt_.displayName() == "Moth Report" and rt_.master() == "Moth Priest" and rt_.name() == "Moth Priest report")
         finally:
             org.ml.active.add("Address Library"); org.pl.mast = mast0_; org.read_only = False
             if os.path.exists(ow_file_): os.remove(ow_file_)
@@ -6006,8 +6054,9 @@ def client():
         made_ = PKG_.createPlugins(); tool_ = P.PanelTool(plug)
         def tool_opens_():
             tool_.display(); v_ = plug._panel is not None and plug._panel.isVisible(); plug._panel.close(); return v_
-        check("MO2 is handed two plugins: Moth Priest itself, and the entry 'Moth Priest' in its Tools menu, which belongs to it, has the moth as its icon and opens the panel",
-              len(made_) == 2 and isinstance(made_[0], P.McpPlugin) and isinstance(made_[1], P.PanelTool) and not hasattr(PKG_, "createPlugin")
+        check("MO2 is handed three plugins: Moth Priest itself, the entry 'Moth Priest' in its Tools menu, which belongs to it, has the moth as its icon and opens the panel, and the entry 'Moth Report'",
+              len(made_) == 3 and isinstance(made_[0], P.McpPlugin) and isinstance(made_[1], P.PanelTool) and not hasattr(PKG_, "createPlugin")
+              and isinstance(made_[2], P.ReportTool) and made_[2].master() == made_[0].name() and not made_[2].icon().isNull()
               and made_[1].master() == made_[0].name() and made_[1].name() != made_[0].name() and made_[1].displayName() == "Moth Priest"
               and made_[1].settings() == [] and not made_[1].icon().isNull() and plug._invoker.invoke(tool_opens_, 20))
         # -- "Connect the Claude app for me" (clientconfig.py and the panel's button) --

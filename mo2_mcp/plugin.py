@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import QMainWindow, QWidget
 
 from .activity import Activity
 from .invoker import MainThreadInvoker
-from . import dialogs, fomod, keep, menusui, panelui, questionui, statusui
+from . import dialogs, fomod, keep, menusui, panelui, questionui, reportui, statusui
 from .mcp import Ask, Declined, McpServer, Tool, ToolError
 from .procs import RunTracker
 from .tools import Mo2Tools
@@ -95,6 +95,7 @@ class McpPlugin(mobase.IPlugin):
         self._hotkeys: menusui.HotkeysUi | None = None
         self._open_question: questionui.QuestionDialog | None = None  # the question window that is up now, if any
         self._panel: panelui.Panel | None = None
+        self._report_window: reportui.ReportWindow | None = None
 
     # -- IPlugin -----------------------------------------------------------------
     def name(self) -> str:
@@ -196,9 +197,33 @@ class McpPlugin(mobase.IPlugin):
         self._panel.raise_()
         self._panel.activateWindow()
 
+    def show_report(self) -> None:
+        """Open the Moth Report window with a new report, or bring the open one forward and renew it (GUI thread)."""
+        tools = self._tools
+        if tools is None or self._invoker is None:
+            return
+        if self._report_window is None:
+            def quick() -> tuple[Any, str]:
+                run = tools.quick_report()
+                return run, run.text
+
+            def full(run: Any) -> tuple[Any, str]:
+                run = tools.add_full(run)
+                return run, run.text
+
+            self._report_window = reportui.ReportWindow(self._main_window, quick, full, self._invoker.post)
+        self._report_window.start()
+        self._report_window.show()
+        self._report_window.raise_()
+        self._report_window.activateWindow()
+
     # -- server ------------------------------------------------------------------
     def _on_ui(self, window: QMainWindow) -> None:
         self._main_window = window
+        try:
+            reportui.install_toolbar_button(window, self.show_report)
+        except Exception as e:  # noqa: BLE001 — the Tools menu entry still opens the report
+            log.error(f"Moth Priest: Moth Report button not added: {e}")
         try:
             self._status = statusui.StatusUi(window, self._activity, self._waits, VERSION, self._port(), self.show_panel)
         except Exception as e:  # noqa: BLE001 — the light is a nicety; the tools must keep working
@@ -451,6 +476,51 @@ class PanelTool(mobase.IPluginTool):
 
     def display(self) -> None:
         self._main.show_panel()
+
+
+class ReportTool(mobase.IPluginTool):
+    """The entry "Moth Report" in MO2's Tools menu: it opens the Moth Report window. Belongs to the main plugin."""
+
+    def __init__(self, main: McpPlugin) -> None:
+        super().__init__()
+        self._main = main
+
+    def init(self, organizer: mobase.IOrganizer) -> bool:
+        return True
+
+    def name(self) -> str:
+        return f"{PLUGIN_NAME} report"
+
+    def master(self) -> str:
+        return PLUGIN_NAME
+
+    def author(self) -> str:
+        return self._main.author()
+
+    def description(self) -> str:
+        return "Opens the Moth Report: is your game safe to play, what needs you, and what has changed."
+
+    def version(self) -> mobase.VersionInfo:
+        return self._main.version()
+
+    def settings(self) -> list[mobase.PluginSetting]:
+        return []
+
+    def displayName(self) -> str:  # noqa: N802 — MO2's name
+        return "Moth Report"
+
+    def tooltip(self) -> str:
+        return "Is your game safe to play, and what has changed since the last report"
+
+    def icon(self) -> QIcon:
+        pix = questionui.moth()
+        return QIcon(pix) if pix is not None else QIcon()
+
+    def setParentWidget(self, parent: QWidget) -> None:  # noqa: N802 — MO2's name
+        pass
+
+    def display(self) -> None:
+        self._main.show_report()
 
 
 def secret_file() -> Path:
