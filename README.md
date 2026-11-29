@@ -70,6 +70,8 @@ Click it to show or hide the **Moth Priest** tab next to MO2's Log tab: one line
 
 One click on the moth in MO2's toolbar (or **Tools → Moth Report**) opens a short report in plain text:
 
+![The Moth Report open over MO2 on a Step SkyrimSE build: green, your game is safe to play; nothing has changed since the last report. The moth button at the right end of MO2's toolbar is framed in gold](docs/img/moth-report.png)
+
 ```
 THE MOTH REPORT — Step Guide 3.0 — 2026-11-29 09:58
 
