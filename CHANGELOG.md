@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- **Connect cleans up old entries.** If the Claude app's settings still list a Moth Priest whose MO2 was deleted or moved, the app shows an error for it at every start. **Tools → Moth Priest → Connect → "Connect the Claude app for me"** now finds such entries (they start a `…\mo2_mcp\bridge.ps1` that no longer exists) and offers to remove them, also when this MO2 is already connected. It asks first, makes a backup, and never touches other servers or an entry whose bridge file still exists. Found on the author's PC after deleting a test MO2.
+
 ## 1.0.0
 
 The first public release, on Nexus Mods and GitHub. What the plugin does is the same as in 0.56.0; this section sums up what Moth Priest is. The sections below are the versions made while it was developed.

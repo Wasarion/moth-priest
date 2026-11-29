@@ -5718,10 +5718,29 @@ def client():
         mine_ = json.loads(open(cfg_, encoding="utf-8").read()); mine_["mcpServers"] = {"mo2": {"command": "powershell.exe", "args": ["-File", bridge_.upper()]}}
         open(cfg_, "w", encoding="utf-8").write(json.dumps(mine_)); old_ = CC_.plan(cfg_, bridge_)
         check("connect plan: an entry under another name that already starts this same bridge (letter case aside) counts as connected", old_.state == "already" and old_.name == "mo2")
-        mine_["mcpServers"] = {"moth-priest": {"command": "powershell.exe", "args": ["-File", "H:\\Other MO2\\plugins\\mo2_mcp\\bridge.ps1"]}}
+        other_mo2_ = os.path.join(tmp, "Other MO2", "plugins", "mo2_mcp", "bridge.ps1"); os.makedirs(os.path.dirname(other_mo2_), exist_ok=True)
+        open(other_mo2_, "w").write("# another MO2's bridge")
+        mine_["mcpServers"] = {"moth-priest": {"command": "powershell.exe", "args": ["-File", other_mo2_]}}
         open(cfg_, "w", encoding="utf-8").write(json.dumps(mine_)); two_ = CC_.plan(cfg_, bridge_)
-        check("connect plan: 'moth-priest' already used by another MO2's bridge: the new entry gets a name of its own, and the other is left alone",
-              two_.state == "add" and two_.name == "moth-priest-2" and json.loads(two_.text)["mcpServers"]["moth-priest"]["args"][-1].startswith("H:"))
+        check("connect plan: 'moth-priest' already used by another MO2's bridge that still exists: the new entry gets a name of its own, and the other is left alone",
+              two_.state == "add" and two_.name == "moth-priest-2" and json.loads(two_.text)["mcpServers"]["moth-priest"]["args"][-1] == other_mo2_ and two_.stale == [])
+        gone_ = "C:\\Modding\\Deleted MO2\\plugins\\mo2_mcp\\bridge.ps1"
+        mine_["mcpServers"] = {"devbench-se": {"command": "x.exe", "args": ["--install", "y"]}, "moth-priest": {"command": "powershell.exe", "args": ["-File", gone_]},
+                               "notes": {"command": "node", "args": ["C:\\gone\\bridge.ps1"]}}
+        open(cfg_, "w", encoding="utf-8").write(json.dumps(mine_)); st_ = CC_.plan(cfg_, bridge_)
+        check("connect plan: an old entry whose Moth Priest bridge file no longer exists (a deleted or moved MO2) is listed and removed in the same change, and its name is free again",
+              st_.state == "add" and st_.name == "moth-priest" and st_.stale == [("moth-priest", gone_)]
+              and list(json.loads(st_.text)["mcpServers"]) == ["devbench-se", "notes", "moth-priest"]
+              and json.loads(st_.text)["mcpServers"]["moth-priest"]["args"][-1] == bridge_)
+        check("connect plan: only entries that start a Moth Priest bridge (…\\mo2_mcp\\bridge.ps1) count as old; other servers are never touched",
+              json.loads(st_.text)["mcpServers"]["devbench-se"] == mine_["mcpServers"]["devbench-se"] and json.loads(st_.text)["mcpServers"]["notes"] == mine_["mcpServers"]["notes"])
+        mine_["mcpServers"] = {"mo2": {"command": "powershell.exe", "args": ["-File", bridge_]}, "moth-priest": {"command": "powershell.exe", "args": ["-File", gone_]}}
+        open(cfg_, "w", encoding="utf-8").write(json.dumps(mine_)); td_ = CC_.plan(cfg_, bridge_)
+        check("connect plan: already connected, but an old entry points to a bridge that is gone: the plan is to tidy, removing only that entry",
+              td_.state == "tidy" and td_.name == "mo2" and td_.stale == [("moth-priest", gone_)] and list(json.loads(td_.text)["mcpServers"]) == ["mo2"])
+        tbk_ = CC_.write(td_)
+        check("connect write: a tidy is written like an add, with a backup first", os.path.isfile(tbk_) and list(json.load(open(cfg_, encoding="utf-8"))["mcpServers"]) == ["mo2"]
+              and CC_.plan(cfg_, bridge_).state == "already")
         broken_ = '{\n  "mcpServers": {\n    "a": {}\n  },\n}\n'
         open(cfg_, "w", encoding="utf-8").write(broken_); bad_ = CC_.plan(cfg_, bridge_)
         check("connect plan: a file that is already broken is never changed: it says so, with the line, and that the app may have stopped reading it",
@@ -5754,6 +5773,25 @@ def client():
               and any(n_ == "Backup" for n_, _ in asked_c_[0].rows) and "Nothing was changed" in said_no_ and after_no_ == json.dumps(other_))
         check("the panel's button: a Yes adds the entry and tells the user to quit and restart the Claude app; a second click says it is already connected, without asking again",
               "moth-priest" in after_yes_["mcpServers"] and "quit the Claude app" in said_yes_ and "already connected" in said_again_ and len(asked_c_) == 2)
+        asked_t_ = []; os.environ.update(env_)
+        try:
+            plug_bridge_ = plug._invoker.invoke(lambda: (plug.show_panel(), plug._panel._bridge)[1], 20)
+            stale_cfg_ = dict(other_); stale_cfg_["mcpServers"] = {"mo2": {"command": "powershell.exe", "args": ["-File", plug_bridge_]},
+                                                                 "moth-priest": {"command": "powershell.exe", "args": ["-File", gone_]}}
+            open(bom_, "w", encoding="utf-8").write(json.dumps(stale_cfg_))
+            def tidy_(answer_):
+                p_ = plug._panel or (plug.show_panel(), plug._panel)[1]
+                p_._ask = lambda q_: (asked_t_.append(q_), answer_)[1]
+                p_.connect_button.click(); return p_.connect_state.text()
+            tidy_no_ = plug._invoker.invoke(lambda: tidy_("no"), 20); kept_t_ = json.load(open(bom_, encoding="utf-8"))
+            tidy_yes_ = plug._invoker.invoke(lambda: tidy_("yes"), 20); after_t_ = json.load(open(bom_, encoding="utf-8"))
+            plug._invoker.invoke(lambda: plug._panel.close(), 10)
+        finally:
+            os.environ.clear(); os.environ.update(env0_)
+        check("the panel's button when already connected but an old entry's bridge is gone: it asks to remove that entry (naming it and its path); No keeps it, Yes removes only it",
+              asked_t_ and asked_t_[0].headline == "Remove old Moth Priest entries from the Claude app?" and any(gone_ in v_ for _, v_ in asked_t_[0].rows)
+              and "moth-priest" in kept_t_["mcpServers"] and "Nothing was changed" in tidy_no_
+              and list(after_t_["mcpServers"]) == ["mo2"] and "quit the Claude app" in tidy_yes_)
         # -- the release zip (tools/build_release.py) --
         import hashlib as rh_, importlib.util as iu_, subprocess as sp_, zipfile as zf_
         repo_ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

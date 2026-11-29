@@ -181,11 +181,23 @@ class Panel(QDialog):
         if plan.state == "broken":
             self.connect_state.setText(f"Nothing was changed: {plan.problem}. The file: {path}")
             return
-        rows = [("Settings file", path), ("Entry", f"\"{plan.name}\", which starts {self._bridge}"),
-                ("Backup", "a copy of the file as it is now, next to it" if plan.existed else "none needed: the file is new")]
-        question = Ask("Moth Priest – change the Claude app's settings?", "Add Moth Priest to the Claude app?",
-                       "Only the list of MCP servers in the Claude app's settings file is changed; everything else in it "
-                       "stays as it is.", rows, "Afterwards, quit the Claude app completely and start it again.")
+        old = [(f"Old entry \"{n}\"", f"starts {g}, which no longer exists") for n, g in plan.stale]
+        if plan.state == "tidy":
+            rows = [("Settings file", path), *old, ("Kept", f"\"{plan.name}\", which starts this MO2's Moth Priest"),
+                    ("Backup", "a copy of the file as it is now, next to it")]
+            question = Ask("Moth Priest – change the Claude app's settings?", "Remove old Moth Priest entries from the Claude app?",
+                           "The Claude app is already connected to this MO2, but it also tries to start a Moth Priest that "
+                           "is no longer there (a deleted or moved MO2) and shows an error for it. Only those old "
+                           "entries are removed; everything else in the file stays as it is.", rows,
+                           "Afterwards, quit the Claude app completely and start it again.")
+        else:
+            rows = [("Settings file", path), ("Entry", f"\"{plan.name}\", which starts {self._bridge}"), *old,
+                    ("Backup", "a copy of the file as it is now, next to it" if plan.existed else "none needed: the file is new")]
+            question = Ask("Moth Priest – change the Claude app's settings?", "Add Moth Priest to the Claude app?",
+                           "Only the list of MCP servers in the Claude app's settings file is changed"
+                           + (", and old Moth Priest entries whose MO2 is gone are removed" if old else "")
+                           + "; everything else in it stays as it is.", rows,
+                           "Afterwards, quit the Claude app completely and start it again.")
         if self._ask(question) not in ("yes", "again"):
             self.connect_state.setText("Nothing was changed.")
             return
@@ -195,8 +207,9 @@ class Panel(QDialog):
             self.connect_state.setText(f"Nothing was changed: the file could not be written ({type(e).__name__}).")
             return
         kept = f" The old settings are kept in {backup}." if backup else ""
+        what = "Moth Priest's tools then appear in it." if plan.state == "add" else "the error about the old entry is then gone."
         self.connect_state.setText(f"Done.{kept} Now quit the Claude app completely (also from the system tray) and start "
-                                   "it again: Moth Priest's tools then appear in it.")
+                                   f"it again: {what}")
 
     def _copy(self) -> None:
         clipboard = QGuiApplication.clipboard()
