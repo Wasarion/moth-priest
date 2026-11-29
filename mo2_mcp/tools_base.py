@@ -22,6 +22,7 @@ from PyQt6.QtCore import QSettings
 from PyQt6.QtWidgets import QMainWindow
 
 from . import installs, records, saves, vfs
+from .gamefolder import OFFICIAL
 from .mcp import Ask, ToolError
 from .procs import RunTracker
 
@@ -31,8 +32,6 @@ PLUGIN_NAME = "Moth Priest"  # plugin.py returns this as name(); settings are st
 BACKUP_FOLDER = "mo2mcp_backups"
 MAX_WAIT = 600  # seconds one wait_for_run or wait_for_download call may block
 REFRESH_WAIT = 120  # seconds to wait for MO2 to finish a refresh
-OFFICIAL = re.compile(r"^(skyrim|update|dawnguard|hearthfires|dragonborn)\.esm$|^cc.*\.es[ml]$|^_resourcepack\.esl$",
-                      re.IGNORECASE)
 
 
 def _decode_output(raw: bytes) -> str:

@@ -15,8 +15,8 @@ from typing import Any, Callable, Mapping
 
 import mobase
 
-from . import (animations, archives, assets, bsa, coverage, dds, hotkeys, interface, menus, nif, outputs, pex, records,
-               saves, scripts, swf, vfs)
+from . import (animations, archives, assets, bsa, coverage, dds, gamefolder, hotkeys, interface, menus, nif, outputs, pex,
+               records, saves, scripts, swf, vfs)
 from .cshaders import ini_version, parse_cs_log
 from .espm import read_plugin
 from .mcp import ToolError
@@ -1544,6 +1544,44 @@ class ChecksTools(ToolsBase):
                           "are skipped unless include_official). Look a record "
                           "up in xEdit by its FormID, or in game with DevBench. Reads files only.")
         return result
+
+    def check_game_folder(self, args: dict[str, Any]) -> Any:
+        remember = args.get("remember", True) is not False
+
+        def collect() -> tuple[str, str, str, str]:
+            game = self.org.managedGame()
+            return (game.gameDirectory().absolutePath(), game.dataDirectory().absolutePath(), game.gameVersion(),
+                    game.binaryName())
+
+        game_dir, data_dir, mo2_version, binary = self.invoke(collect, 60)
+        found = gamefolder.scan(game_dir, data_dir, mo2_version, binary)
+        state = found.pop("state")
+        before = gamefolder.load(game_dir)
+        attention = found["attention"]
+        if before is None:
+            since: dict[str, Any] = {"first_check": True}
+        else:
+            since = {"since": time.strftime("%Y-%m-%d %H:%M", time.localtime(before.get("when", 0)))}
+            since |= gamefolder.changes(before, state)
+            was, now = before.get("game_version", ""), state.get("game_version", "")
+            if was and now and was != now:
+                attention.insert(0, f"The game changed from {was} to {now} since the last check: SKSE and SKSE "
+                                    "plugins must fit the new version.")
+        if remember:
+            try:
+                gamefolder.save(game_dir, state)
+            except OSError as e:
+                log.warning(f"check_game_folder: could not remember this check: {e}")
+                remember = False
+        return {"game_folder": game_dir, "game_version": found["game_version"], "attention": attention,
+                "groups": found["groups"], "data_folder": {"path": data_dir, "outside_mo2": found["data_outside_mo2"]},
+                "changes_since": since, "remembered": remember,
+                "note": ("Reads only: nothing is moved, renamed or deleted. Owners are judged from file names and the "
+                         "version information inside program files, which any file can claim: a guide, not proof. "
+                         "Files in the game folder and the real Data folder are used in every profile, whatever MO2 "
+                         "shows. Creation Kit material in Data (Source, Scripts.zip, DialogueViews, ShaderCache) is "
+                         "listed for information. The check is remembered in the user's Moth Priest folder (a small "
+                         "file), so the next one shows what changed; remember=false only looks.")}
 
     def check_outputs(self, args: dict[str, Any]) -> Any:
         names = args.get("names")

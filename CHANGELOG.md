@@ -2,6 +2,7 @@
 
 ## 1.0.1
 
+- **New tool `check_game_folder`: control of the game's own folder.** MO2 never installs there, but SKSE, the Creation Kit, CKPE, ENB, ReShade and Engine Fixes part 2 do, and what lies there is used in every profile. The tool lists everything in the game folder that isn't the plain game, grouped by what it belongs to, with the version inside each program file (read in plain Python). It warns about unknown program files, DLLs Windows loads into the game by their name (dxgi.dll, d3d11.dll, winhttp.dll …) when nothing says what they are, .asi files, an SKSE built for another game version, and plugins, SKSE DLLs or loose scripts in the real Data folder. Creation Kit material there (Source, Scripts.zip, DialogueViews, ShaderCache) is listed for information. It remembers each check in a small file next to `kept.json` and shows what was added, removed or changed since, and a game update. Reads only. Asked for by the author: "Wrong files in root folder is a real danger."
 - **Connect cleans up old entries.** If the Claude app's settings still list a Moth Priest whose MO2 was deleted or moved, the app shows an error for it at every start. **Tools → Moth Priest → Connect → "Connect the Claude app for me"** now finds such entries (they start a `…\mo2_mcp\bridge.ps1` that no longer exists) and offers to remove them, also when this MO2 is already connected. It asks first, makes a backup, and never touches other servers or an entry whose bridge file still exists. Found on the author's PC after deleting a test MO2.
 
 ## 1.0.0

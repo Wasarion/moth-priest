@@ -1109,6 +1109,168 @@ def pure_tests():
     check("assets damaged record: run goes on, plugin reported", any(a.path == "meshes\\fine.nif" for a in asks_b)
           and errors == {"Bad.esp": 1})
 
+def peinfo_pure():
+    """Version information inside Windows program files (what Explorer shows under Details), read in plain Python."""
+    from mo2_mcp import peinfo as PI
+    from fixtures import make_versioned_pe, version_blob, version_node
+    d_ = tempfile.mkdtemp(); p_ = lambda n: os.path.join(d_, n)
+    ckpe_ = make_versioned_pe(p_("winhttp.dll"), file_version="0.6.233.0", strings={
+        "ProductName": "Creation Kit Platform Extended Project", "FileDescription": "CKPE loader", "CompanyName": "perchik71",
+        "ProductVersion": "0.6.233.0"})
+    v_ = PI.version_info(ckpe_)
+    check("peinfo: product name, description, company and both versions are read from the file",
+          v_.get("ProductName") == "Creation Kit Platform Extended Project" and v_.get("FileDescription") == "CKPE loader"
+          and v_.get("CompanyName") == "perchik71" and v_.get("ProductVersion") == "0.6.233.0"
+          and v_.get("fixed_file_version") == "0.6.233.0")
+    # A false start first: the name VS_VERSION_INFO in a string table, without the fixed part after it.
+    fake_ = struct.pack("<HHH", 100, 52, 0) + "VS_VERSION_INFO".encode("utf-16-le") + bytes(62)  # a header, no signature
+    two_ = make_versioned_pe(p_("two.dll"), prefix=fake_, file_version="1.7.104.0",
+                             tables={"041d04b0": {"ProductName": "Svenska"}, "040904b0": {"ProductName": "English"}})
+    v_ = PI.version_info(two_)
+    check("peinfo: a name without a real header after it is skipped; of several languages the English table is used",
+          v_.get("fixed_file_version") == "1.7.104.0" and v_.get("ProductName") == "English")
+    one_ = make_versioned_pe(p_("one.dll"), tables={"041d04b0": {"ProductName": "Svenska"}})
+    check("peinfo: without an English table the first one is used", PI.version_info(one_).get("ProductName") == "Svenska")
+    open(p_("text.dll"), "wb").write(b"not a program at all")
+    open(p_("empty.exe"), "wb").write(b"")
+    bare_ = make_versioned_pe(p_("bare.exe"), blob=b"")
+    check("peinfo: a file that isn't a program, an empty file and a program without version information give {}",
+          PI.version_info(p_("text.dll")) == {} and PI.version_info(p_("empty.exe")) == {} and PI.version_info(bare_) == {}
+          and PI.version_info(p_("missing.dll")) == {})
+    # Hostile version blocks: none may hang, recurse for ever or raise.
+    good_ = version_blob({"ProductName": "Fine"})
+    zero_ = bytearray(good_); zero_[40 + 52 + 0:40 + 52 + 2] = b"\0\0"  # StringFileInfo claims length 0
+    self_ = bytearray(good_); struct.pack_into("<H", self_, 40 + 52, 0xFFF0)  # a child longer than its parent
+    cut_ = good_[:len(good_) // 2]
+    strlen_ = version_blob(tables={"040904b0": {}})
+    bad_value_ = version_node("VS_VERSION_INFO", struct.pack("<13I", 0xFEEF04BD, 0x10000, 0x10002, 0x30004, 0x10002, 0x30004, 0, 0, 0, 0, 0, 0, 0),
+                              children=[version_node("StringFileInfo", text=True, children=[version_node("040904b0", children=[
+                                  version_node("ProductName", "No end".encode("utf-16-le"), text=True, value_length=500)])])])
+    t0_ = time.time()
+    res_ = [PI.version_info(make_versioned_pe(p_(f"h{i}.dll"), blob=bytes(b))) for i, b in enumerate((zero_, self_, cut_, strlen_, bad_value_))]
+    print("peinfo hostile:", res_)
+    check("peinfo: damaged version blocks (zero length, a child past its parent, cut off) still give the fixed version, quickly",
+          all(r.get("fixed_file_version") == "1.2.3.4" for r in res_[:2]) and isinstance(res_[2], dict)
+          and res_[3].get("fixed_file_version") == "1.2.3.4" and time.time() - t0_ < 2)
+    check("peinfo: a text value without its end mark stops at the end of its node", res_[4].get("ProductName") == "No end")
+    huge_ = make_versioned_pe(p_("huge.dll"), resource_size=0x7FFFFFFF, strings={"ProductName": "Big claim"})
+    import tracemalloc as tm_
+    tm_.start(); r_ = PI.version_info(huge_); peak_ = tm_.get_traced_memory()[1]; tm_.stop()
+    check("peinfo: a resource section that claims 2 GB is read only as far as the file goes",
+          r_.get("ProductName") == "Big claim" and peak_ < 20 * 1024 * 1024)
+    far_ = make_versioned_pe(p_("far.dll"), prefix=bytes(256), strings={"ProductName": "Far in"})
+    max0_ = PI.MAX_READ; PI.MAX_READ = 128
+    try:
+        capped_ = PI.version_info(far_)
+    finally:
+        PI.MAX_READ = max0_
+    check("peinfo: only the first MAX_READ bytes of the resource section are read",
+          capped_ == {} and PI.version_info(far_).get("ProductName") == "Far in")
+    check("peinfo: game versions compare the same with or without a trailing .0 or SKSE's underscores",
+          PI.short_version("1.7.104.0") == "1.7.104" and PI.short_version("1_7_104") == "1.7.104"
+          and PI.short_version("1.6.1170.0") == "1.6.1170" and PI.short_version("2.0.0.0") == "2.0" and PI.short_version("") == "")
+
+def gamefolder_pure():
+    """The game's own folder and the real Data folder: what is there besides the plain game, and what changed."""
+    from mo2_mcp import gamefolder as GF
+    from fixtures import make_versioned_pe
+    base_ = tempfile.mkdtemp(); g_ = os.path.join(base_, "Skyrim Special Edition"); d_ = os.path.join(g_, "Data")
+    def put_(rel, data=b"x"):
+        full_ = os.path.join(g_, *rel.split("/")); os.makedirs(os.path.dirname(full_), exist_ok=True)
+        open(full_, "wb").write(data); return full_
+    def pe_(rel, **kw):
+        full_ = os.path.join(g_, *rel.split("/")); os.makedirs(os.path.dirname(full_), exist_ok=True)
+        return make_versioned_pe(full_, **kw)
+    pe_("SkyrimSE.exe", file_version="1.7.104.0", strings={"ProductName": "Skyrim Special Edition"})
+    for n_ in ("SkyrimSELauncher.exe", "Bink2w64.DLL", "steam_api64.dll", "installscript.vdf", "Skyrim.ccc", "High.ini"):
+        put_(n_)
+    os.makedirs(os.path.join(g_, "Skyrim"))
+    put_("skse64_loader.exe"); put_("skse64_1_7_104.dll"); put_("skse64_1_6_1170.dll")
+    put_("CreationKit.exe"); put_("CreationKit.ini"); put_("flowchartx64.dll"); put_("Papyrus Compiler/PapyrusCompiler.exe")
+    pe_("winhttp.dll", file_version="0.6.233.0", strings={"ProductName": "Creation Kit Platform Extended Project"})
+    put_("ckpe_loader.exe")
+    pe_("d3d11.dll", file_version="0.5.0.3", strings={"ProductName": "ENBSeries"}); put_("enbseries.ini")
+    put_("dxgi.dll"); put_("mystery.dll"); put_("helper.asi"); put_("notes.txt"); os.makedirs(os.path.join(g_, "Weird"))
+    for n_ in ("Skyrim.esm", "Update.esm", "ccBGSSSE001-Fish.esm", "ccBGSSSE001-Fish.bsa", "Skyrim - Textures0.bsa",
+               "_ResourcePack.esl", "_ResourcePack.bsa", "MarketplaceTextures.bsa", "Video/BGS_Logo.bik"):
+        put_("Data/" + n_)
+    put_("Data/MyMod.esp"); put_("Data/SKSE/Plugins/Stray.dll"); put_("Data/Scripts/foo.pex")
+    put_("Data/Source/Scripts/a.psc", b"x" * 1000); put_("Data/Source/Scripts/b.psc", b"x" * 1000)
+    put_("Data/Scripts.zip"); put_("Data/DialogueViews/v.xml"); put_("Data/ShaderCache/s.bin")
+    r_ = GF.scan(g_, d_)
+    print("gamefolder:", json.dumps({k: v for k, v in r_.items() if k != "state"})[:1500])
+    names_ = lambda grp: sorted(x["name"] for x in r_["groups"].get(grp, []))
+    att_ = " | ".join(r_["attention"])
+    check("gamefolder: the game version is read from SkyrimSE.exe", r_["game_version"] == "1.7.104")
+    check("gamefolder: the plain game's own files, in any letter case, are grouped as the game",
+          {"SkyrimSE.exe", "SkyrimSELauncher.exe", "Bink2w64.DLL", "steam_api64.dll", "Skyrim.ccc", "High.ini", "Data", "Skyrim"} <= set(names_("Game")))
+    check("gamefolder: SKSE, the Creation Kit, CKPE (winhttp.dll by its product name) and ENB (d3d11.dll by its product name) are grouped",
+          names_("SKSE") == ["skse64_1_6_1170.dll", "skse64_1_7_104.dll", "skse64_loader.exe"]
+          and {"CreationKit.exe", "CreationKit.ini", "flowchartx64.dll", "Papyrus Compiler"} <= set(names_("Creation Kit"))
+          and names_("CKPE") == ["ckpe_loader.exe", "winhttp.dll"] and names_("ENB") == ["d3d11.dll", "enbseries.ini"])
+    by_ = {x["name"]: x for grp in r_["groups"].values() for x in grp}
+    check("gamefolder: program files show their version and product; DLLs the game loads by name say so",
+          by_["winhttp.dll"].get("version") == "0.6.233.0" and by_["SkyrimSE.exe"].get("version") == "1.7.104.0" and by_["winhttp.dll"].get("product") == "Creation Kit Platform Extended Project"
+          and "loaded" in by_["winhttp.dll"].get("note", "") and "loaded" in by_["d3d11.dll"].get("note", ""))
+    check("gamefolder: an SKSE build for another game version is noted as not used",
+          "1.6.1170" in by_["skse64_1_6_1170.dll"].get("note", "") and not any(a.startswith("SKSE") for a in r_["attention"]))
+    check("gamefolder: unknown DLLs, a loaded-by-name DLL nobody claims and .asi files need attention; an unknown text file or folder doesn't",
+          "dxgi.dll" in att_ and "mystery.dll" in att_ and "helper.asi" in att_ and "notes.txt" not in att_ and "Weird" not in att_
+          and {"dxgi.dll", "mystery.dll", "helper.asi", "notes.txt", "Weird"} <= set(names_("Unknown")))
+    out_ = {x["name"]: x for x in r_["data_outside_mo2"]}
+    check("gamefolder: the real Data folder lists what isn't the base game (official plugins, their archives, Creation Club, the intro video are left out)",
+          sorted(out_) == ["DialogueViews", "MyMod.esp", "SKSE", "Scripts", "Scripts.zip", "ShaderCache", "Source"])
+    check("gamefolder: Data folders show file count and size, and Creation Kit material is named as such",
+          out_["Source"]["files"] == 2 and out_["Source"]["size"] == 2000 and out_["Source"].get("likely") == "Creation Kit"
+          and out_["Scripts.zip"].get("likely") == "Creation Kit" and out_["DialogueViews"].get("likely") == "Creation Kit")
+    check("gamefolder: a plugin, an SKSE DLL and loose scripts in the real Data folder need attention; Creation Kit sources don't",
+          "MyMod.esp" in att_ and "Stray.dll" in att_ and "foo.pex" in att_ and "Source" not in att_ and "Scripts.zip" not in att_)
+    check("gamefolder: nothing in the folder is changed by looking", os.path.isfile(os.path.join(g_, "mystery.dll")) and sorted(os.listdir(d_))
+          == sorted(["Skyrim.esm", "Update.esm", "ccBGSSSE001-Fish.esm", "ccBGSSSE001-Fish.bsa", "Skyrim - Textures0.bsa", "_ResourcePack.esl",
+                     "_ResourcePack.bsa", "MarketplaceTextures.bsa", "Video", "MyMod.esp", "SKSE", "Scripts", "Source", "Scripts.zip",
+                     "DialogueViews", "ShaderCache"]))
+    check("gamefolder: MO2's game version differing from SkyrimSE.exe is said",
+          "1.6.1170" in " | ".join(GF.scan(g_, d_, mo2_version="1.6.1170.0")["attention"])
+          and not any("MO2 reports" in a for a in GF.scan(g_, d_, mo2_version="1.7.104.0")["attention"]))
+    # SKSE problems
+    os.remove(os.path.join(g_, "skse64_1_7_104.dll"))
+    a2_ = " | ".join(GF.scan(g_, d_)["attention"])
+    check("gamefolder: SKSE built only for another game version needs attention, naming both versions",
+          "SKSE" in a2_ and "1.6.1170" in a2_ and "1.7.104" in a2_)
+    put_("skse64_1_7_104.dll"); os.remove(os.path.join(g_, "skse64_loader.exe"))
+    check("gamefolder: SKSE's DLL without its loader needs attention", "skse64_loader.exe" in " | ".join(GF.scan(g_, d_)["attention"]))
+    put_("skse64_loader.exe")
+    # what changed since the last check
+    s1_ = GF.scan(g_, d_)["state"]
+    os.remove(os.path.join(g_, "notes.txt")); put_("newfile.dll")
+    pe_("winhttp.dll", file_version="0.7.0.0", strings={"ProductName": "Creation Kit Platform Extended Project"})
+    put_("Data/New.esp"); put_("Data/Source/Scripts/c.psc")
+    s2_ = GF.scan(g_, d_)["state"]
+    ch_ = GF.changes(s1_, s2_)
+    print("gamefolder changes:", ch_)
+    check("gamefolder: added, removed and changed files since the last check, in the game folder and the Data folder",
+          ch_["added"] == ["Data\\New.esp", "newfile.dll"] and ch_["removed"] == ["notes.txt"]
+          and {"name": "winhttp.dll", "was": "0.6.233.0", "now": "0.7.0.0"} in ch_["changed"]
+          and any(c["name"] == "Data\\Source" and "2 files" in c["was"] and "3 files" in c["now"] for c in ch_["changed"]))
+    check("gamefolder: no changes give empty lists", GF.changes(s2_, s2_) == {"added": [], "removed": [], "changed": []})
+    # where the last check is kept
+    GF.FILE = os.path.join(base_, "kept", "game-folder.json")
+    try:
+        check("gamefolder: no remembered check at first", GF.load(g_) is None)
+        GF.save(g_, s1_); GF.save(os.path.join(base_, "Other Game"), s2_)
+        check("gamefolder: the last check is remembered per game folder", GF.load(g_) == s1_ and GF.load(os.path.join(base_, "Other Game")) == s2_)
+        GF.save(g_, s2_)
+        check("gamefolder: a new check replaces only that game folder's", GF.load(g_) == s2_ and GF.load(os.path.join(base_, "Other Game")) == s2_)
+        open(GF.FILE, "w").write("{not json")
+        check("gamefolder: a damaged file counts as no remembered check", GF.load(g_) is None)
+        GF.save(g_, s1_)
+        check("gamefolder: saving over a damaged file works", GF.load(g_) == s1_)
+    finally:
+        GF.FILE = None
+    check("gamefolder: without LOCALAPPDATA the file would lie next to the plugin under a name git ignores",
+          GF.place({}).name == "game-folder.local.json" and "game-folder.local.json" in open(os.path.join(os.path.dirname(__file__), "..", ".gitignore")).read()
+          and str(GF.place({"LOCALAPPDATA": base_})) == os.path.join(base_, "Moth Priest", "game-folder.json"))
+
 def skseinfo_pure():
     """SKSE DLLs: which game versions they are built for."""
     from mo2_mcp import skseinfo as si
@@ -2261,6 +2423,8 @@ def client():
         pure_tests()
         activity_pure()
         skseinfo_pure()
+        peinfo_pure()
+        gamefolder_pure()
         modcompare_files_pure()
         modcompare_records_pure()
         modcompare_scripts_pure()
@@ -2485,7 +2649,7 @@ def client():
         check("nexus_files reaches a website: open world, not read-only", nxt_.get("openWorldHint") is True and nxt_.get("readOnlyHint") is False)
         lt_ = next((t_ for t_ in r["result"]["tools"] if t_["name"] == "lint_papyrus"), {}).get("annotations", {})
         check("lint_papyrus is read-only", lt_.get("readOnlyHint") is True)
-        check("tools/list has 63 tools", len(names)==63 and "vanilla_assets" in names and "lint_papyrus" in names and "decompile_papyrus" in names and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 64 tools", len(names)==64 and "check_game_folder" in names and "vanilla_assets" in names and "lint_papyrus" in names and "decompile_papyrus" in names and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -3599,6 +3763,41 @@ def client():
         os.utime(os.path.join(org.profilePath(), "modlist.txt"), (T0 - 10, T0 - 10))
         e,t = call("check_outputs", {"names":["Step - TexGen_Output"]}); r=json.loads(t)
         check("check_outputs: up to date", r["outputs"][0]["verdict"]=="up to date" and "changed_mods" not in r["outputs"][0])
+        # -- the game's own folder --
+        from mo2_mcp import gamefolder as GF_
+        from fixtures import make_versioned_pe as mvp_
+        GF_.FILE = os.path.join(tmp, "gf", "game-folder.json")
+        gd_ = os.path.join(tmp, "game"); dd_ = os.path.join(tmp, "gamedata")
+        os.makedirs(gd_, exist_ok=True); os.makedirs(dd_, exist_ok=True)
+        made_ = [mvp_(os.path.join(gd_, "SkyrimSE.exe"), file_version="1.6.1170.0")]
+        for n_ in ("skse64_loader.exe", "skse64_1_6_1170.dll", "mystery.dll"):
+            made_.append(os.path.join(gd_, n_)); open(made_[-1], "wb").write(b"x")
+        made_.append(os.path.join(dd_, "Stray.esp")); open(made_[-1], "wb").write(b"x")
+        try:
+            e,t = call("check_game_folder"); r=json.loads(t)
+            print("check_game_folder:", t[:600])
+            check("check_game_folder: the game folder, its version, groups, attention and the real Data folder",
+                  not e and os.path.samefile(r["game_folder"], gd_) and r["game_version"] == "1.6.1170"
+                  and any(x["name"] == "skse64_1_6_1170.dll" for x in r["groups"]["SKSE"])
+                  and any("mystery.dll" in a for a in r["attention"]) and any("Stray.esp" in a for a in r["attention"])
+                  and not any(a.startswith("SKSE") for a in r["attention"])
+                  and any(x["name"] == "Stray.esp" for x in r["data_folder"]["outside_mo2"]))
+            check("check_game_folder: the first check says so, and is remembered",
+                  r["changes_since"] == {"first_check": True} and GF_.load(gd_) is not None and "reads only" in r["note"].lower())
+            made_.append(os.path.join(gd_, "dxgi.dll")); open(made_[-1], "wb").write(b"x")
+            r = json.loads(call("check_game_folder", {"remember": False})[1])
+            check("check_game_folder: what was added since the last check; remember=false keeps the old check",
+                  r["changes_since"]["added"] == ["dxgi.dll"] and "since" in r["changes_since"]
+                  and json.loads(call("check_game_folder")[1])["changes_since"]["added"] == ["dxgi.dll"])
+            mvp_(os.path.join(gd_, "SkyrimSE.exe"), file_version="1.6.1179.0")
+            r = json.loads(call("check_game_folder")[1])
+            check("check_game_folder: a game update since the last check needs attention, and so does SKSE no longer fitting",
+                  any("1.6.1170" in a and "1.6.1179" in a and "since the last check" in a for a in r["attention"])
+                  and any(a.startswith("SKSE") for a in r["attention"]))
+        finally:
+            for f_ in made_:
+                if os.path.exists(f_): os.remove(f_)
+            GF_.FILE = None
         # -- Community Shaders --
         e,t = call("check_community_shaders"); r=json.loads(t)
         check("CS check without CS installed", not e and r["core"]["mod"] is None and r["features"]==[]
@@ -5617,7 +5816,7 @@ def client():
             for n_ in hk_mods_:
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             if os.path.exists(custom_): os.remove(custom_)
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==63)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==64)
         # -- the token's new home, the panel, the entry in MO2's Tools menu --
         from mo2_mcp import keep as K_, panelui as PU_
         K_.put("lol_token", "")

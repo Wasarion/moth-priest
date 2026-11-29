@@ -325,6 +325,13 @@ class Mo2Tools(LookTools, FilesTools, BackupTools, ChecksTools, LogsTools, Chang
                  "start of a name> shows what changed since: mods and plugins switched on or off, added, removed or moved, "
                  "and INI lines. Reads only.",
                  {"compare": s}, self.backups, main_thread=False),
+            Tool("check_game_folder", "What lies in the game's own folder and its real Data folder besides the plain game, "
+                 "where MO2 doesn't look: files grouped by owner (SKSE, Creation Kit, CKPE, ENB, ReShade, Engine Fixes "
+                 "part 2, unknown) with their versions; attention for unknown program files, DLLs Windows loads into "
+                 "the game by name, .asi files, an SKSE that doesn't fit the game version, and plugins, SKSE DLLs or "
+                 "loose scripts in the real Data folder; and what was added, removed or changed since the last check. "
+                 "Reads only; remembers the check in a small file (remember=false only looks).",
+                 {"remember": b}, self.check_game_folder, main_thread=False, timeout=300),
             Tool("check_outputs", "Is generated output out of date? For each output mod (name contains 'Output', or the "
                  "names given) made by Pandora, PGPatcher, xLODGen, TexGen or DynDOLOD: when it was made, enabled mods "
                  "with relevant files newer than it, whether the profile's lists were saved since, missing masters of "
