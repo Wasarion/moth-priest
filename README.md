@@ -311,6 +311,8 @@ pyright                                   # type check against the official moba
 QT_QPA_PLATFORM=offscreen python tests/test_e2e.py   # end-to-end test against a fake MO2
 ```
 
+Version numbers follow [semantic versioning](https://semver.org), MAJOR.MINOR.PATCH: PATCH for bug fixes only (1.1.**1**), MINOR for new features that break nothing (1.**2**.0), MAJOR when something stops working the way it did, such as a removed tool or setting (**2**.0.0). The version is `VERSION` in `mo2_mcp/plugin.py`; each release has its section in `CHANGELOG.md`, and its tag is `v` + the version.
+
 Where the code is: `mo2_mcp/plugin.py` is the plugin MO2 loads, `mcp.py` the small server the AI talks to, and `tools.py` the list of all tools. The tools themselves are in `tools_*.py`, one file per group in the table above (`tools_checks.py`, `tools_install.py`, ...), with what they share in `tools_base.py`. The other files each read one kind of thing (`bsa.py` archives, `saves.py` saves, `records.py` plugin records, ...).
 
 The test starts the real plugin and HTTP server against a fake organizer (`tests/mobase.py` is a tiny runtime stand-in for `mobase`) and exercises every tool over HTTP.
