@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import time
+from dataclasses import dataclass
 from typing import Any
 
 import mobase
@@ -26,6 +27,19 @@ def _mod_version(mod: Any) -> str:
     except Exception:  # noqa: BLE001 — a mod without a readable version simply has none
         return ""
     return "" if text in ("", "0", "0.0", "0.0.0") else str(text)
+
+
+@dataclass
+class ReportRun:
+    """One report: the facts, the last report it is compared with, and its text (with the Full part once run)."""
+    facts: Facts
+    previous: dict[str, Any] | None
+    profile_dir: str
+    remember: bool
+    report: Report | None = None
+    text: str = ""
+    full: list[str] | None = None
+    saved: str = ""
 
 
 class ReportTools(LookTools, BackupTools, LogsTools):
@@ -133,23 +147,47 @@ class ReportTools(LookTools, BackupTools, LogsTools):
                       crash_logs=crashes, last_backup=max(stamps) if stamps else None)
         return facts, profile_dir
 
-    def quick_report(self, remember: bool = True) -> tuple[Report, str, str]:
-        """The quick report: (report, its text, where it was saved or "")."""
+    def quick_report(self, remember: bool = True) -> ReportRun:
+        """The quick report, saved in the profile folder unless remember is false or read_only is on."""
         remember = remember and not self._on("read_only", False)
         facts, profile_dir = self._report_facts(remember)
-        report = mothreport.build(facts, mothreport.load(profile_dir))
-        text = mothreport.render(report)
-        saved = ""
-        if remember:
+        run = ReportRun(facts, mothreport.load(profile_dir), profile_dir, remember)
+        run.report = mothreport.build(facts, run.previous)
+        run.text = mothreport.render(run.report)
+        self._keep(run)
+        return run
+
+    def add_full(self, run: ReportRun) -> ReportRun:
+        """Run the slow checks and add The Full Moth Report to this report (compared with the same last report)."""
+        results: dict[str, Any] = {}
+        for name in mothreport.FULL_CHECKS:
             try:
-                saved = mothreport.save(profile_dir, mothreport.state(facts), text)
-            except OSError as e:
-                log.warning(f"moth_report: could not save the report: {e}")
-        return report, text, saved
+                results[name] = getattr(self, name)({})
+            except Exception as e:  # noqa: BLE001 — one check failing must not stop the report
+                log.warning(f"moth_report: {name} failed: {e}")
+                results[name] = e
+        items, lines = mothreport.full_lines(results)
+        run.report = mothreport.build(run.facts, run.previous, extra=items)
+        run.full = lines
+        run.text = mothreport.render(run.report, full=lines)
+        self._keep(run)
+        return run
+
+    def _keep(self, run: ReportRun) -> None:
+        if not run.remember:
+            return
+        try:
+            run.saved = mothreport.save(run.profile_dir, mothreport.state(run.facts), run.text)
+        except OSError as e:
+            log.warning(f"moth_report: could not save the report: {e}")
 
     def moth_report(self, args: dict[str, Any]) -> Any:
-        report, text, saved = self.quick_report(args.get("remember", True) is not False)
-        result: dict[str, Any] = {"verdict": report.verdict, "first_report": report.changes is None, "text": text}
-        if saved:
-            result["saved"] = saved
+        run = self.quick_report(args.get("remember", True) is not False)
+        if args.get("full"):
+            run = self.add_full(run)
+        assert run.report is not None
+        result: dict[str, Any] = {"verdict": run.report.verdict, "first_report": run.report.changes is None,
+                                  "full": run.full is not None, "text": run.text}
+        if run.saved:
+            result["saved"] = run.saved
         return result

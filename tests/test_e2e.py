@@ -1330,6 +1330,23 @@ def mothreport_pure():
     check("mothreport: the state and the text are kept in the profile folder",
           MR.load(d_) == json.loads(json.dumps(st0_)) and path_ == os.path.join(d_, "Moth Report.txt")
           and open(path_, encoding="utf-8").read() == text0_)
+    res_ = {"check_outputs": {"outputs": [{"mod": "Pandora_Output", "verdict": "out of date: rerun Pandora"}, {"mod": "DynDOLOD Output", "verdict": "up to date"}]},
+            "missing_assets": {"missing": 3, "vanilla_missing": 10, "nif_textures": {"missing": 2}},
+            "check_scripts": {"properties": {"undeclared": 4, "missing_scripts": 1}, "overrides": {"overridden": 2}, "log": {"found": True, "errors": 7}},
+            "check_archives": {"summary": {"archives": 40, "problems": 0}},
+            "check_animations": {"files": 900, "problems": {"le": 1, "xml": 0}},
+            "check_interface": {"problems": {"as3": 0, "lost_skyui": 0}},
+            "check_facegen": {"npcs": 300, "head_mismatch": 2, "old_look": 5},
+            "check_textures": RuntimeError("archive locked")}
+    fi_, fl_ = MR.full_lines(res_)
+    print("mothreport full:", fl_, [i.text for i in fi_])
+    check("mothreport: The Full Moth Report has one line per check, in a fixed order, and a check that failed says so",
+          len(fl_) == 8 and fl_[0].startswith("Outputs: 1 of 2 out of date") and fl_[-1] == "Textures: could not run: archive locked"
+          and fl_[3] == "Archives: 40 checked, none with problems" and "Missing meshes and textures: 5" in fl_[1])
+    check("mothreport: out-of-date outputs, missing files and scripts, Oldrim animations and dark faces need you",
+          {i.level for i in fi_} == {"amber"} and any("Pandora_Output" in i.text and "rerun Pandora" in i.text for i in fi_)
+          and any("1 script" in i.text for i in fi_) and any("Oldrim" in i.text for i in fi_) and any("dark face" in i.text for i in fi_)
+          and not any("Archives" in i.text or "Interface" in i.text for i in fi_))
     open(os.path.join(d_, MR.STATE_FILE), "w").write("[1, 2")
     check("mothreport: a damaged state file counts as no previous report", MR.load(d_) is None and MR.load(os.path.join(d_, "none")) is None)
 
@@ -3897,6 +3914,11 @@ def client():
             org.read_only = False
             r = json.loads(call("moth_report")[1])
             r2 = json.loads(call("moth_report")[1])
+            r3 = json.loads(call("moth_report", {"full": True, "remember": False})[1])
+            print(r3["text"])
+            check("moth_report: full=true adds The Full Moth Report, one line per check, and keeps the changes since the last saved report",
+                  "\nThe Full Moth Report\n" in r3["text"] and r3["text"].count("\n  • ") >= 9 and "Shall the moths" not in r3["text"]
+                  and "Nothing has changed." in r3["text"] and r3["full"] is True)
             check("moth_report: after a saved report, the next one says nothing has changed",
                   "1 mod switched off: Address Library" in r["text"] and "Nothing has changed." in r2["text"] and r2["first_report"] is False)
         finally:

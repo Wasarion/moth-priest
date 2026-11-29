@@ -331,9 +331,11 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  "SKSE plugins or SKSE that don't fit the game, a program from MO2 still running, game-folder "
                  "warnings, MO2's notifications, files in Overwrite, new crash logs), what changed since the last "
                  "report of this profile (mods, plugins, load order, game version, game folder), and the build in one "
-                 "line. Quick (seconds). Show the user the text as it is. Reads only; keeps the report in the profile "
-                 "folder (remember=false only looks).",
-                 {"remember": b}, self.moth_report, main_thread=False, timeout=180),
+                 "line. Quick (seconds). full=true adds The Full Moth Report: outputs, missing meshes and textures, "
+                 "scripts, archives, animations, interface, FaceGen and textures (minutes; ask the user first). Show "
+                 "the user the text as it is. Reads only; keeps the report in the profile folder (remember=false only "
+                 "looks).",
+                 {"remember": b, "full": b}, self.moth_report, main_thread=False, timeout=1800),
             Tool("check_game_folder", "What lies in the game's own folder and its real Data folder besides the plain game, "
                  "where MO2 doesn't look: files grouped by owner (SKSE, Creation Kit, CKPE, ENB, ReShade, Engine Fixes "
                  "part 2, unknown) with their versions; attention for unknown program files, DLLs Windows loads into "
