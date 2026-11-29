@@ -742,3 +742,57 @@ def make_papyrus_data(definitions, instances, refs=1, arrays=((1, "Form", 2), (1
             else:
                 body += struct.pack("<I", 0)
     return struct.pack("<H", 6) + struct.pack("<I", len(strings)) + b"".join(ws(x) for x in strings) + body + bytes(16)
+
+
+def version_node(key, value=b"", text=False, children=(), value_length=None):
+    """One node of a Windows version resource: wLength, wValueLength, wType, the key, the value, then the children,
+    each part padded to 4 bytes from the node's start."""
+    def pad(b):
+        return b + bytes(-len(b) % 4)
+    body = pad(bytearray(6) + key.encode("utf-16-le") + b"\0\0")
+    body = pad(body + value)
+    for child in children:
+        body = pad(body + child)
+    if value_length is None:
+        value_length = len(value) // 2 if text else len(value)
+    struct.pack_into("<HHH", body, 0, len(body), value_length, 1 if text else 0)
+    return bytes(body)
+
+
+def version_blob(strings=None, file_version="1.2.3.4", product_version=None, tables=None):
+    """VS_VERSION_INFO with a fixed part (signature 0xFEEF04BD) and one StringTable per entry of tables
+    (language code -> strings); strings alone goes into table 040904b0."""
+    def ms_ls(v):
+        a, b, c, d = (int(x) for x in v.split("."))
+        return (a << 16) | b, (c << 16) | d
+    fixed = struct.pack("<13I", 0xFEEF04BD, 0x10000, *ms_ls(file_version), *ms_ls(product_version or file_version),
+                        0x3F, 0, 0x40004, 2, 0, 0, 0)
+    tables = tables if tables is not None else {"040904b0": strings or {}}
+    string_tables = [version_node(lang, children=[version_node(k, (v + "\0").encode("utf-16-le"), text=True)
+                                                  for k, v in kv.items()]) for lang, kv in tables.items()]
+    sfi = version_node("StringFileInfo", text=True, children=string_tables)
+    var = version_node("VarFileInfo", text=True, children=[version_node("Translation", struct.pack("<HH", 0x409, 1200))])
+    return version_node("VS_VERSION_INFO", fixed, children=[sfi, var])
+
+
+def make_versioned_pe(path, blob=None, prefix=b"", resource_size=None, **kw):
+    """A minimal PE32+ file whose .rsrc section (resource directory, data directory 2) holds `prefix` and then the
+    version blob (version_blob(**kw) by default). No real resource tree: readers look for VS_VERSION_INFO in .rsrc."""
+    blob = version_blob(**kw) if blob is None else blob
+    prefix = prefix + bytes(-len(prefix) % 4)
+    sec = prefix + blob + bytes(16)
+    section_rva, raw_ptr = 0x1000, 0x200
+    head = bytearray(raw_ptr)
+    head[0:2] = b"MZ"; struct.pack_into("<I", head, 0x3C, 0x40)
+    head[0x40:0x44] = b"PE\0\0"
+    struct.pack_into("<HHIIIHH", head, 0x44, 0x8664, 1, 0, 0, 0, 240, 0x2022)
+    opt = 0x58
+    struct.pack_into("<H", head, opt, 0x20B)
+    struct.pack_into("<I", head, opt + 108, 16)
+    struct.pack_into("<II", head, opt + 112 + 16, section_rva, resource_size if resource_size is not None else len(sec))
+    shdr = opt + 240
+    head[shdr:shdr + 8] = b".rsrc\0\0\0"
+    struct.pack_into("<IIII", head, shdr + 8, len(sec), section_rva, len(sec), raw_ptr)
+    with open(path, "wb") as f:
+        f.write(bytes(head) + sec)
+    return path
