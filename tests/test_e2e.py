@@ -1271,6 +1271,68 @@ def gamefolder_pure():
           GF.place({}).name == "game-folder.local.json" and "game-folder.local.json" in open(os.path.join(os.path.dirname(__file__), "..", ".gitignore")).read()
           and str(GF.place({"LOCALAPPDATA": base_})) == os.path.join(base_, "Moth Priest", "game-folder.json"))
 
+def mothreport_pure():
+    """The Moth Report: facts and the last report's state become a verdict, what needs you, what changed, and text."""
+    from mo2_mcp import mothreport as MR
+    d_ = tempfile.mkdtemp()
+    t0_ = time.mktime((2026, 11, 28, 21, 10, 0, 0, 0, -1)); t1_ = t0_ + 12 * 3600
+    def facts_(when, mods, plugins, items=(), **kw):
+        return MR.Facts(profile="Step Guide 3.0", when=when, mods=[{"name": n, "enabled": e, "version": v} for n, e, v in mods],
+                        plugins=[{"name": n, "enabled": e} for n, e in plugins], items=list(items), **kw)
+    mods0_ = [("SKSE", True, "2.3.1"), ("USSEP", True, "4.3.9"), ("Old Mod", True, ""), ("Spare", False, "")]
+    plugins0_ = [("Skyrim.esm", True), ("Unofficial Skyrim Special Edition Patch.esp", True), ("Old.esp", True), ("A.esp", True), ("B.esp", True)]
+    f0_ = facts_(t0_, mods0_, plugins0_, game_version="1.7.104", skse_version="2.3.1",
+                 crash_logs=[("crash-2026-11-01-10-00-00.log", t0_ - 86400 * 20)], last_backup=t0_ - 3600)
+    r0_ = MR.build(f0_, None)
+    text0_ = MR.render(r0_)
+    print(text0_)
+    check("mothreport: nothing found is green, the first report says so and raises no alarm for old crash logs",
+          r0_.verdict == "green" and r0_.changes is None and r0_.items == []
+          and "🟢 Your game is safe to play." in text0_ and "This is the first report. Next time I'll tell you what changed." in text0_)
+    check("mothreport: the text has its title, the build line and the offer of the Full report",
+          text0_.startswith("THE MOTH REPORT — Step Guide 3.0 — 2026-11-28 21:10") and "3 of 4 mods on" in text0_
+          and "5 plugins on" in text0_ and "game 1.7.104" in text0_ and "SKSE 2.3.1" in text0_ and "last backup 2026-11-28 20:10" in text0_
+          and "The Full Moth Report" in text0_ and "Nothing. The moths found no trouble." in text0_)
+    amber_ = MR.build(facts_(t1_, mods0_, plugins0_, [MR.Item("amber", "12 files wait in Overwrite.")]), None)
+    red_ = MR.build(facts_(t1_, mods0_, plugins0_, [MR.Item("amber", "a"), MR.Item("red", "Old.esp needs Gone.esm, which is not on.")]), None)
+    check("mothreport: the worst finding decides the verdict, and red findings come first",
+          amber_.verdict == "amber" and "🟡 Play, but read this first." in MR.render(amber_)
+          and red_.verdict == "red" and red_.items[0].level == "red" and "🔴 Don't play yet." in MR.render(red_)
+          and "🔴 Old.esp needs Gone.esm, which is not on." in MR.render(red_))
+    st0_ = MR.state(f0_)
+    mods1_ = [("SKSE", True, "2.3.1"), ("USSEP", True, "4.3.10"), ("Spare", True, ""), ("New One", True, "1.0"), ("New Two", False, "")]
+    plugins1_ = [("Skyrim.esm", True), ("Unofficial Skyrim Special Edition Patch.esp", True), ("B.esp", True), ("A.esp", False), ("New.esp", True)]
+    f1_ = facts_(t1_, mods1_, plugins1_, game_version="1.7.105", skse_version="2.3.1",
+                 crash_logs=[("crash-2026-11-29-08-00-00.log", t1_ - 600), ("crash-2026-11-01-10-00-00.log", t0_ - 86400 * 20)],
+                 game_folder_changes={"since": "2026-11-28 21:10", "added": ["dxgi.dll"], "removed": [], "changed": [{"name": "winhttp.dll", "was": "0.6.233.0", "now": "0.7.0.0"}]})
+    r1_ = MR.build(f1_, st0_)
+    ch_ = " | ".join(r1_.changes or [])
+    print("mothreport changes:", ch_)
+    check("mothreport: mods added, removed, switched on and updated since the last report",
+          "2 mods added: New One, New Two" in ch_ and "1 mod removed: Old Mod" in ch_ and "1 mod switched on: Spare" in ch_
+          and "1 mod updated: USSEP 4.3.9 → 4.3.10" in ch_)
+    check("mothreport: plugins switched on/off, added, removed and moved; the game version and the game folder",
+          "1 plugin switched off: A.esp" in ch_ and "1 plugin added: New.esp" in ch_ and "1 plugin removed: Old.esp" in ch_
+          and "Load order: 1 plugin moved" in ch_ and "Game updated: 1.7.104 → 1.7.105" in ch_
+          and "Game folder: added dxgi.dll; changed winhttp.dll 0.6.233.0 → 0.7.0.0" in ch_)
+    check("mothreport: only a crash log newer than the last report needs you",
+          [i.text for i in r1_.items if "crash" in i.text.lower()] == ["A new crash log since the last report: crash-2026-11-29-08-00-00.log. "
+                                                                       "Ask for read_crash_log, or open it in Documents\\My Games\\Skyrim Special Edition\\SKSE."]
+          and r1_.verdict == "amber" and "What has changed since your last report (2026-11-28 21:10)" in MR.render(r1_))
+    many_ = MR.build(facts_(t1_, [(f"M{i:02}", True, "") for i in range(12)], []), {"when": t0_, "mods": [], "plugins": []})
+    check("mothreport: long lists are cut to five names and a count", "12 mods added: M00, M01, M02, M03, M04 and 7 more" in " | ".join(many_.changes or []))
+    same_ = MR.build(f0_, st0_)
+    check("mothreport: no changes say so", same_.changes == ["Nothing has changed."])
+    full_ = MR.render(r0_, full=["Outputs: all up to date.", "Missing files: none."])
+    check("mothreport: the Full report is its own section and replaces the offer",
+          "The Full Moth Report\n  • Outputs: all up to date.\n  • Missing files: none." in full_ and "Shall the moths look deeper" not in full_)
+    path_ = MR.save(d_, st0_, text0_)
+    check("mothreport: the state and the text are kept in the profile folder",
+          MR.load(d_) == json.loads(json.dumps(st0_)) and path_ == os.path.join(d_, "Moth Report.txt")
+          and open(path_, encoding="utf-8").read() == text0_)
+    open(os.path.join(d_, MR.STATE_FILE), "w").write("[1, 2")
+    check("mothreport: a damaged state file counts as no previous report", MR.load(d_) is None and MR.load(os.path.join(d_, "none")) is None)
+
 def skseinfo_pure():
     """SKSE DLLs: which game versions they are built for."""
     from mo2_mcp import skseinfo as si
@@ -2425,6 +2487,7 @@ def client():
         skseinfo_pure()
         peinfo_pure()
         gamefolder_pure()
+        mothreport_pure()
         modcompare_files_pure()
         modcompare_records_pure()
         modcompare_scripts_pure()
