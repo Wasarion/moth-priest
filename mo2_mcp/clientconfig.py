@@ -15,7 +15,7 @@ import ntpath
 import os
 import shutil
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 FILE = "claude_desktop_config.json"
 NAME = "moth-priest"
@@ -47,18 +47,32 @@ def find(env: dict[str, str] | os._Environ[str] | None = None) -> str | None:
 @dataclass
 class Plan:
     """What would be done to the file. state: "add" (text is the whole new file), "already" (name is the entry
-    that starts this bridge) or "broken" (problem says why nothing can be done)."""
+    that starts this bridge), "tidy" (already connected as name, and text is the file without the old entries in
+    stale) or "broken" (problem says why nothing can be done). stale: (name, bridge path) of entries that start a
+    Moth Priest bridge which no longer exists, e.g. from a deleted or moved MO2; "add" removes them as well."""
     path: str
     state: str
     name: str = ""
     text: str = ""
     problem: str = ""
     existed: bool = False
+    stale: list[tuple[str, str]] = field(default_factory=list)
 
 
 def _same(a: object, b: str) -> bool:
     """The same Windows path (letter case and doubled separators aside)."""
     return isinstance(a, str) and ntpath.normpath(a).lower() == ntpath.normpath(b).lower()
+
+
+def _gone_bridge(server: object, bridge: str) -> str:
+    """The path of a Moth Priest bridge (...\\mo2_mcp\\bridge.ps1) this entry starts, if that file is gone and it is
+    not this MO2's own bridge; otherwise ""."""
+    args = server.get("args") if isinstance(server, dict) else None
+    for a in args if isinstance(args, list) else []:
+        if (isinstance(a, str) and ntpath.basename(a).lower() == "bridge.ps1"
+                and ntpath.basename(ntpath.dirname(a)).lower() == "mo2_mcp" and not _same(a, bridge) and not os.path.isfile(a)):
+            return a
+    return ""
 
 
 def plan(path: str, bridge: str) -> Plan:
@@ -84,17 +98,24 @@ def plan(path: str, bridge: str) -> Plan:
     servers = data.get("mcpServers", {})
     if not isinstance(servers, dict):
         return Plan(path, "broken", existed=existed, problem="its list of MCP servers is not laid out the way the Claude app writes it")
+    stale = [(str(n), g) for n, s in servers.items() if (g := _gone_bridge(s, bridge))]
+    kept = {n: s for n, s in servers.items() if n not in {k for k, _ in stale}}
+    new = dict(data)
     for name, server in servers.items():
         args = server.get("args") if isinstance(server, dict) else None
         if isinstance(args, list) and any(_same(a, bridge) for a in args):
-            return Plan(path, "already", name=str(name), existed=existed)
+            if not stale:
+                return Plan(path, "already", name=str(name), existed=existed)
+            new["mcpServers"] = kept
+            return Plan(path, "tidy", name=str(name), text=json.dumps(new, indent=2, ensure_ascii=False) + "\n",
+                        existed=existed, stale=stale)
     name, n = NAME, 1
-    while name in servers:
+    while name in kept:
         n += 1
         name = f"{NAME}-{n}"
-    new = dict(data)
-    new["mcpServers"] = {**servers, name: entry(bridge)}
-    return Plan(path, "add", name=name, text=json.dumps(new, indent=2, ensure_ascii=False) + "\n", existed=existed)
+    new["mcpServers"] = {**kept, name: entry(bridge)}
+    return Plan(path, "add", name=name, text=json.dumps(new, indent=2, ensure_ascii=False) + "\n", existed=existed,
+                stale=stale)
 
 
 def backup_name(path: str) -> str:
@@ -102,10 +123,10 @@ def backup_name(path: str) -> str:
 
 
 def write(p: Plan) -> str:
-    """Carry out an "add" plan: a backup of the file as it is first, then the new file (written beside it and
+    """Carry out an "add" or "tidy" plan: a backup of the file as it is first, then the new file (written beside it and
     moved into place, so the app never reads half a file). Returns the backup's path, or "" for a new file.
     Raises OSError on any trouble; the file is then as it was."""
-    if p.state != "add":
+    if p.state not in ("add", "tidy"):
         raise ValueError("nothing to write")
     json.loads(p.text)  # never write something the app can't read
     backup = ""
