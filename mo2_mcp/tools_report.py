@@ -13,10 +13,10 @@ from typing import Any
 
 import mobase
 
-from . import espm, mothreport
+from . import espm, mothreport, saves
 from .mothreport import Facts, Item, Report
 from .tools_backups import BackupTools
-from .tools_base import BACKUP_FOLDER, _flag, log
+from .tools_base import BACKUP_FOLDER, _flag, _missing_save_plugins, _saves_newest_first, log
 from .tools_logs import LogsTools
 from .tools_look import LookTools
 
@@ -149,6 +149,7 @@ class ReportTools(LookTools, BackupTools, LogsTools):
         except OSError:
             stamps = []
 
+        newest_save = self._newest_save_facts()
         candidates: list[str] = []
         if mothreport.slots_of(plugins).full > espm.FULL_WARN:
             try:  # close to the limit: name the full plugins that could be light as they are
@@ -158,10 +159,37 @@ class ReportTools(LookTools, BackupTools, LogsTools):
                 log.warning(f"moth_report: could not look for light candidates: {e}")
 
         facts = Facts(profile=profile, when=time.time(), mods=mods, plugins=plugins, items=items,
-                      light_candidates=candidates,
+                      light_candidates=candidates, newest_save=newest_save,
                       game_version=game_version, skse_version=skse_version, game_folder_changes=folder_changes,
                       crash_logs=crashes, last_backup=max(stamps) if stamps else None)
         return facts, profile_dir
+
+    def _newest_save_facts(self) -> dict[str, Any]:
+        """The newest save of the active profile against the plugins that are on (only its plugin list is read)."""
+        def collect() -> tuple[str, dict[str, bool], list[tuple[str, str]]]:
+            pl, ml = self.org.pluginList(), self.org.modList()
+            off = []
+            for n in ml.allModsByProfilePriority():
+                mod = ml.getMod(n)
+                if mod is not None and not mod.isSeparator() and not _flag(ml.state(n), mobase.ModState.ACTIVE):
+                    off.append((n, mod.absolutePath()))
+            return self._save_folder(), {p: pl.state(p) == mobase.PluginState.ACTIVE for p in pl.pluginNames()}, off
+
+        folder, known, off_mods = self.invoke(collect, 60)
+        found = _saves_newest_first(folder)
+        if not found:
+            return {"none": True}
+        path = found[0]
+        name = os.path.basename(path)
+        try:
+            when = os.path.getmtime(path)
+            with open(path, "rb") as fh:
+                got = saves.read_plugins(fh)
+        except (OSError, saves.SaveError) as e:
+            return {"file": name, "error": str(e)}
+        h = got.header
+        return {"file": name, "when": when, "player": h.player, "level": h.level, "location": h.location,
+                "missing": _missing_save_plugins(got.plugins + got.light_plugins, known, off_mods)}
 
     def quick_report(self, remember: bool = True) -> ReportRun:
         """The quick report, saved in the profile folder unless remember is false or read_only is on."""

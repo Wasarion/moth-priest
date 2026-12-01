@@ -842,6 +842,22 @@ def pure_tests():
               and "Other" not in dict(sv_.sections)  # every byte accounted for by a known section
               and [(t, c) for t, c, _ in sv_.change_forms] == [("ACHR", 1), ("REFR", 2)]
               and sv.read_header(raw_) == sv_.header)
+    # -- the plugin list only (t28): reads the start of the file, not all of it --
+    import io as io_
+    class Counted_(io_.BytesIO):
+        def __init__(s, b): super().__init__(b); s.got = 0
+        def read(s, n=-1):
+            b = super().read(n); s.got += len(b); return b
+    for comp_, cname_ in ((0, "none"), (1, "zlib"), (2, "lz4")):
+        big_ = make_ess(["Skyrim.esm", "Update.esm", "Mod.esp"], ["Light.esp"], compression=comp_, player="Åsa", papyrus=3_000_000)
+        fh_ = Counted_(big_); spl_ = sv.read_plugins(fh_)
+        check(f"save plugin list {cname_}: header and both plugin lists, reading only the start of a 3 MB save",
+              spl_.plugins == ["Skyrim.esm", "Update.esm", "Mod.esp"] and spl_.light_plugins == ["Light.esp"]
+              and spl_.header.player == "Åsa" and (comp_ == 1 or len(big_) > 3_000_000) and fh_.got < 1_200_000)
+    check("save plugin list: not a save, a cut-off file and a damaged body are SaveErrors",
+          raises(sv.SaveError, sv.read_plugins, io_.BytesIO(b"hello world"))
+          and raises(sv.SaveError, sv.read_plugins, io_.BytesIO(make_ess(["Skyrim.esm"])[:60]))
+          and raises(sv.SaveError, sv.read_plugins, io_.BytesIO(make_ess(["Skyrim.esm"], compression=1, damage="zlib"))))
     raw_ = make_ess(["Skyrim.esm"])
     check("save refuses a truncated file", raises(sv.SaveError, sv.read, raw_[:len(raw_) - 40]))
     check("save refuses a wrong magic", raises(sv.SaveError, sv.read, b"NOT_A_SAVEGAME" + raw_[14:]))
@@ -1364,6 +1380,29 @@ def mothreport_pure():
           and not any("Archives" in i.text or "Interface" in i.text for i in fi_))
     open(os.path.join(d_, MR.STATE_FILE), "w").write("[1, 2")
     check("mothreport: a damaged state file counts as no previous report", MR.load(d_) is None and MR.load(os.path.join(d_, "none")) is None)
+    # -- the newest save (t28) --
+    def save_facts_(save):
+        return MR.Facts(profile="P", when=t0_, mods=[], plugins=[{"name": "Skyrim.esm", "enabled": True}], newest_save=save)
+    ok_save_ = {"file": "Save41_Whiterun.ess", "when": t0_, "player": "Lydia", "level": 12, "location": "Whiterun", "missing": []}
+    rs_ = MR.build(save_facts_(ok_save_), None)
+    check("newest save: a save that fits the load order is one line under The build, and needs nothing",
+          rs_.items == [] and "Newest save: Save41_Whiterun.ess (Lydia, level 12, Whiterun), 2026-11-28 21:10 — fits the load order"
+          in MR.render(rs_))
+    bad_save_ = dict(ok_save_, missing=[{"plugin": "Gone.esp", "status": "not installed"},
+                                        {"plugin": "Off.esp", "status": "disabled"},
+                                        {"plugin": "InMod.esp", "status": "mod disabled: Some Mod"}])
+    rb_ = MR.build(save_facts_(bad_save_), None)
+    check("newest save: plugins the save needs that aren't on make it red, each with why, and what to do",
+          rb_.verdict == "red" and len(rb_.items) == 1
+          and "Your newest save (Save41_Whiterun.ess) needs 3 plugins that aren't on: Gone.esp (not installed), "
+              "Off.esp (switched off), InMod.esp (its mod Some Mod is switched off)" in rb_.items[0].text
+          and "load an older save" in rb_.items[0].text and "new game" in rb_.items[0].text
+          and "— needs 3 plugins that aren't on" in MR.render(rb_))
+    check("newest save: no saves, an unreadable save, and not looked at",
+          "Newest save: none in this profile" in MR.render(MR.build(save_facts_({"none": True}), None))
+          and MR.build(save_facts_({"file": "Bad.ess", "error": "damaged save: x"}), None).items == []
+          and "Newest save: couldn't read Bad.ess (damaged save: x)" in MR.render(MR.build(save_facts_({"file": "Bad.ess", "error": "damaged save: x"}), None))
+          and "Newest save" not in MR.render(MR.build(save_facts_(None), None)))
     # -- plugin slots (t29) --
     from mo2_mcp import espm as ES_
     s_ = ES_.count_slots(["full", "full", "light", "medium", "full"])
@@ -5159,6 +5198,11 @@ def client():
         check("inspect_save: sections, change forms, co-save and recent saves",
               r["sections"][0]["name"] == "Papyrus" and r["change_forms"]["by_type"][0]["type"] == "ACHR"
               and r["skse_cosave_bytes"] == 123 and [x["file"] for x in r["recent"]] == ["Save2_Newer.ess", "Save1_Older.ess"])
+        e,t = call("moth_report", {"remember": False}); r = json.loads(t) if not e else {}
+        check("moth_report: the newest save needs plugins that aren't on: red, each named with why (as inspect_save)",
+              not e and r["verdict"] == "red" and "Your newest save (Save2_Newer.ess) needs 3 plugins that aren't on: Gone.esp (not installed), "
+              "Dependent.esp (switched off), OffPlugin.esp (its mod Switched Off Mod is switched off)" in r["text"]
+              and "Newest save: Save2_Newer.ess (Tester, level 3, Riverwood)" in r["text"])
         e,t = call("inspect_save", {"save": "older"}); r = json.loads(t) if not e else {}
         check("inspect_save picks a save by part of its name", not e and r["save"]["player"] == "Old" and "skse_cosave_bytes" not in r)
         open(old_s, "wb").write(_ess(["Skyrim.esm"])[:200])

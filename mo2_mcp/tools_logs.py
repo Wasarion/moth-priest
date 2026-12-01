@@ -19,7 +19,7 @@ from PyQt6.QtCore import QSettings
 
 from . import crashlog, crashpatterns, dumps, outputs, saves, toollogs, vfs
 from .mcp import ToolError
-from .tools_base import ToolsBase, _flag, _saves_newest_first, _unreadable_archives
+from .tools_base import ToolsBase, _flag, _missing_save_plugins, _saves_newest_first, _unreadable_archives
 
 DUMP_LOG_WINDOW = 300  # seconds: a Crash Logger log this close to a dump's time counts as written for the same crash
 
@@ -77,26 +77,8 @@ class LogsTools(ToolsBase):
             raise ToolError(f"{os.path.basename(path)}: {e}. Other saves: {others or 'none'}") from e
         h = save.header
         active = {p.lower(): p for p, on in known.items() if on}
-        lower_known = {p.lower() for p in known}
         in_save = save.plugins + save.light_plugins
-        in_off_mod: dict[str, str] = {}
-        for mod_name, mod_dir in off_mods:
-            try:
-                for entry in os.listdir(mod_dir):
-                    if entry.lower().endswith((".esp", ".esm", ".esl")):
-                        in_off_mod.setdefault(entry.lower(), mod_name)
-            except OSError:
-                continue
-
-        def status(p: str) -> str:
-            if p.lower() in lower_known:
-                return "disabled"
-            if p.lower() in in_off_mod:
-                return f"mod disabled: {in_off_mod[p.lower()]}"
-            return "not installed"
-
-        missing = [{"plugin": p, "status": status(p)} for p in in_save if p.lower() not in active]
-        missing.sort(key=lambda m: m["status"] != "not installed")
+        missing = _missing_save_plugins(in_save, known, off_mods)
         save_set = {p.lower() for p in in_save}
         out: dict[str, Any] = {
             "file": path, "file_size": len(data),

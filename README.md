@@ -86,11 +86,12 @@ What has changed since your last report (2026-11-28 21:10)
 
 The build
   396 of 412 mods on · 512 plugins on (231 of 254 full slots, 281 of 4096 light) · game 1.7.104 · SKSE 2.3.1 · last backup 2026-11-29 08:12
+  Newest save: Save41_Whiterun.ess (Lydia, level 12, Whiterun), 2026-11-29 08:05 — fits the load order
 
 Shall the moths look deeper? Ask for The Full Moth Report (it takes a few minutes).
 ```
 
-- **The verdict:** 🔴 *Don't play yet* for a plugin whose master is off or missing, more plugins on than the game can load (254 full, 4096 light), an SKSE plugin or SKSE itself that doesn't fit the game, or a program from MO2 still running. 🟡 *Play, but read this first* when the plugin slots are nearly full (past 240 full or 4000 light; it then names full plugins that could be flagged light as they are, which only you decide, in xEdit), for warnings in the game folder, MO2's own notifications, files left in Overwrite or a crash log newer than the last report. 🟢 otherwise.
+- **The verdict:** 🔴 *Don't play yet* for a plugin whose master is off or missing, more plugins on than the game can load (254 full, 4096 light), a newest save that needs plugins that aren't on (Continue would load it without them), an SKSE plugin or SKSE itself that doesn't fit the game, or a program from MO2 still running. 🟡 *Play, but read this first* when the plugin slots are nearly full (past 240 full or 4000 light; it then names full plugins that could be flagged light as they are, which only you decide, in xEdit), for warnings in the game folder, MO2's own notifications, files left in Overwrite or a crash log newer than the last report. 🟢 otherwise.
 - **What has changed** is compared with the last report of the same profile: mods added, removed, switched on or off and updated, plugins, load order, the game version and the game folder.
 - These quick checks take seconds. **The Full Moth Report** button adds the slow ones (outputs, missing meshes and textures, scripts, archives, animations, interface, FaceGen, textures, and which mods have newer files on Nexus) in the background. The Nexus line is information only and never changes the verdict.
 
@@ -352,7 +353,7 @@ Replacing the user and computer names in compiled scripts (`compile_papyrus`) fo
 
 The ideas of checking for updates on Nexus (`check_updates`) and of retry protection come from MO2 ApI Bridge by Vhodnoylogin (MIT); no code was copied.
 
-The ideas of reading Windows crash dumps (`read_crash_dump`) and of showing the plugin slots in the Moth Report come from [SkyLink AI](https://github.com/jarvann/SkryimMCM) by Jarvann (MIT). `dumps.py` is written from Microsoft's published minidump format; no code was copied.
+The ideas of reading Windows crash dumps (`read_crash_dump`), of showing the plugin slots in the Moth Report and of checking the newest save against the load order come from [SkyLink AI](https://github.com/jarvann/SkryimMCM) by Jarvann (MIT). `dumps.py` is written from Microsoft's published minidump format; no code was copied.
 
 The known crash patterns (`crash_patterns.json`) take many of their signs and much of their advice from [Phostwood's Skyrim Crash Log Analyzer](https://github.com/Phostwood/crash-analyzer) (GPL-3.0). Its game-version-specific offsets are left out; the matching code and the wording are ours.
 
