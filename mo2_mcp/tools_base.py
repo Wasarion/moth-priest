@@ -164,6 +164,8 @@ class ToolsBase:
         # MO2's own download ids are not stable (its list is re-sorted), so finished archives are found by their .meta.
         self._dl_lock = threading.Lock()
         self._nexus_games: dict[str, int] = {}  # Nexus game id by domain, looked up once per MO2 session
+        # check_updates: each Nexus mod's files with the time they were fetched, reused for a day (memory only)
+        self._update_files: dict[int, tuple[float, list[dict[str, Any]]]] = {}
         self._downloads: dict[int, tuple[int, int, float, str]] = {}
         self.run_process = self._run_process  # runs a console program and returns its output (tests swap it)
 

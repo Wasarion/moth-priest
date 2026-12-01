@@ -1337,12 +1337,27 @@ def mothreport_pure():
             "check_animations": {"files": 900, "problems": {"le": 1, "xml": 0}},
             "check_interface": {"problems": {"as3": 0, "lost_skyui": 0}},
             "check_facegen": {"npcs": 300, "head_mismatch": 2, "old_look": 5},
-            "check_textures": RuntimeError("archive locked")}
+            "check_textures": RuntimeError("archive locked"),
+            "check_updates": {"checked": 40, "updates": [
+                {"mod": "USSEP", "installed": {"version": "4.3.9b"}, "newer": {"version": "4.3.9c"}},
+                {"mod": "SkyUI", "installed": {"version": "6.10"}, "newer": {"version": "6.11"}}],
+                "retired": [{"mod": "Old Thing"}], "not_on_nexus": []}}
     fi_, fl_ = MR.full_lines(res_)
     print("mothreport full:", fl_, [i.text for i in fi_])
     check("mothreport: The Full Moth Report has one line per check, in a fixed order, and a check that failed says so",
-          len(fl_) == 8 and fl_[0].startswith("Outputs: 1 of 2 out of date") and fl_[-1] == "Textures: could not run: archive locked"
+          len(fl_) == 9 and fl_[0].startswith("Outputs: 1 of 2 out of date") and fl_[-2] == "Textures: could not run: archive locked"
           and fl_[3] == "Archives: 40 checked, none with problems" and "Missing meshes and textures: 5" in fl_[1])
+    check("mothreport: Nexus updates are one line: which mods have newer files (installed → newer version) and retired files",
+          fl_[-1] == "Nexus updates: 2 of 40 checked mods have newer files: USSEP 4.3.9b → 4.3.9c, SkyUI 6.10 → 6.11; "
+                     "1 installed file retired by its author")
+    check("mothreport: Nexus updates are information only: they never need you or change the verdict",
+          not any("Nexus" in i.text or "USSEP" in i.text for i in fi_))
+    up_ = lambda r_: MR.full_lines({"check_updates": r_})[1][0]
+    check("mothreport: no updates, nothing to check, and a check Nexus stopped early each say so",
+          up_({"checked": 12, "updates": [], "retired": [], "not_on_nexus": []}) == "Nexus updates: all 12 checked mods are up to date"
+          and up_({"checked": 0, "updates": [], "retired": [], "not_on_nexus": []}) == "Nexus updates: no mods with Nexus file ids to check"
+          and up_({"checked": 5, "updates": [], "retired": [], "not_on_nexus": [], "stopped": "Nexus answered HTTP 429", "unchecked": 30})
+          == "Nexus updates: all 5 checked mods are up to date; stopped early (Nexus answered HTTP 429), 30 not checked")
     check("mothreport: out-of-date outputs, missing files and scripts, Oldrim animations and dark faces need you",
           {i.level for i in fi_} == {"amber"} and any("Pandora_Output" in i.text and "rerun Pandora" in i.text for i in fi_)
           and any("1 script" in i.text for i in fi_) and any("Oldrim" in i.text for i in fi_) and any("dark face" in i.text for i in fi_)
@@ -2245,6 +2260,81 @@ def nexus_pure():
         nx.API = api0_; fk_.server.shutdown()
 
 
+def updates_pure():
+    """check_updates: which installed Nexus files have newer files on Nexus (no key), and asking Nexus in batches."""
+    from mo2_mcp import nexus as nx
+    from fixtures import FakeNexus
+    F = lambda fid, cat, group, date, ver="1", name="File": {"fileId": fid, "name": name, "version": ver, "category": cat,
+                                                            "groupId": group, "date": date}
+    files_ = {1: [F(10, "OLD_VERSION", 7, 100, "1.0"), F(11, "MAIN", 7, 200, "1.1", "Main"), F(12, "OPTIONAL", 8, 300, "1.2"),
+                  F(13, "ARCHIVED", 7, 400, "1.3")],
+              2: [F(20, "MAIN", 5, 100, "2.0")],
+              3: [F(30, "OLD_VERSION", 3, 100, "3.0"), F(31, "MAIN", 4, 200, "3.1", "New main")],
+              4: [F(40, "MAIN", 9, 100)],
+              5: [F(50, "MISCELLANEOUS", 2, 900, "beta"), F(51, "MAIN", 6, 100, "5.0")],
+              7: [F(70, "MAIN", 1, 100, "5.7.3"), F(71, "MISCELLANEOUS", 1, 200, "5.6.1")],
+              8: [F(80, "OLD_VERSION", 2, 100, "6.12-beta3"), F(81, "MISCELLANEOUS", 2, 200, "6.12-beta4")]}
+    mods_ = [{"name": "Has update", "version": "1.0", "mod_id": 1, "file_ids": [10]},
+             {"name": "Up to date", "version": "2.0", "mod_id": 2, "file_ids": [20]},
+             {"name": "Retired", "version": "3.0", "mod_id": 3, "file_ids": [30]},
+             {"name": "Gone", "version": "4.0", "mod_id": 4, "file_ids": [41]},
+             {"name": "Beta elsewhere", "version": "5.0", "mod_id": 5, "file_ids": [51]},
+             {"name": "Not asked", "version": "6.0", "mod_id": 6, "file_ids": [60]},
+             {"name": "Legacy upload", "version": "5.7.3", "mod_id": 7, "file_ids": [70]},
+             {"name": "Beta", "version": "6.12-beta3", "mod_id": 8, "file_ids": [80]}]
+    c_ = nx.compare(mods_, files_)
+    up_ = c_["updates"]
+    check("updates: a current file only counts a newer file of its own category (a later Misc upload of an older version is not an update)",
+          "Legacy upload" not in [u["mod"] for u in up_])
+    check("updates: a retired file counts a newer file of any current category in its group (a newer beta)",
+          [u["newer"]["file_id"] for u in up_ if u["mod"] == "Beta"] == [81])
+    up_ = [u for u in up_ if u["mod"] != "Beta"]
+    check("updates: a newer file in the same file group (not old or archived) is an update, newest first",
+          len(up_) == 1 and up_[0]["mod"] == "Has update" and up_[0]["mod_id"] == 1
+          and up_[0]["installed"] == {"file_id": 10, "name": "File", "version": "1.0"}
+          and up_[0]["newer"]["file_id"] == 11 and up_[0]["newer"]["version"] == "1.1" and up_[0]["newer"]["category"] == "MAIN"
+          and up_[0]["newer"]["uploaded"] == "1970-01-01")
+    check("updates: an installed file its author retired, with no newer file in its group, points to the newest main file",
+          [r["mod"] for r in c_["retired"]] == ["Retired"] and c_["retired"][0]["newest_main"]["file_id"] == 31
+          and c_["retired"][0]["installed"]["file_id"] == 30)
+    check("updates: an installed file Nexus no longer lists is reported apart",
+          c_["not_on_nexus"] == [{"mod": "Gone", "mod_id": 4, "file_id": 41}])
+    check("updates: up-to-date files, newer files of another group (a beta) and mods Nexus wasn't asked about are not updates",
+          not any(r["mod"] in ("Up to date", "Beta elsewhere", "Not asked") for k in ("updates", "retired", "not_on_nexus") for r in c_[k])
+          and c_["checked"] == 7)
+    odd_ = nx.compare([{"name": "Odd", "version": "1", "mod_id": 1, "file_ids": [10]}],
+                      {1: [{"fileId": 10, "category": None, "groupId": None, "date": None}, {"fileId": "x"}, "junk"]})
+    check("updates: odd entries in Nexus's answer don't crash the comparison", odd_["updates"] == [] and odd_["checked"] == 1)
+    fk_ = FakeNexus(); api0_ = nx.API; nx.API = fk_.url
+    try:
+        def reply_(body):
+            q = body["query"]
+            import re as re_
+            ids = [int(i) for i in re_.findall(r'modId: "(\d+)"', q)]
+            return {"data": {f"m{i}": [F(i * 10, "MAIN", 1, 1)] for i in ids}}
+        fk_.reply = reply_
+        got_, errs_ = nx.files_for(1704, [3, 4, 5], "1.1.0")
+        q_ = fk_.requests[-1]["body"]["query"]
+        check("updates: one request asks for several mods' files, each under its own name, with the API's ID types",
+              got_ == {3: [F(30, "MAIN", 1, 1)], 4: [F(40, "MAIN", 1, 1)], 5: [F(50, "MAIN", 1, 1)]} and errs_ == []
+              and 'm3: modFiles(modId: "3", gameId: "1704")' in q_ and "groupId" in q_ and len(fk_.requests) == 1
+              and {k.lower(): v for k, v in fk_.requests[-1]["headers"].items()}.get("user-agent") == "mo2-mcp/1.1.0")
+        check("updates: at most FILES_PER_QUERY mods are asked for in one request", nx.FILES_PER_QUERY == 25
+              and len(nx.batches(list(range(1, 61)))) == 3 and nx.batches(list(range(1, 61)))[2] == list(range(51, 61)))
+        fk_.reply = {"data": {"m3": [F(30, "MAIN", 1, 1)], "m4": None}, "errors": [{"message": "mod 4 is hidden"}]}
+        got_, errs_ = nx.files_for(1704, [3, 4], "v")
+        check("updates: an error for one mod keeps the others' answers, and the error is passed on",
+              got_ == {3: [F(30, "MAIN", 1, 1)]} and errs_ == ["mod 4 is hidden"])
+        fk_.status = 429; fk_.reply = {"message": "Too Many Requests"}
+        try:
+            nx.files_for(1704, [3], "v"); limited_ = ""
+        except nx.NexusError as e:
+            limited_ = str(e)
+        check("updates: Nexus saying too many requests is an error that says so", "HTTP 429" in limited_)
+    finally:
+        nx.API = api0_; fk_.server.shutdown()
+
+
 def menus_pure():
     """check_menus: finding menus and reading their settings, without MO2."""
     from mo2_mcp import menus as M, pex as PX
@@ -2515,6 +2605,7 @@ def client():
         cksession_pure()
         facegen_pure()
         nexus_pure()
+        updates_pure()
         dumps_pure()
         menus_pure()
         hotkeys_pure()
@@ -2727,9 +2818,11 @@ def client():
         st,r = rpc("tools/list"); names=[t["name"] for t in r["result"]["tools"]]
         nxt_ = next((t_ for t_ in r["result"]["tools"] if t_["name"] == "nexus_files"), {}).get("annotations", {})
         check("nexus_files reaches a website: open world, not read-only", nxt_.get("openWorldHint") is True and nxt_.get("readOnlyHint") is False)
+        cut_ = next((t_ for t_ in r["result"]["tools"] if t_["name"] == "check_updates"), {}).get("annotations", {})
+        check("check_updates reaches a website: open world, not read-only", cut_.get("openWorldHint") is True and cut_.get("readOnlyHint") is False)
         lt_ = next((t_ for t_ in r["result"]["tools"] if t_["name"] == "lint_papyrus"), {}).get("annotations", {})
         check("lint_papyrus is read-only", lt_.get("readOnlyHint") is True)
-        check("tools/list has 65 tools", len(names)==65 and "moth_report" in names and "check_game_folder" in names and "vanilla_assets" in names and "lint_papyrus" in names and "decompile_papyrus" in names and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 66 tools", len(names)==66 and "check_updates" in names and "moth_report" in names and "check_game_folder" in names and "vanilla_assets" in names and "lint_papyrus" in names and "decompile_papyrus" in names and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -3518,6 +3611,51 @@ def client():
             e,t = call("nexus_files", {"mod_id": 196070}); check("nexus_files: a Nexus error is a tool error with its text", e and "Something broke" in t)
             fkn_.reply = {"data": {"legacyMods": {"nodes": []}, "modFiles": []}}
             e,t = call("nexus_files", {"mod_id": 5}); check("nexus_files: an unknown mod is a tool error", e and "No Nexus mod 5" in t)
+            # -- check_updates (SKSE: Nexus mod 42, file 777 installed; 778 too) --
+            n_before_ = len(fkn_.requests)
+            def upd_reply_(b_):
+                if "game(" in b_["query"]:
+                    return {"data": {"game": {"id": 1704}}}
+                return {"data": {"m42": [
+                    {"fileId": 777, "name": "SKSE main", "version": "1.0", "category": "OLD_VERSION", "groupId": 1, "date": 100},
+                    {"fileId": 779, "name": "SKSE main", "version": "1.1", "category": "MAIN", "groupId": 1, "date": 200},
+                    {"fileId": 778, "name": "Extras", "version": "1.0", "category": "OPTIONAL", "groupId": 2, "date": 100}]}}
+            fkn_.reply = upd_reply_
+            e,t = call("check_updates"); d_ = json.loads(t) if not e else {}
+            print("check_updates:", t[:600])
+            check("check_updates: an enabled mod's installed file with a newer file in its group on Nexus is an update",
+                  not e and [u_["mod"] for u_ in d_["updates"]] == ["SKSE"] and d_["updates"][0]["newer"]["file_id"] == 779
+                  and d_["updates"][0]["installed"]["file_id"] == 777 and d_["checked"] == 1 and d_["retired"] == []
+                  and d_["updates"][0]["url"] == "https://www.nexusmods.com/skyrimspecialedition/mods/42?tab=files")
+            check("check_updates: mods without Nexus file ids and switched-off mods are counted, not asked about",
+                  d_["skipped"]["no_file_id"] >= 1 and d_["skipped"]["disabled"] >= 1 and "stopped" not in d_)
+            check("check_updates: all mods go in one request", len(fkn_.requests) - n_before_ == 1 and fkn_.queries("m42: modFiles") == 1)
+            e,t = call("check_updates"); d2_ = json.loads(t) if not e else {}
+            check("check_updates: a second check within a day uses the answers already fetched",
+                  not e and len(fkn_.requests) - n_before_ == 1 and d2_["updates"] == d_["updates"] and d2_["from_cache"] == 1)
+            e,t = call("check_updates", {"refresh": True})
+            check("check_updates: refresh=true asks Nexus again", not e and len(fkn_.requests) - n_before_ == 2)
+            fkn_.status = 429; fkn_.reply = {"message": "Too Many Requests"}
+            e,t = call("check_updates", {"refresh": True})
+            check("check_updates: when Nexus refuses and nothing could be checked, the tool says why", e and "HTTP 429" in t)
+            fkn_.status = 200
+            # one mod per request: the first answer is kept when Nexus refuses the second
+            with open(os.path.join(org.ml.mods["SSE Engine Fixes"].absolutePath(), "meta.ini"), "w") as f_:
+                f_.write("[General]\nmodid=43\nversion=1.0\n\n[installedFiles]\n1\\modid=43\n1\\fileid=430\nsize=1\n")
+            per0_ = nx_.FILES_PER_QUERY; nx_.FILES_PER_QUERY = 1
+            ef_ = org.ml.mods["SSE Engine Fixes"]; ef_.nexusId = lambda: 43
+            def part_reply_(b_):
+                if "m43:" in b_["query"]:
+                    fkn_.status = 429; return {"message": "Too Many Requests"}
+                fkn_.status = 200; return upd_reply_(b_)
+            fkn_.reply = part_reply_
+            try:
+                e,t = call("check_updates", {"refresh": True}); d3_ = json.loads(t) if not e else {}
+            finally:
+                nx_.FILES_PER_QUERY = per0_; fkn_.status = 200; del ef_.nexusId
+            check("check_updates: when Nexus stops answering partway, what was checked is kept and the rest is counted",
+                  not e and d3_["checked"] == 1 and [u_["mod"] for u_ in d3_["updates"]] == ["SKSE"]
+                  and "HTTP 429" in d3_["stopped"] and d3_["unchecked"] == 1)
         finally:
             nx_.API = nxapi0_; fkn_.server.shutdown()
             for mn_ in ("SKSE", "SSE Engine Fixes"):
@@ -5997,7 +6135,7 @@ def client():
             for n_ in hk_mods_:
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             if os.path.exists(custom_): os.remove(custom_)
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==65)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==66)
         # -- the token's new home, the panel, the entry in MO2's Tools menu --
         from mo2_mcp import keep as K_, panelui as PU_
         K_.put("lol_token", "")
