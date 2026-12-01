@@ -332,7 +332,7 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  "warnings, MO2's notifications, files in Overwrite, new crash logs), what changed since the last "
                  "report of this profile (mods, plugins, load order, game version, game folder), and the build in one "
                  "line. Quick (seconds). full=true adds The Full Moth Report: outputs, missing meshes and textures, "
-                 "scripts, archives, animations, interface, FaceGen and textures (minutes; ask the user first). Show "
+                 "scripts, archives, animations, interface, FaceGen, textures and updates on Nexus (minutes; ask the user first). Show "
                  "the user the text as it is. Reads only; keeps the report in the profile folder (remember=false only "
                  "looks).",
                  {"remember": b, "full": b}, self.moth_report, main_thread=False, timeout=1800),
@@ -435,4 +435,12 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  "GraphQL API: no API key, no account. mod_id is the number in the mod page's address.",
                  {"mod_id": {"type": "integer"}, "all": b}, self.nexus_files, ["mod_id"], main_thread=False,
                  open_world=True, timeout=60),
+            Tool("check_updates", "Which enabled mods have newer files on Nexus: for each installed Nexus file (from the "
+                 "mods' meta.ini), a newer file in the same file group on the mod's Files tab, or the installed file now "
+                 "old or archived by its author, or no longer listed. Also part of The Full Moth Report. Information "
+                 "only: lists often keep versions on purpose, so never update without the user. Reads only public Nexus "
+                 "data (no API key, no account), 25 mods per request; answers are reused for a day unless refresh=true. "
+                 "include_disabled=true checks switched-off mods too.",
+                 {"refresh": b, "include_disabled": b}, self.check_updates, main_thread=False, open_world=True,
+                 timeout=150),
         ]

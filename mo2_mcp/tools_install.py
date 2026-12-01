@@ -47,6 +47,10 @@ def _installed_file_ids(mod_path: str) -> list[int]:
 
 META_READ = 64 * 1024  # bytes of a download's .meta that are read for the install question
 NAMES_TIMEOUT = 6.0     # seconds Nexus gets to name a mod and a file for the download question
+UPDATES_BUDGET = 60.0   # seconds one check_updates may spend asking Nexus; then it stops and says what it checked
+UPDATES_KEEP = 24 * 3600  # seconds Nexus's answers are reused (kept in memory until MO2 closes)
+UPDATES_NOTE = ("Public Nexus data, no API key. An update is a newer file in the same file group on Nexus. "
+                "Information only: many lists, Step's too, keep older versions on purpose.")
 
 
 def install_ask(title: str, archive: str, name: str, downloads: str) -> Ask:
@@ -368,6 +372,89 @@ class InstallTools(ToolsBase):
             return nexus.shape(domain, mod_id, node, files, installed, bool(args.get("all")))
         except nexus.NexusError as e:
             raise ToolError(str(e)) from None
+
+    def check_updates(self, args: dict[str, Any]) -> Any:
+        """Installed Nexus files that have newer files on Nexus (public API, no key). Answers are kept for a day."""
+        from .plugin import VERSION
+        refresh, include_disabled = bool(args.get("refresh")), bool(args.get("include_disabled"))
+
+        def collect() -> tuple[str, str, list[tuple[str, str, bool, int, str, str]]]:
+            ml, game = self.org.modList(), self.org.managedGame()
+            rows = []
+            for name in ml.allMods():
+                mod = ml.getMod(name)
+                if mod is None or mod.isSeparator() or mod.isOverwrite() or mod.isBackup() or mod.isForeign():
+                    continue
+                mod_game = getattr(mod, "gameName", None)
+                rows.append((name, mod.version().displayString(), _flag(ml.state(name), mobase.ModState.ACTIVE),
+                             int(mod.nexusId() or 0), str(mod_game() or "") if callable(mod_game) else "",
+                             mod.absolutePath()))
+            short = getattr(game, "gameShortName", None)
+            return game.gameNexusName(), str(short() or "") if callable(short) else "", rows
+
+        domain, short, rows = self.invoke(collect, 60)
+        skipped = {"disabled": 0, "no_nexus_id": 0, "other_game": 0, "no_file_id": 0}
+        mods: list[dict[str, Any]] = []
+        for name, version, enabled, mod_id, mod_game, path in rows:
+            if not enabled and not include_disabled:
+                skipped["disabled"] += 1
+            elif mod_id <= 0:
+                skipped["no_nexus_id"] += 1
+            elif short and mod_game and mod_game.lower() != short.lower():
+                skipped["other_game"] += 1
+            else:
+                file_ids = _installed_file_ids(path)
+                if file_ids:
+                    mods.append({"name": name, "version": version, "mod_id": mod_id, "file_ids": file_ids})
+                else:
+                    skipped["no_file_id"] += 1
+
+        files_by_mod: dict[int, list[dict[str, Any]]] = {}
+        to_ask: list[int] = []
+        now = time.time()
+        for mod_id in sorted({m["mod_id"] for m in mods}):
+            kept = self._update_files.get(mod_id)
+            if kept is not None and not refresh and now - kept[0] < UPDATES_KEEP:
+                files_by_mod[mod_id] = kept[1]
+            else:
+                to_ask.append(mod_id)
+        from_cache = len(files_by_mod)
+        stopped, errors = "", []
+        if to_ask:
+            deadline = time.monotonic() + UPDATES_BUDGET
+            try:
+                game = self._nexus_games.get(domain)
+                if game is None:
+                    game = self._nexus_games[domain] = nexus.game_id(domain, VERSION)
+                for batch in nexus.batches(to_ask):
+                    left = deadline - time.monotonic()
+                    if left < 2:
+                        stopped = f"the {UPDATES_BUDGET:.0f} s time limit"
+                        break
+                    found, errs = nexus.files_for(game, batch, VERSION, min(20.0, left))
+                    errors += errs
+                    for mod_id, files in found.items():
+                        self._update_files[mod_id] = (time.time(), files)
+                        files_by_mod[mod_id] = files
+            except nexus.NexusError as e:
+                stopped = str(e)  # e.g. too many requests, or no network: say so, keep what was checked
+        if stopped and mods and not files_by_mod:
+            raise ToolError(f"Could not check Nexus for updates: {stopped}")
+        result = nexus.compare(mods, files_by_mod)
+        for key in ("updates", "retired", "not_on_nexus"):
+            for row in result[key]:
+                row["url"] = f"https://www.nexusmods.com/{domain}/mods/{row['mod_id']}?tab=files"
+        result["skipped"] = skipped
+        result["from_cache"] = from_cache
+        if stopped:
+            result["stopped"] = stopped
+            result["unchecked"] = sum(1 for m in mods if m["mod_id"] not in files_by_mod)
+        if errors:
+            result["nexus_errors"] = errors[:5]
+        result["note"] = UPDATES_NOTE
+        log.info(f"check_updates: {result['checked']} mods checked ({from_cache} from earlier answers), "
+                 f"{len(result['updates'])} updates" + (f", stopped: {stopped}" if stopped else ""))
+        return result
 
     def wait_for_download(self, args: dict[str, Any]) -> Any:
         dl_id = int(args["download_id"])

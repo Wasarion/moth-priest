@@ -177,10 +177,10 @@ def render(report: Report, full: list[str] | None = None) -> str:
 
 # The slow checks of The Full Moth Report, in the order the report lists them.
 FULL_CHECKS = ["check_outputs", "missing_assets", "check_scripts", "check_archives", "check_animations",
-               "check_interface", "check_facegen", "check_textures"]
+               "check_interface", "check_facegen", "check_textures", "check_updates"]
 LABELS = {"check_outputs": "Outputs", "missing_assets": "Missing meshes and textures", "check_scripts": "Scripts",
           "check_archives": "Archives", "check_animations": "Animations", "check_interface": "Interface",
-          "check_facegen": "FaceGen", "check_textures": "Textures"}
+          "check_facegen": "FaceGen", "check_textures": "Textures", "check_updates": "Nexus updates"}
 
 
 def _n(d: Any, *keys: str) -> int:
@@ -243,7 +243,28 @@ def _full_one(name: str, r: dict[str, Any], items: list[Item]) -> str:
     if name == "check_textures":
         gb = (r.get("vram_bytes") or 0) / 2 ** 30
         return f"{_n(r, 'textures')} textures, about {gb:.1f} GB of video memory"
+    if name == "check_updates":
+        return _updates_line(r)  # information only: an update never needs you (lists often keep versions on purpose)
     return "done"
+
+
+def _updates_line(r: dict[str, Any]) -> str:
+    checked = _n(r, "checked")
+    updates = [u for u in r.get("updates") or [] if isinstance(u, dict)]
+    if updates:
+        shown = [f"{u.get('mod')} {(u.get('installed') or {}).get('version') or '?'} → "
+                 f"{(u.get('newer') or {}).get('version') or '?'}" for u in updates]
+        line = f"{len(updates)} of {checked} checked mods have newer files: {_names(shown)}"
+    elif checked:
+        line = f"all {checked} checked mods are up to date"
+    else:
+        line = "no mods with Nexus file ids to check"
+    retired = len(r.get("retired") or [])
+    if retired:
+        line += f"; {retired} installed {'file' if retired == 1 else 'files'} retired by {'its author' if retired == 1 else 'their authors'}"
+    if r.get("stopped"):
+        line += f"; stopped early ({r['stopped']}), {_n(r, 'unchecked')} not checked"
+    return line
 
 
 def full_lines(results: dict[str, Any]) -> tuple[list[Item], list[str]]:
