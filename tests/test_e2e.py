@@ -2335,6 +2335,68 @@ def updates_pure():
         nx.API = api0_; fk_.server.shutdown()
 
 
+def repeats_pure():
+    """Retry protection: a change call sent again while the first one still runs is not run twice."""
+    from mo2_mcp import repeats as RP
+    from mo2_mcp.mcp import ToolError as TE_
+    import threading as th_
+    rp_ = RP.Repeats()
+    runs_ = []
+    def fn_(tag, result=None, fail=False):
+        def go():
+            runs_.append(tag)
+            if fail:
+                raise TE_("broke " + tag)
+            return result if result is not None else {"done": tag}
+        return go
+    a_ = rp_.run("set_mods_enabled", {"names": ["A"], "enabled": True}, fn_("a1"), 5)
+    b_ = rp_.run("set_mods_enabled", {"enabled": True, "names": ["A"]}, fn_("a2"), 5)
+    check("repeats: the same change call after the first has finished runs again (nothing is remembered)",
+          runs_ == ["a1", "a2"] and a_ == {"done": "a1"} and b_ == {"done": "a2"})
+    def pair_(name, args1, args2, first_fn, second_fn):
+        gate_, started_, got_ = th_.Event(), th_.Event(), {}
+        def slow_():
+            started_.set(); gate_.wait(5); return first_fn()
+        def keep_(k, f):
+            try:
+                got_[k] = f()
+            except TE_ as e:
+                got_[k] = e
+        t1_ = th_.Thread(target=keep_, args=("first", lambda: rp_.run(name, args1, slow_, 5))); t1_.start(); started_.wait(5)
+        t2_ = th_.Thread(target=keep_, args=("second", lambda: rp_.run(name, args2, second_fn, 5))); t2_.start()
+        time.sleep(0.2); gate_.set(); t1_.join(5); t2_.join(5)
+        return got_
+    runs_.clear()
+    got_ = pair_("install_mod", {"archive": "a.7z"}, {"archive": "a.7z"}, fn_("slow"), fn_("dup"))
+    check("repeats: the same call while the first still runs waits, gets its answer marked as a repeat, and runs nothing",
+          runs_ == ["slow"] and got_["first"] == {"done": "slow"} and got_["second"]["done"] == "slow"
+          and got_["second"]["repeat"] is True and got_["second"]["repeat_note"] == RP.NOTE)
+    runs_.clear()
+    got_ = pair_("download_mod", {"file_id": 1}, {"file_id": 1}, fn_("no", fail=True), fn_("dup"))
+    check("repeats: when the first call fails, the waiting repeat gets the same error and nothing runs again",
+          runs_ == ["no"] and isinstance(got_["first"], TE_) and got_["second"] is got_["first"])
+    runs_.clear()
+    got_ = pair_("set_mods_enabled", {"names": ["A"]}, {"names": ["B"]}, fn_("A"), fn_("B"))
+    check("repeats: a different call while another runs is not held up or answered for it",
+          sorted(runs_) == ["A", "B"] and got_["second"] == {"done": "B"})
+    runs_.clear()
+    got_ = pair_("run_executable", {"executable": "LOOT"}, {"executable": "LOOT"}, fn_("loot", result=["x"]), fn_("dup"))
+    check("repeats: an answer that isn't a dict is kept under 'result' in the repeat",
+          got_["first"] == ["x"] and got_["second"]["result"] == ["x"] and got_["second"]["repeat"] is True)
+    gate2_, started2_ = th_.Event(), th_.Event()
+    def stuck_():
+        started2_.set(); gate2_.wait(5); return {"done": "stuck"}
+    t3_ = th_.Thread(target=lambda: rp_.run("download_mod", {"file_id": 2}, stuck_, 5)); t3_.start(); started2_.wait(5)
+    try:
+        rp_.run("download_mod", {"file_id": 2}, fn_("dup2"), 0.2); waited_ = ""
+    except TE_ as e:
+        waited_ = str(e)
+    gate2_.set(); t3_.join(5)
+    check("repeats: a repeat that waits too long for the first call says so and does nothing",
+          "still running" in waited_ and "dup2" not in runs_)
+    check("repeats: nothing is kept once calls have finished", rp_._running == {})
+
+
 def menus_pure():
     """check_menus: finding menus and reading their settings, without MO2."""
     from mo2_mcp import menus as M, pex as PX
@@ -2606,6 +2668,7 @@ def client():
         facegen_pure()
         nexus_pure()
         updates_pure()
+        repeats_pure()
         dumps_pure()
         menus_pure()
         hotkeys_pure()
@@ -3058,9 +3121,10 @@ def client():
         check("set_mods_enabled backs up the profile first and names the backup",
               bkname_.endswith(" set_mods_enabled") and {"modlist.txt", "plugins.txt", "backup.json"}
               <= set(os.listdir(os.path.join(bkroot_, bkname_))))
-        e,t = call("set_mods_enabled", {"names":["Unused"],"enabled":True})
-        check("an unchanged profile makes no second backup", json.loads(t).get("_backup") == bkname_
+        e,t = call("set_mods_enabled", {"names":["Unused"],"enabled":True}); rep_ = json.loads(t)
+        check("an unchanged profile makes no second backup", rep_.get("_backup") == bkname_
               and len(os.listdir(bkroot_)) == nb0_ + 1)
+        check("retry protection: the same change call after the first has finished runs normally", "repeat" not in rep_)
         e,t = call("backups"); r_ = json.loads(t) if not e else {}
         check("backups lists the backup", not e and r_["count"] == nb0_ + 1 and r_["backups"][0]["name"] == bkname_
               and r_["backups"][0]["tool"] == "set_mods_enabled" and r_["folder"] == bkroot_)
@@ -3583,6 +3647,26 @@ def client():
         e,t = call("download_mod", {"mod_id":199063,"file_id":1,"wait_seconds":1})
         check("download_mod: with ask_before_downloads off nothing is asked", not e and len(asked_q) == 4)
         org.ask_downloads = True; answer_q["next"] = "yes"
+        # retry protection: the same download sent again while MO2's question for the first is still open
+        import threading as thq_
+        q_gate_, q_open_, q_seen_ = thq_.Event(), thq_.Event(), []
+        q0_ = plug._question
+        def slow_question_(q):
+            q_seen_.append(q.title); q_open_.set(); q_gate_.wait(10); return "no"
+        plug._question = slow_question_
+        got_q_ = {}
+        try:
+            tq1_ = thq_.Thread(target=lambda: got_q_.setdefault("first", call("download_mod", {"mod_id": 199063, "file_id": 1, "wait_seconds": 1})))
+            tq1_.start(); q_open_.wait(10)
+            tq2_ = thq_.Thread(target=lambda: got_q_.setdefault("second", call("download_mod", {"mod_id": 199063, "file_id": 1, "wait_seconds": 1})))
+            tq2_.start(); time.sleep(0.5); q_gate_.set(); tq1_.join(20); tq2_.join(20)
+        finally:
+            plug._question = q0_; q_gate_.set()
+        check("retry protection: the same download sent again while MO2's question is open opens no second question, and both get the No",
+              len(q_seen_) == 1 and got_q_["first"][0] and got_q_["second"][0] and "said no" in got_q_["first"][1]
+              and "said no" in got_q_["second"][1])
+        e,t = call("list_mods"); e2,t2 = call("list_mods")
+        check("retry protection: reading tools never go through it", "repeat_note" not in t and "repeat_note" not in t2)
         # -- nexus_files --
         from mo2_mcp import nexus as nx_
         from fixtures import FakeNexus
