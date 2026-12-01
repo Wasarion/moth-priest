@@ -15,7 +15,7 @@ from PyQt6.QtGui import QAction, QTextDocument
 from PyQt6.QtWidgets import QApplication, QDialog, QTreeWidget
 
 from . import skseinfo
-from .espm import light_verdict, read_plugin
+from .espm import Slots, count_slots, light_verdict, plugin_kind, read_plugin
 from .mcp import ToolError
 from .skse import dll_file_version, parse_skse_log
 from .tools_base import OFFICIAL, ToolsBase, _child_dir, _flag, _plugin_flags, _walk_visible
@@ -297,7 +297,7 @@ class LookTools(ToolsBase):
         names = args.get("names")
         official = OFFICIAL
 
-        def collect() -> tuple[list[tuple[str, str, str]], dict[str, list[str]], int, int]:
+        def collect() -> tuple[list[tuple[str, str, str]], dict[str, list[str]], Slots]:
             pl = self.org.pluginList()
             enabled = [p for p in pl.pluginNames() if pl.state(p) == mobase.PluginState.ACTIVE]
             if names:
@@ -309,11 +309,13 @@ class LookTools(ToolsBase):
             for p in enabled:
                 for m in pl.masters(p):
                     dependents[m.lower()].append(p)
-            full = sum(1 for p in enabled if not (pl.isLightFlagged(p) or pl.hasLightExtension(p)))
-            light = len(enabled) - full
-            return [(p, pl.origin(p), self.org.resolvePath(p)) for p in sorted(chosen, key=pl.priority)], dependents, full, light
+            medium = getattr(pl, "isMediumFlagged", None)
+            slots = count_slots(plugin_kind(pl.isLightFlagged(p), pl.hasLightExtension(p),
+                                            bool(medium(p)) if callable(medium) else False) for p in enabled)
+            return [(p, pl.origin(p), self.org.resolvePath(p)) for p in sorted(chosen, key=pl.priority)], dependents, slots
 
-        chosen, dependents, full, light = self.invoke(collect, 60)
+        chosen, dependents, slots = self.invoke(collect, 60)
+        full = slots.full
         rows: list[dict[str, Any]] = []
         for name, origin, path in chosen:
             row: dict[str, Any] = {"plugin": name, "mod": origin}
@@ -352,8 +354,8 @@ class LookTools(ToolsBase):
             as_is = sum(1 for r in rows if r.get("light") == "flag_as_is")
             result["summary"] = {
                 "enabled_full_plugins": full,
-                "enabled_light_plugins": light,
-                "full_plugin_limit": 254,
+                "enabled_light_plugins": slots.light,
+                "full_plugin_limit": slots.full_limit,
                 "could_be_flagged_light_as_is": as_is,
                 "full_plugins_if_flagged": full - as_is,
             }

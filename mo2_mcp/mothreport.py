@@ -14,6 +14,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import espm
+
 STATE_FILE = "mo2mcp_moth_report.json"  # in the profile folder
 TEXT_FILE = "Moth Report.txt"  # the last report's text, next to it
 VERSION = 1
@@ -47,6 +49,7 @@ class Facts:
     game_folder_changes: dict[str, Any] | None = None  # check_game_folder's changes_since
     crash_logs: list[tuple[str, float]] = field(default_factory=list)  # (file name, time written)
     last_backup: float | None = None
+    light_candidates: list[str] = field(default_factory=list)  # full plugins that could be flagged light as they are
 
 
 @dataclass
@@ -132,7 +135,7 @@ def _changes(facts: Facts, previous: dict[str, Any]) -> list[str]:
 
 def build(facts: Facts, previous: dict[str, Any] | None, extra: list[Item] | tuple[Item, ...] = ()) -> Report:
     """The report for these facts, compared with the previous report's state (None: none yet)."""
-    items = list(facts.items) + list(extra)
+    items = list(facts.items) + slot_items(facts) + list(extra)
     if previous is not None:
         last = float(previous.get("when") or 0)
         for name, written in sorted(facts.crash_logs, key=lambda c: -c[1]):
@@ -144,6 +147,31 @@ def build(facts: Facts, previous: dict[str, Any] | None, extra: list[Item] | tup
     if previous is None:
         return Report(facts, verdict, items, None)
     return Report(facts, verdict, items, _changes(facts, previous), _when(float(previous.get("when") or 0)))
+
+
+def slots_of(plugins: list[dict[str, Any]]) -> espm.Slots:
+    """The load-order slots the enabled plugins use (a plugin without a kind counts as full)."""
+    return espm.count_slots(str(p.get("kind") or "full") for p in plugins if p["enabled"])
+
+
+def slot_items(facts: Facts) -> list[Item]:
+    """Red when more plugins are on than the game can load, yellow when close. Light candidates are named, never
+    flagged: flagging is the user's choice, in xEdit, before a new game."""
+    s = slots_of(facts.plugins)
+    items: list[Item] = []
+    if s.full > s.full_limit:
+        items.append(Item("red", f"{s.full} full plugins are on, more than the game can load ({s.full_limit}). "
+                                 "Switch some off, or ask for plugin_header to see which could be light."))
+    elif s.full > espm.FULL_WARN:
+        text = f"{s.full} of {s.full_limit} full plugin slots are used."
+        if facts.light_candidates:
+            text += f" These could be light as they are: {_names(facts.light_candidates)}."
+        items.append(Item("amber", text + " Ask for plugin_header before flagging any (in xEdit, before a new game)."))
+    if s.light > espm.LIGHT_SLOTS:
+        items.append(Item("red", f"{s.light} light plugins are on, more than the game can load ({espm.LIGHT_SLOTS})."))
+    elif s.light > espm.LIGHT_WARN:
+        items.append(Item("amber", f"{s.light} of {espm.LIGHT_SLOTS} light plugin slots are used."))
+    return items
 
 
 def render(report: Report, full: list[str] | None = None) -> str:
@@ -159,7 +187,11 @@ def render(report: Report, full: list[str] | None = None) -> str:
         out += [f"  • {c}" for c in report.changes]
     out += ["", "The build"]
     enabled = sum(1 for m in f.mods if m["enabled"])
-    build_line = [f"{enabled} of {len(f.mods)} mods on", f"{sum(1 for p in f.plugins if p['enabled'])} plugins on"]
+    s = slots_of(f.plugins)
+    medium = f", {s.medium} medium" if s.medium else ""
+    build_line = [f"{enabled} of {len(f.mods)} mods on",
+                  f"{s.full + s.light + s.medium} plugins on ({s.full} of {s.full_limit} full slots, "
+                  f"{s.light} of {espm.LIGHT_SLOTS} light{medium})"]
     if f.game_version:
         build_line.append(f"game {f.game_version}")
     if f.skse_version:
