@@ -1364,6 +1364,45 @@ def mothreport_pure():
           and not any("Archives" in i.text or "Interface" in i.text for i in fi_))
     open(os.path.join(d_, MR.STATE_FILE), "w").write("[1, 2")
     check("mothreport: a damaged state file counts as no previous report", MR.load(d_) is None and MR.load(os.path.join(d_, "none")) is None)
+    # -- plugin slots (t29) --
+    from mo2_mcp import espm as ES_
+    s_ = ES_.count_slots(["full", "full", "light", "medium", "full"])
+    check("plugin slots: full, light and medium plugins are counted apart; Skyrim's limits are 254 full and 4096 light",
+          (s_.full, s_.light, s_.medium) == (3, 1, 1) and ES_.FULL_SLOTS == 254 and ES_.LIGHT_SLOTS == 4096
+          and ES_.count_slots(["full"]).full_limit == 254 and s_.full_limit == 253)
+    check("plugin slots: a plugin's kind comes from its light flag or .esl ending, then its medium flag",
+          ES_.plugin_kind(True, False, False) == "light" and ES_.plugin_kind(False, True, False) == "light"
+          and ES_.plugin_kind(False, False, True) == "medium" and ES_.plugin_kind(False, False, False) == "full")
+    def slot_facts_(full, light=0, medium=0, cands=()):
+        pl_ = ([{"name": f"F{i}.esp", "enabled": True, "kind": "full"} for i in range(full)]
+               + [{"name": f"L{i}.esp", "enabled": True, "kind": "light"} for i in range(light)]
+               + [{"name": f"M{i}.esm", "enabled": True, "kind": "medium"} for i in range(medium)]
+               + [{"name": "Off.esp", "enabled": False, "kind": "full"}])
+        return MR.Facts(profile="P", when=t0_, mods=[], plugins=pl_, light_candidates=list(cands))
+    sr_ = MR.build(slot_facts_(212, 161), None)
+    check("plugin slots: the build line shows the full and light slots used, and plenty of room needs nothing",
+          "373 plugins on (212 of 254 full slots, 161 of 4096 light)" in MR.render(sr_) and sr_.items == [] and sr_.verdict == "green")
+    check("plugin slots: switched-off plugins and plugins without a kind count as nothing / full",
+          MR.slots_of([{"name": "a", "enabled": True}, {"name": "b", "enabled": False, "kind": "light"}]).full == 1)
+    s240_ = MR.build(slot_facts_(240), None); s241_ = MR.build(slot_facts_(241, cands=[f"C{i}.esp" for i in range(7)]), None)
+    check("plugin slots: past 240 full plugins it's yellow, naming plugins that could be light as they are",
+          s240_.items == [] and s241_.verdict == "amber" and len(s241_.items) == 1
+          and "241 of 254 full plugin slots are used" in s241_.items[0].text
+          and "C0.esp, C1.esp, C2.esp, C3.esp, C4.esp and 2 more" in s241_.items[0].text and "plugin_header" in s241_.items[0].text)
+    check("plugin slots: without candidates the yellow line still points to plugin_header",
+          "plugin_header" in MR.build(slot_facts_(250), None).items[0].text and "could be light" not in MR.build(slot_facts_(250), None).items[0].text)
+    s254_, s255_ = MR.build(slot_facts_(254), None), MR.build(slot_facts_(255), None)
+    check("plugin slots: 254 full plugins still load (yellow); 255 can't (red, don't play)",
+          s254_.verdict == "amber" and s255_.verdict == "red" and "255 full plugins are on" in s255_.items[0].text
+          and "254" in s255_.items[0].text)
+    check("plugin slots: with medium plugins one full slot goes to them, so 254 full plugins are too many",
+          MR.build(slot_facts_(254, medium=1), None).verdict == "red"
+          and "254 of 253" not in MR.render(MR.build(slot_facts_(200, medium=2), None))
+          and "200 of 253 full slots, 0 of 4096 light, 2 medium" in MR.render(MR.build(slot_facts_(200, medium=2), None)))
+    l_ = MR.build(slot_facts_(10, 4001), None); l2_ = MR.build(slot_facts_(10, 4097), None)
+    check("plugin slots: past 4000 light plugins it's yellow, past 4096 red",
+          l_.verdict == "amber" and "4001 of 4096 light plugin slots" in l_.items[0].text
+          and l2_.verdict == "red" and "4097 light plugins" in l2_.items[0].text)
 
 def skseinfo_pure():
     """SKSE DLLs: which game versions they are built for."""
@@ -3858,6 +3897,18 @@ def client():
                              "could_be_flagged_light_as_is":4,"full_plugins_if_flagged":6})
         e,t = call("plugin_header", {"candidates_only":True})
         check("candidates_only", sorted(x["plugin"] for x in json.loads(t)["plugins"])==["AsIs.esp","Cells.esp","Dependent.esp","Old170.esp","Overrides.esp"])
+        e,t = call("moth_report", {"remember": False}); mr_ = json.loads(t) if not e else {}
+        check("moth_report: the build line shows the plugin slots used",
+              not e and "(10 of 254 full slots, 1 of 4096 light)" in mr_["text"] and "full plugin slots are used" not in mr_["text"])
+        from mo2_mcp import espm as ESw_
+        warn0_ = ESw_.FULL_WARN; ESw_.FULL_WARN = 5
+        try:
+            e,t = call("moth_report", {"remember": False}); mr_ = json.loads(t) if not e else {}
+        finally:
+            ESw_.FULL_WARN = warn0_
+        check("moth_report: close to the full-plugin limit it names the plugins that could be light as they are, in load order",
+              not e and "10 of 254 full plugin slots are used" in mr_["text"]
+              and "AsIs.esp, Overrides.esp, Dependent.esp, Cells.esp" in mr_["text"] and "Old170.esp" not in mr_["text"])
         # -- record conflicts (lost changes) --
         def sub(t, v): return t + struct.pack("<H", len(v)) + v
         def z(text): return text.encode() + b"\0"

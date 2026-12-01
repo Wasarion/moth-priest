@@ -10,10 +10,49 @@ import mmap
 import os
 import struct
 from dataclasses import dataclass, field
+from typing import Iterable
 
 FLAG_MASTER = 0x1
 FLAG_LIGHT = 0x200
 MAX_LIGHT_RECORDS = 4096  # object IDs 0x000-0xFFF (header version 1.71), or 0x800-0xFFF (2048) before that
+
+# How many plugins the game can load at once. Full plugins get one load-order slot each, 0x00-0xFD; light plugins
+# share slot 0xFE; 0xFF is the game's own. Medium plugins (Starfield) share slot 0xFD, which full plugins then lose.
+FULL_SLOTS = 254
+LIGHT_SLOTS = 4096
+FULL_WARN = 240    # the Moth Report turns yellow past this many full plugins
+LIGHT_WARN = 4000  # ...and past this many light plugins
+
+
+@dataclass
+class Slots:
+    full: int = 0
+    light: int = 0
+    medium: int = 0
+
+    @property
+    def full_limit(self) -> int:
+        return FULL_SLOTS - (1 if self.medium else 0)
+
+
+def plugin_kind(light_flag: bool, light_extension: bool, medium_flag: bool) -> str:
+    """Which slots a plugin uses: "light" (light flag or .esl), "medium" (medium flag) or "full"."""
+    if light_flag or light_extension:
+        return "light"
+    return "medium" if medium_flag else "full"
+
+
+def count_slots(kinds: Iterable[str]) -> Slots:
+    """The slots used by plugins of these kinds (one kind per enabled plugin)."""
+    slots = Slots()
+    for kind in kinds:
+        if kind == "light":
+            slots.light += 1
+        elif kind == "medium":
+            slots.medium += 1
+        else:
+            slots.full += 1
+    return slots
 
 
 @dataclass

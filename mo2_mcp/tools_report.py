@@ -13,7 +13,7 @@ from typing import Any
 
 import mobase
 
-from . import mothreport
+from . import espm, mothreport
 from .mothreport import Facts, Item, Report
 from .tools_backups import BackupTools
 from .tools_base import BACKUP_FOLDER, _flag, log
@@ -58,7 +58,10 @@ class ReportTools(LookTools, BackupTools, LogsTools):
                 mods.append({"name": name, "enabled": _flag(ml.state(name), mobase.ModState.ACTIVE),
                              "version": _mod_version(mod)})
             names = sorted(pl.pluginNames(), key=pl.priority)
-            plugins = [{"name": p, "enabled": pl.state(p) == mobase.PluginState.ACTIVE} for p in names]
+            medium = getattr(pl, "isMediumFlagged", None)
+            plugins = [{"name": p, "enabled": pl.state(p) == mobase.PluginState.ACTIVE,
+                        "kind": espm.plugin_kind(pl.isLightFlagged(p), pl.hasLightExtension(p),
+                                                 bool(medium(p)) if callable(medium) else False)} for p in names]
             present = {n.lower(): n for n in names}
             masters: list[tuple[str, str, str]] = []
             for p in names:
@@ -146,7 +149,16 @@ class ReportTools(LookTools, BackupTools, LogsTools):
         except OSError:
             stamps = []
 
+        candidates: list[str] = []
+        if mothreport.slots_of(plugins).full > espm.FULL_WARN:
+            try:  # close to the limit: name the full plugins that could be light as they are
+                rows = self.plugin_header({"candidates_only": True}).get("plugins", [])
+                candidates = [r["plugin"] for r in rows if r.get("light") == "flag_as_is"]
+            except Exception as e:  # noqa: BLE001 — the report goes on without the names
+                log.warning(f"moth_report: could not look for light candidates: {e}")
+
         facts = Facts(profile=profile, when=time.time(), mods=mods, plugins=plugins, items=items,
+                      light_candidates=candidates,
                       game_version=game_version, skse_version=skse_version, game_folder_changes=folder_changes,
                       crash_logs=crashes, last_backup=max(stamps) if stamps else None)
         return facts, profile_dir
