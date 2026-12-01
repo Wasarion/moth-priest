@@ -26,6 +26,7 @@ from .invoker import MainThreadInvoker
 from . import dialogs, fomod, keep, menusui, panelui, questionui, reportui, statusui
 from .mcp import Ask, Declined, McpServer, Tool, ToolError
 from .procs import RunTracker
+from .repeats import Repeats
 from .tools import Mo2Tools
 from .tools_base import PLUGIN_NAME
 from .tools_install import install_ask
@@ -88,6 +89,7 @@ class McpPlugin(mobase.IPlugin):
         self._httpd: ThreadingHTTPServer | None = None
         self._invoker: MainThreadInvoker | None = None
         self._runs = RunTracker()
+        self._repeats = Repeats()  # retry protection for change calls (see repeats.py)
         self._tools: Mo2Tools | None = None
         self._activity = Activity()  # every tool call, for the status light and the Moth Priest tab
         self._status: statusui.StatusUi | None = None
@@ -334,6 +336,12 @@ class McpPlugin(mobase.IPlugin):
 
     def _execute(self, tool: Tool, args: dict[str, Any]) -> Any:
         dry_run = "dry_run" in tool.properties and bool(args.get("dry_run"))
+        if (tool.writes or tool.sends) and not dry_run:
+            # A repeat is answered before any check or question, so it never opens a second question in MO2.
+            return self._repeats.run(tool.name, args, lambda: self._execute_once(tool, args, dry_run), tool.timeout)
+        return self._execute_once(tool, args, dry_run)
+
+    def _execute_once(self, tool: Tool, args: dict[str, Any], dry_run: bool) -> Any:
         if (tool.writes or tool.sends) and not dry_run and self._tools is not None:
             assert self._invoker is not None
             tools = self._tools
