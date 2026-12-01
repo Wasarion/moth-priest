@@ -19,11 +19,15 @@ import datetime
 import struct
 import zlib
 from dataclasses import dataclass, field
+from typing import BinaryIO
 
 from . import lz4
 
 MAGIC = b"TESV_SAVEGAME"
 MAX_BODY = 512 * 1024 * 1024  # refuse a claimed uncompressed size over this
+HEAD_READ = 64 * 1024        # read_plugins: bytes read for the header (it is far smaller)
+PLUGINS_FIRST = 64 * 1024    # read_plugins: body bytes unpacked at first; more (x4 each time) if the list is longer
+PLUGINS_MAX = 8 * 1024 * 1024  # ...but never more than this
 GLOBAL_NAMES = {
     0: "Misc Stats", 1: "Player Location", 2: "TES", 3: "Global Variables", 4: "Created Objects", 5: "Effects",
     6: "Weather", 7: "Audio", 8: "SkyCells",
@@ -143,6 +147,70 @@ def read_header(data: bytes) -> Header:
         return _header(data, whole=False)[0]
     except (struct.error, IndexError, OverflowError) as e:
         raise SaveError(f"damaged save header: {e}") from e
+
+
+@dataclass
+class SavePlugins:
+    header: Header
+    form_version: int
+    plugins: list[str]
+    light_plugins: list[str]
+
+
+def read_plugins(f: BinaryIO) -> SavePlugins:
+    """The header and the plugin lists only, reading just the start of the file: a 50 MB save is not read whole.
+    The plugin lists come first in the body, so only its first part is unpacked."""
+    try:
+        return _read_plugins(f)
+    except SaveError:
+        raise
+    except (struct.error, IndexError, zlib.error, ValueError, OverflowError, UnicodeDecodeError) as e:
+        raise SaveError(f"damaged save: {e}") from e
+
+
+def _read_plugins(f: BinaryIO) -> SavePlugins:
+    h, body_start = _header(f.read(HEAD_READ), whole=False)
+    f.seek(body_start)
+    if h.compression == 0:
+        ulen, clen, packed = MAX_BODY, 0, b""
+    else:
+        sizes = f.read(8)
+        if len(sizes) < 8:
+            raise SaveError("the save is cut short before its body")
+        ulen, clen = struct.unpack("<II", sizes)
+        packed = b""
+    want = PLUGINS_FIRST
+    while True:
+        want = min(want, ulen, PLUGINS_MAX)
+        if h.compression == 0:
+            packed += f.read(want - len(packed))
+            body = packed
+        else:
+            # enough packed bytes for `want` unpacked ones, with room for a long run's length bytes; more if not
+            target = min(clen, 2 * want + 64 * 1024)
+            if len(packed) < target:
+                packed += f.read(target - len(packed))
+            try:
+                if h.compression == 1:
+                    body = zlib.decompressobj().decompress(packed, want)
+                else:
+                    body = lz4.block_decompress(packed, limit=want)
+            except (ValueError, zlib.error):
+                if len(packed) >= clen or want >= min(ulen, PLUGINS_MAX):
+                    raise
+                want *= 4  # the packed bytes read so far stop inside a long run: read more
+                continue
+        try:
+            r = _R(body)
+            form_version = r.u("B")
+            r.u("I")  # plugin info size
+            plugins = [r.ws() for _ in range(r.u("B"))]
+            light = [r.ws() for _ in range(r.u("H"))] if form_version >= 78 else []
+            return SavePlugins(h, form_version, plugins, light)
+        except (struct.error, IndexError, SaveError):
+            if want >= min(ulen, PLUGINS_MAX) or len(body) < want:
+                raise SaveError("the plugin list runs past the end of the save") from None
+            want *= 4
 
 
 def read(data: bytes) -> Save:

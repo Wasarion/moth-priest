@@ -50,6 +50,9 @@ class Facts:
     crash_logs: list[tuple[str, float]] = field(default_factory=list)  # (file name, time written)
     last_backup: float | None = None
     light_candidates: list[str] = field(default_factory=list)  # full plugins that could be flagged light as they are
+    # the newest save: file, when, player, level, location, missing [{plugin, status}]; or {none: True}, or
+    # {file, error}; None when it wasn't looked at
+    newest_save: dict[str, Any] | None = None
 
 
 @dataclass
@@ -135,7 +138,7 @@ def _changes(facts: Facts, previous: dict[str, Any]) -> list[str]:
 
 def build(facts: Facts, previous: dict[str, Any] | None, extra: list[Item] | tuple[Item, ...] = ()) -> Report:
     """The report for these facts, compared with the previous report's state (None: none yet)."""
-    items = list(facts.items) + slot_items(facts) + list(extra)
+    items = list(facts.items) + slot_items(facts) + save_items(facts) + list(extra)
     if previous is not None:
         last = float(previous.get("when") or 0)
         for name, written in sorted(facts.crash_logs, key=lambda c: -c[1]):
@@ -174,6 +177,41 @@ def slot_items(facts: Facts) -> list[Item]:
     return items
 
 
+def _why(status: str) -> str:
+    if status == "disabled":
+        return "switched off"
+    if status.startswith("mod disabled: "):
+        return f"its mod {status[len('mod disabled: '):]} is switched off"
+    return status
+
+
+def _not_on(n: int) -> str:
+    return f"{_count(n, 'plugin')} that {'isn' if n == 1 else 'aren'}'t on"
+
+
+def save_items(facts: Facts) -> list[Item]:
+    """Red when the newest save needs plugins that aren't on: Continue would load it without them."""
+    save = facts.newest_save or {}
+    missing = save.get("missing") or []
+    if not missing:
+        return []
+    named = _names([f"{m['plugin']} ({_why(str(m['status']))})" for m in missing])
+    return [Item("red", f"Your newest save ({save['file']}) needs {_not_on(len(missing))}: {named}. Switch "
+                        f"{'it' if len(missing) == 1 else 'them'} on before loading it, or load an older save, or "
+                        "start a new game.")]
+
+
+def _save_line(save: dict[str, Any]) -> str:
+    if save.get("none"):
+        return "none in this profile"
+    if save.get("error"):
+        return f"couldn't read {save.get('file')} ({save['error']})"
+    missing = save.get("missing") or []
+    state = f"needs {_not_on(len(missing))}" if missing else "fits the load order"
+    return (f"{save['file']} ({save.get('player')}, level {save.get('level')}, {save.get('location')}), "
+            f"{_when(float(save.get('when') or 0))} — {state}")
+
+
 def render(report: Report, full: list[str] | None = None) -> str:
     """The report as plain text. full: the lines of The Full Moth Report, when it has been run."""
     f = report.facts
@@ -198,6 +236,8 @@ def render(report: Report, full: list[str] | None = None) -> str:
         build_line.append(f"SKSE {f.skse_version}")
     build_line.append(f"last backup {_when(f.last_backup)}" if f.last_backup else "no backup yet")
     out.append("  " + " · ".join(build_line))
+    if f.newest_save is not None:
+        out.append(f"  Newest save: {_save_line(f.newest_save)}")
     out.append("")
     if full is None:
         out.append(OFFER)

@@ -122,6 +122,34 @@ def _saves_newest_first(folder: str) -> list[str]:
     return sorted(found, key=mtime, reverse=True)
 
 
+def _missing_save_plugins(in_save: list[str], known: dict[str, bool],
+                          off_mods: list[tuple[str, str]]) -> list[dict[str, str]]:
+    """The plugins a save needs that aren't on now, each with why: "disabled" (in the load order, switched off),
+    "mod disabled: <mod>" (in a switched-off mod, which MO2 doesn't list) or "not installed". Case doesn't count.
+    known: every plugin MO2 lists, with whether it is on; off_mods: (name, folder) of the switched-off mods."""
+    active = {p.lower() for p, on in known.items() if on}
+    lower_known = {p.lower() for p in known}
+    in_off_mod: dict[str, str] = {}
+    for mod_name, mod_dir in off_mods:
+        try:
+            for entry in os.listdir(mod_dir):
+                if entry.lower().endswith((".esp", ".esm", ".esl")):
+                    in_off_mod.setdefault(entry.lower(), mod_name)
+        except OSError:
+            continue
+
+    def status(p: str) -> str:
+        if p.lower() in lower_known:
+            return "disabled"
+        if p.lower() in in_off_mod:
+            return f"mod disabled: {in_off_mod[p.lower()]}"
+        return "not installed"
+
+    missing = [{"plugin": p, "status": status(p)} for p in in_save if p.lower() not in active]
+    missing.sort(key=lambda m: m["status"] != "not installed")
+    return missing
+
+
 def _plugin_flags(pl: Any, name: str) -> list[str]:
     """M (master), L (light), Md (medium), as MO2 shows them."""
     flags = []
