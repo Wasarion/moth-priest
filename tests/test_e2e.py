@@ -6534,7 +6534,8 @@ def client():
         br_ = iu_.module_from_spec(spec_); spec_.loader.exec_module(br_)
         out_ = os.path.join(tmp, "dist"); zp_ = br_.build(out_)
         names_ = zf_.ZipFile(zp_).namelist()
-        tracked_ = sp_.run(["git", "ls-files", "mo2_mcp"], cwd=repo_, capture_output=True, text=True).stdout.split()
+        tracked_ = sp_.run(["git", "ls-files", "-z", "mo2_mcp"], cwd=repo_, capture_output=True, text=True).stdout.split("\0")
+        tracked_ = [t_ for t_ in tracked_ if t_]  # -z: names with spaces (the theme) stay whole
         check("release zip: named after the plugin and its version, and everything in it lies in one folder mo2_mcp (to unpack into MO2's plugins folder)",
               os.path.basename(zp_) == f"Moth-Priest-{P.VERSION}.zip" and names_ and all(n_.startswith("mo2_mcp/") for n_ in names_))
         check("release zip: every file of the plugin is in it (the Python files, the bridge, the xEdit script, the crash patterns), plus the licence and a short how-to-install",
