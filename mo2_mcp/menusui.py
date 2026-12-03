@@ -20,6 +20,8 @@ from PyQt6.QtGui import QBrush, QColor, QFont
 from PyQt6.QtWidgets import (QAbstractItemView, QDockWidget, QHBoxLayout, QHeaderView, QLabel, QMainWindow, QPushButton,
                              QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
+from .mothreport import short_save_name
+
 log = logging.getLogger("mo2_mcp")
 
 COLUMNS = ["Menu", "Mod", "Plugin", "Settings"]
@@ -402,7 +404,7 @@ class HotkeysUi(CheckTab):
             if save.get("not_read"):
                 self._group(f"Save not read: {save['not_read']}", tip, QUIET, expanded=False)
             else:
-                self._group(f"Save read: {save.get('save', '?')} ({save.get('player', '?')}, level {save.get('level', '?')})",
+                self._group(f"Save read: {short_save_name(str(save.get('save', '?')))} ({save.get('player', '?')}, level {save.get('level', '?')})",
                             tip, QUIET, expanded=False)
         self._fit()
 

@@ -197,7 +197,7 @@ def save_items(facts: Facts) -> list[Item]:
     if not missing:
         return []
     named = _names([f"{m['plugin']} ({_why(str(m['status']))})" for m in missing])
-    return [Item("red", f"Your newest save ({_short_save_name(str(save['file']))}) needs {_not_on(len(missing))}: {named}. Switch "
+    return [Item("red", f"Your newest save ({short_save_name(str(save['file']))}) needs {_not_on(len(missing))}: {named}. Switch "
                         f"{'it' if len(missing) == 1 else 'them'} on before loading it, or load an older save, or "
                         "start a new game.")]
 
@@ -206,7 +206,7 @@ _GAME_SAVE = re.compile(r"(Save|Autosave|Quicksave)(\d*)(?=[_.])", re.IGNORECASE
 SAVE_NAME_MAX = 32
 
 
-def _short_save_name(file: str) -> str:
+def short_save_name(file: str) -> str:
     """The game's long save file names ("Save19_00000000_0_5072…_1_1.ess") as "Save 19";
     "Autosave 2" and "Quicksave" the same way. Other names lose ".ess" and are cut to SAVE_NAME_MAX characters."""
     m = _GAME_SAVE.match(file)
@@ -221,10 +221,10 @@ def _save_line(save: dict[str, Any]) -> str:
     if save.get("none"):
         return "none in this profile"
     if save.get("error"):
-        return f"couldn't read {_short_save_name(str(save.get('file')))} ({save['error']})"
+        return f"couldn't read {short_save_name(str(save.get('file')))} ({save['error']})"
     missing = save.get("missing") or []
     state = f"needs {_not_on(len(missing))}" if missing else "fits the load order"
-    return (f"{_short_save_name(str(save['file']))} ({save.get('player')}, level {save.get('level')}, "
+    return (f"{short_save_name(str(save['file']))} ({save.get('player')}, level {save.get('level')}, "
             f"{save.get('location')}), {_when(float(save.get('when') or 0))} — {state}")
 
 
