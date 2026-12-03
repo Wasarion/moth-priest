@@ -1,4 +1,5 @@
 import json, logging, os, re, shutil, struct, sys, threading, time, tempfile, urllib.request, configparser
+from pathlib import Path
 os.environ["QT_QPA_PLATFORM"]="offscreen"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import mobase
@@ -1286,6 +1287,30 @@ def gamefolder_pure():
     check("gamefolder: without LOCALAPPDATA the file would lie next to the plugin under a name git ignores",
           GF.place({}).name == "game-folder.local.json" and "game-folder.local.json" in open(os.path.join(os.path.dirname(__file__), "..", ".gitignore")).read()
           and str(GF.place({"LOCALAPPDATA": base_})) == os.path.join(base_, "Moth Priest", "game-folder.json"))
+
+def theme_install():
+    """The Moth Priest theme: shipped in the plugin's theme folder, copied into MO2's stylesheets folder at start."""
+    from mo2_mcp import theme as TH
+    src_ = Path(TH.SOURCE)
+    files_ = [f_.as_posix() for f_ in TH.shipped()]
+    sheet_ = (src_ / "Moth Priest.qss").read_text(encoding="utf-8")
+    check("theme: the plugin ships Moth Priest.qss and its images, and every image the stylesheet names is shipped",
+          "Moth Priest.qss" in files_ and len(files_) > 10
+          and all(("Moth Priest/" + m_) in files_ for m_ in re.findall(r"url\(\./Moth Priest/([^)]+)\)", sheet_))
+          and "VS15 Dark" in sheet_ and "GNU General Public License" in sheet_)
+    mo2_ = Path(tempfile.mkdtemp()); ss_ = mo2_ / "stylesheets"; ss_.mkdir()
+    (ss_ / "vs15 Dark.qss").write_text("other theme", encoding="utf-8")
+    first_ = TH.install(ss_); again_ = TH.install(ss_)
+    (ss_ / "Moth Priest.qss").write_text("an old version", encoding="utf-8")
+    fixed_ = TH.install(ss_)
+    check("theme: the first start copies the theme into MO2's stylesheets folder; later starts copy nothing unless a file differs (an update), "
+          "and other themes are never touched",
+          sorted(first_) == sorted(files_) and again_ == [] and fixed_ == ["Moth Priest.qss"]
+          and (ss_ / "Moth Priest.qss").read_text(encoding="utf-8") == sheet_
+          and (ss_ / "vs15 Dark.qss").read_text(encoding="utf-8") == "other theme"
+          and not any(p_.name.endswith(".tmp") for p_ in ss_.rglob("*")))
+    check("theme: without a stylesheets folder (an odd install) nothing is written",
+          TH.install(mo2_ / "missing") == [] and not (mo2_ / "missing").exists())
 
 def mothreport_pure():
     """The Moth Report: facts and the last report's state become a verdict, what needs you, what changed, and text."""
@@ -2742,6 +2767,7 @@ def client():
         peinfo_pure()
         gamefolder_pure()
         mothreport_pure()
+        theme_install()
         modcompare_files_pure()
         modcompare_records_pure()
         modcompare_scripts_pure()

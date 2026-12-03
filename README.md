@@ -119,6 +119,10 @@ Menus new since the last check are marked ★, and gone ones are listed at the e
 
 A **Hotkeys** tab sits after the Menus tab: every hotkey in the build (`check_hotkeys`) and the keys that collide. **Conflicts** come first, each key with the mods that use it; then the mods' hotkeys and the game's own controls, with where each works (everywhere, in game, in menus, in photo mode). It reads the game's control map (or your in-game remap), MCM Helper menus and the settings of known SKSE plugins; hotkeys set in plain SkyUI menus live in the save and are not read.
 
+### Moth Priest theme
+
+The plugin brings its own look for MO2: **Moth Priest**, slate green with parchment text and gold accents, like the Nexus page and the moth icon. MO2 starts with your usual style; choose the theme in **Settings → General → Style**. When MO2 starts, the plugin copies the theme into MO2's `stylesheets` folder (only `Moth Priest.qss` and its `Moth Priest` image folder; other themes are never touched) and updates it after a new version of the plugin.
+
 ## Tools
 
 The tools, in nine groups: [Look at the build](#look-at-the-build) · [Files and conflicts](#files-and-conflicts) · [Health checks](#health-checks) · [Saves, crashes and logs](#saves-crashes-and-logs) · [Snapshots and backups](#snapshots-and-backups) · [Change the mod list](#change-the-mod-list) · [Run programs](#run-programs) · [Download and install mods](#download-and-install-mods) · [Creation Kit and Papyrus](#creation-kit-and-papyrus).
@@ -356,6 +360,8 @@ The ideas of checking for updates on Nexus (`check_updates`) and of retry protec
 The ideas of reading Windows crash dumps (`read_crash_dump`), of showing the plugin slots in the Moth Report and of checking the newest save against the load order come from [SkyLink AI](https://github.com/jarvann/SkryimMCM) by Jarvann (MIT). `dumps.py` is written from Microsoft's published minidump format; no code was copied.
 
 The known crash patterns (`crash_patterns.json`) take many of their signs and much of their advice from [Phostwood's Skyrim Crash Log Analyzer](https://github.com/Phostwood/crash-analyzer) (GPL-3.0). Its game-version-specific offsets are left out; the matching code and the wording are ours.
+
+The Moth Priest theme is [VS15 Dark](https://github.com/nikolay-borzov/modorganizer-themes) 2.5.0 by chintsu_kun, holt59 and the MO2 Team (GPL-3.0), recoloured by `tools/build_theme.py`.
 
 The two pictures at the top (the priestess and the moth icon) were made with the image model Nano Banana 2, through Artlist.
 
