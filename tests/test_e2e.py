@@ -1385,8 +1385,15 @@ def mothreport_pure():
         return MR.Facts(profile="P", when=t0_, mods=[], plugins=[{"name": "Skyrim.esm", "enabled": True}], newest_save=save)
     ok_save_ = {"file": "Save41_Whiterun.ess", "when": t0_, "player": "Lydia", "level": 12, "location": "Whiterun", "missing": []}
     rs_ = MR.build(save_facts_(ok_save_), None)
+    check("newest save: the game's long save names are shortened (Save 19, Autosave 2, Quicksave), other names cut",
+          MR._short_save_name("Save19_00000000_0_507269736F6E6572_SleepingGiantInn_000012_20261201203000_3_1.ess") == "Save 19"
+          and MR._short_save_name("Autosave2_A1B2C3D4_0_4C756E61_Whiterun_000301_20261201120000_10_1.ess") == "Autosave 2"
+          and MR._short_save_name("Quicksave0_A1B2C3D4_0_4C756E61_Whiterun_000301_20261201120000_10_1.ess") == "Quicksave"
+          and MR._short_save_name("Before the dragon.ess") == "Before the dragon"
+          and MR._short_save_name("x" * 50 + ".ess") == "x" * (MR.SAVE_NAME_MAX - 1) + "…"
+          and MR._short_save_name("Saved game of mine.ess") == "Saved game of mine")
     check("newest save: a save that fits the load order is one line under The build, and needs nothing",
-          rs_.items == [] and "Newest save: Save41_Whiterun.ess (Lydia, level 12, Whiterun), 2026-11-28 21:10 — fits the load order"
+          rs_.items == [] and "Newest save: Save 41 (Lydia, level 12, Whiterun), 2026-11-28 21:10 — fits the load order"
           in MR.render(rs_))
     bad_save_ = dict(ok_save_, missing=[{"plugin": "Gone.esp", "status": "not installed"},
                                         {"plugin": "Off.esp", "status": "disabled"},
@@ -1394,14 +1401,14 @@ def mothreport_pure():
     rb_ = MR.build(save_facts_(bad_save_), None)
     check("newest save: plugins the save needs that aren't on make it red, each with why, and what to do",
           rb_.verdict == "red" and len(rb_.items) == 1
-          and "Your newest save (Save41_Whiterun.ess) needs 3 plugins that aren't on: Gone.esp (not installed), "
+          and "Your newest save (Save 41) needs 3 plugins that aren't on: Gone.esp (not installed), "
               "Off.esp (switched off), InMod.esp (its mod Some Mod is switched off)" in rb_.items[0].text
           and "load an older save" in rb_.items[0].text and "new game" in rb_.items[0].text
           and "— needs 3 plugins that aren't on" in MR.render(rb_))
     check("newest save: no saves, an unreadable save, and not looked at",
           "Newest save: none in this profile" in MR.render(MR.build(save_facts_({"none": True}), None))
           and MR.build(save_facts_({"file": "Bad.ess", "error": "damaged save: x"}), None).items == []
-          and "Newest save: couldn't read Bad.ess (damaged save: x)" in MR.render(MR.build(save_facts_({"file": "Bad.ess", "error": "damaged save: x"}), None))
+          and "Newest save: couldn't read Bad (damaged save: x)" in MR.render(MR.build(save_facts_({"file": "Bad.ess", "error": "damaged save: x"}), None))
           and "Newest save" not in MR.render(MR.build(save_facts_(None), None)))
     # -- plugin slots (t29) --
     from mo2_mcp import espm as ES_
@@ -5200,9 +5207,9 @@ def client():
               and r["skse_cosave_bytes"] == 123 and [x["file"] for x in r["recent"]] == ["Save2_Newer.ess", "Save1_Older.ess"])
         e,t = call("moth_report", {"remember": False}); r = json.loads(t) if not e else {}
         check("moth_report: the newest save needs plugins that aren't on: red, each named with why (as inspect_save)",
-              not e and r["verdict"] == "red" and "Your newest save (Save2_Newer.ess) needs 3 plugins that aren't on: Gone.esp (not installed), "
+              not e and r["verdict"] == "red" and "Your newest save (Save 2) needs 3 plugins that aren't on: Gone.esp (not installed), "
               "Dependent.esp (switched off), OffPlugin.esp (its mod Switched Off Mod is switched off)" in r["text"]
-              and "Newest save: Save2_Newer.ess (Tester, level 3, Riverwood)" in r["text"])
+              and "Newest save: Save 2 (Tester, level 3, Riverwood)" in r["text"])
         e,t = call("inspect_save", {"save": "older"}); r = json.loads(t) if not e else {}
         check("inspect_save picks a save by part of its name", not e and r["save"]["player"] == "Old" and "skse_cosave_bytes" not in r)
         open(old_s, "wb").write(_ess(["Skyrim.esm"])[:200])
