@@ -6352,7 +6352,7 @@ def client():
             plug.show_panel(); p_ = plug._panel
             first_ = {"title": p_.windowTitle(), "modal": p_.isModal(), "pages": [p_.pages.tabText(i_) for i_ in range(p_.pages.count())],
                       "connect": p_.connect.toPlainText(), "token": p_.token.text(), "echo": p_.token.echoMode(), "hint": p_.token.placeholderText(),
-                      "remove": p_.remove_token.isEnabled(), "ro": p_.read_only.isChecked(), "dl": p_.ask_downloads.isChecked(), "pr": p_.ask_programs.isChecked(),
+                      "remove": p_.remove_token.isEnabled(), "ro": p_.read_only.isChecked(), "dl": p_.ask_downloads.isChecked(), "pr": p_.let_loose.isChecked(),
                       "port": p_.port.value(), "extra": p_.extra.toPlainText(), "state": p_.state.text(), "none": p_.changes()}
             p_.read_only.setChecked(True); p_.ask_downloads.setChecked(False); p_.token.setText("NEW-TOKEN-2"); p_.extra.setPlainText("My rules"); ch_ = p_.changes(); p_.save()
             after_ = {"saved": p_.saved.text(), "token": p_.token.text(), "ro": org.read_only, "dl": org.ask_downloads, "pr": org.ask_programs, "extra": org.extra,
@@ -6360,16 +6360,20 @@ def client():
             p_.remove_token.click(); gone_ = (K_.get("lol_token"), p_.remove_token.isEnabled(), p_.token.placeholderText(), p_.saved.text())
             p_.read_only.setChecked(False); p_.ask_downloads.setChecked(True); p_.extra.setPlainText("Follow the Step guide."); p_.port.setValue(52600); p_.save(); port_ = (org.port_setting, p_.saved.text())
             p_.port.setValue(52599); p_.save(); p_.save(); nothing_ = p_.saved.text()
+            p_.let_loose.setChecked(True); loose_ch_ = p_.changes(); p_.save(); loose_ = (loose_ch_, org.ask_programs)
+            p_.refresh(); loose_shown_ = p_.let_loose.isChecked(); p_.let_loose.setChecked(False); p_.save(); loose_back_ = org.ask_programs
             p_.copy.click(); clip_ = QApp_.clipboard().text(); plug.show_panel(); same_ = plug._panel is p_ and p_.isVisible()
-            p_.close(); return first_, after_, gone_, port_, nothing_, clip_, same_
-        pf_, pa_, pg_, pp_, pn_, pc_, ps_ = plug._invoker.invoke(panel_, 30)
+            p_.close(); return first_, after_, gone_, port_, nothing_, clip_, same_, (loose_, loose_shown_, loose_back_)
+        pf_, pa_, pg_, pp_, pn_, pc_, ps_, pl_ = plug._invoker.invoke(panel_, 30)
+        check("the panel: ticking Let the Moth loose turns ask_before_programs off (shown ticked again after a refresh); unticking turns asking back on",
+              pl_[0] == ({"ask_before_programs": False}, False) and pl_[1] is True and pl_[2] is True)
         check("the panel: a window of its own that is not modal (the AI can work while it is open), with a Connect page and a Settings page, and the server's state at the top",
               pf_["title"] == "Moth Priest" and pf_["modal"] is False and pf_["pages"] == ["Connect", "Settings"]
               and "The server is running on 127.0.0.1:52599" in pf_["state"] and "tool call" in pf_["state"] and ps_)
         check("the panel's Connect page: the lines for the AI app with this install's real path to bridge.ps1, and Copy puts them on the clipboard",
               json.loads("{" + pf_["connect"] + "}")["moth-priest"]["args"][-1] == str(P.HERE / "bridge.ps1") and pc_ == pf_["connect"])
         check("the panel's Settings page shows the settings as they are, in plain words; nothing counts as changed until something is",
-              (pf_["ro"], pf_["dl"], pf_["pr"], pf_["port"], pf_["extra"], pf_["none"]) == (False, True, True, 52599, "Follow the Step guide.", {}))
+              (pf_["ro"], pf_["dl"], pf_["pr"], pf_["port"], pf_["extra"], pf_["none"]) == (False, True, False, 52599, "Follow the Step guide.", {}))
         check("the panel never shows a saved token: the field is empty and masked, and only says that one is saved",
               pf_["token"] == "" and pf_["echo"] == PU_.QLineEdit.EchoMode.Password and "A token is saved" in pf_["hint"] and pf_["remove"]
               and "OLD-TOKEN-1" not in json.dumps({k_: str(v_) for k_, v_ in pf_.items()}))
