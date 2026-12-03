@@ -34,6 +34,7 @@ Install
    Don't use MO2's own "Install a new mod" button or Nexus's "Mod Manager Download" for this zip: Moth Priest
    is a plugin for MO2 itself, not a mod for the game.
 3. Start Mod Organizer 2. "Moth Priest" is now in MO2's Tools menu (the puzzle-piece button).
+   The Moth Priest theme for MO2 is copied in too: choose it in Settings > General > Style, if you like.
 4. Connect your AI app: in MO2 open Tools > Moth Priest > Connect.
    - Claude desktop app: click "Connect the Claude app for me". MO2 asks first.
    - Another AI app: the same page shows the exact lines to add, with a Copy button.

@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import QMainWindow, QWidget
 
 from .activity import Activity
 from .invoker import MainThreadInvoker
-from . import dialogs, fomod, keep, menusui, panelui, questionui, reportui, statusui
+from . import dialogs, fomod, keep, menusui, panelui, questionui, reportui, statusui, theme
 from .mcp import Ask, Declined, McpServer, Tool, ToolError
 from .procs import RunTracker
 from .repeats import Repeats
@@ -137,6 +137,7 @@ class McpPlugin(mobase.IPlugin):
             log.error(f"Moth Priest: could not start server: {e}")
             self._activity.server_error = _server_error(e, self._port())
         self._move_token()
+        theme.install_for_mo2()
         return True
 
     def _move_token(self) -> None:
