@@ -1386,12 +1386,12 @@ def mothreport_pure():
     ok_save_ = {"file": "Save41_Whiterun.ess", "when": t0_, "player": "Lydia", "level": 12, "location": "Whiterun", "missing": []}
     rs_ = MR.build(save_facts_(ok_save_), None)
     check("newest save: the game's long save names are shortened (Save 19, Autosave 2, Quicksave), other names cut",
-          MR._short_save_name("Save19_00000000_0_507269736F6E6572_SleepingGiantInn_000012_20261201203000_3_1.ess") == "Save 19"
-          and MR._short_save_name("Autosave2_A1B2C3D4_0_4C756E61_Whiterun_000301_20261201120000_10_1.ess") == "Autosave 2"
-          and MR._short_save_name("Quicksave0_A1B2C3D4_0_4C756E61_Whiterun_000301_20261201120000_10_1.ess") == "Quicksave"
-          and MR._short_save_name("Before the dragon.ess") == "Before the dragon"
-          and MR._short_save_name("x" * 50 + ".ess") == "x" * (MR.SAVE_NAME_MAX - 1) + "…"
-          and MR._short_save_name("Saved game of mine.ess") == "Saved game of mine")
+          MR.short_save_name("Save19_00000000_0_507269736F6E6572_SleepingGiantInn_000012_20261201203000_3_1.ess") == "Save 19"
+          and MR.short_save_name("Autosave2_A1B2C3D4_0_4C756E61_Whiterun_000301_20261201120000_10_1.ess") == "Autosave 2"
+          and MR.short_save_name("Quicksave0_A1B2C3D4_0_4C756E61_Whiterun_000301_20261201120000_10_1.ess") == "Quicksave"
+          and MR.short_save_name("Before the dragon.ess") == "Before the dragon"
+          and MR.short_save_name("x" * 50 + ".ess") == "x" * (MR.SAVE_NAME_MAX - 1) + "…"
+          and MR.short_save_name("Saved game of mine.ess") == "Saved game of mine")
     check("newest save: a save that fits the load order is one line under The build, and needs nothing",
           rs_.items == [] and "Newest save: Save 41 (Lydia, level 12, Whiterun), 2026-11-28 21:10 — fits the load order"
           in MR.render(rs_))
@@ -6313,7 +6313,7 @@ def client():
                         [hu_.tree.topLevelItem(i).text(0) for i in range(hu_.tree.topLevelItemCount())][-1])
             gtitles_, grows_, gsum_, gnot_ = plug._invoker.invoke(hk_guess_, 30)
             check("hotkeys tab: guessed hotkeys are a group of their own, each with the known uses of the same key under it",
-                  gtitles_ == ["Mod hotkeys (0)", "Guessed hotkeys (1)", "Save read: x.ess (Tester, level 3)"]
+                  gtitles_ == ["Mod hotkeys (0)", "Guessed hotkeys (1)", "Save read: x (Tester, level 3)"]
                   and grows_ == [("Home", "Dodge Menu: dodgekey", "Key Guess", 1)] and "1 guessed" in gsum_
                   and gnot_ == "Save not read: no saves in the profile")
             plug._invoker.invoke(lambda: hw2_.close())
