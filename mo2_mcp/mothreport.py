@@ -10,6 +10,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -196,20 +197,35 @@ def save_items(facts: Facts) -> list[Item]:
     if not missing:
         return []
     named = _names([f"{m['plugin']} ({_why(str(m['status']))})" for m in missing])
-    return [Item("red", f"Your newest save ({save['file']}) needs {_not_on(len(missing))}: {named}. Switch "
+    return [Item("red", f"Your newest save ({_short_save_name(str(save['file']))}) needs {_not_on(len(missing))}: {named}. Switch "
                         f"{'it' if len(missing) == 1 else 'them'} on before loading it, or load an older save, or "
                         "start a new game.")]
+
+
+_GAME_SAVE = re.compile(r"(Save|Autosave|Quicksave)(\d*)(?=[_.])", re.IGNORECASE)
+SAVE_NAME_MAX = 32
+
+
+def _short_save_name(file: str) -> str:
+    """The game's long save file names ("Save19_00000000_0_5072…_1_1.ess") as "Save 19";
+    "Autosave 2" and "Quicksave" the same way. Other names lose ".ess" and are cut to SAVE_NAME_MAX characters."""
+    m = _GAME_SAVE.match(file)
+    if m:
+        kind, number = m.group(1).capitalize(), m.group(2)
+        return kind if kind == "Quicksave" or not number else f"{kind} {int(number)}"
+    name = file[:-4] if file.lower().endswith(".ess") else file
+    return name if len(name) <= SAVE_NAME_MAX else name[:SAVE_NAME_MAX - 1] + "…"
 
 
 def _save_line(save: dict[str, Any]) -> str:
     if save.get("none"):
         return "none in this profile"
     if save.get("error"):
-        return f"couldn't read {save.get('file')} ({save['error']})"
+        return f"couldn't read {_short_save_name(str(save.get('file')))} ({save['error']})"
     missing = save.get("missing") or []
     state = f"needs {_not_on(len(missing))}" if missing else "fits the load order"
-    return (f"{save['file']} ({save.get('player')}, level {save.get('level')}, {save.get('location')}), "
-            f"{_when(float(save.get('when') or 0))} — {state}")
+    return (f"{_short_save_name(str(save['file']))} ({save.get('player')}, level {save.get('level')}, "
+            f"{save.get('location')}), {_when(float(save.get('when') or 0))} — {state}")
 
 
 def render(report: Report, full: list[str] | None = None) -> str:
