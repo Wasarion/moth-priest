@@ -224,13 +224,15 @@ class Panel(QDialog):
         box.setSpacing(8)
         self.read_only = QCheckBox("The AI may only look: nothing is changed, started, downloaded or uploaded", page)
         self.ask_downloads = QCheckBox("Ask me before the AI downloads a file from Nexus", page)
-        self.ask_programs = QCheckBox("Ask me before the AI starts a program from MO2's list", page)
+        self.let_loose = QCheckBox("Let the Moth loose: the AI may start programs from MO2's list without asking me",
+                                   page)
         for box_, name in ((self.read_only, "mothReadOnly"), (self.ask_downloads, "mothAskDownloads"),
-                           (self.ask_programs, "mothAskPrograms")):
+                           (self.let_loose, "mothLetLoose")):
             box_.setObjectName(name)
             box.addWidget(box_)
-        box.addWidget(_text("Installing a mod, uploading your load order and replacing files in a mod are always asked "
-                            "about.", page))
+        box.addWidget(_text("Let the Moth loose starts a program unasked only with the arguments set in MO2. A start with "
+                            "arguments or a working folder the AI chose is still asked about. Installing a mod, uploading "
+                            "your load order and replacing files in a mod are always asked about.", page))
 
         form = QFormLayout()
         form.setContentsMargins(0, 10, 0, 0)
@@ -289,7 +291,7 @@ class Panel(QDialog):
         self.state.setText(self._status())
         self.read_only.setChecked(now.read_only)
         self.ask_downloads.setChecked(now.ask_before_downloads)
-        self.ask_programs.setChecked(now.ask_before_programs)
+        self.let_loose.setChecked(not now.ask_before_programs)
         self.port.setValue(now.port)
         self.extra.setPlainText(now.extra_instructions)
         self.analyzer.setText(now.papyrus_analyzer)
@@ -303,7 +305,7 @@ class Panel(QDialog):
         now = self._now
         shown: dict[str, Any] = {
             "read_only": self.read_only.isChecked(), "ask_before_downloads": self.ask_downloads.isChecked(),
-            "ask_before_programs": self.ask_programs.isChecked(), "port": self.port.value(),
+            "ask_before_programs": not self.let_loose.isChecked(), "port": self.port.value(),
             "extra_instructions": self.extra.toPlainText().strip(), "papyrus_analyzer": self.analyzer.text().strip()}
         before = {"read_only": now.read_only, "ask_before_downloads": now.ask_before_downloads,
                   "ask_before_programs": now.ask_before_programs, "port": now.port,

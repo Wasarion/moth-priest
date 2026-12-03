@@ -121,7 +121,7 @@ class McpPlugin(mobase.IPlugin):
             mobase.PluginSetting("lol_token", "Moved: set your Load Order Library token under Tools > Moth Priest > Settings, where it is hidden. A token typed here is moved there when MO2 starts.", ""),
             mobase.PluginSetting("read_only", "Only let the AI look: every tool that changes, starts, downloads or uploads something is refused", False),
             mobase.PluginSetting("ask_before_downloads", "Ask here in MO2 before the AI downloads a file from Nexus", True),
-            mobase.PluginSetting("ask_before_programs", "Ask here in MO2 before the AI starts a program from MO2's list of executables", True),
+            mobase.PluginSetting("ask_before_programs", "Ask here in MO2 before the AI starts a program from MO2's list of executables (off: Let the Moth loose)", True),
         ]
 
     def init(self, organizer: mobase.IOrganizer) -> bool:

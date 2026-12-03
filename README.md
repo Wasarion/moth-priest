@@ -285,7 +285,7 @@ The panel says each setting in plain words. The same settings are also listed, b
 | Load Order Library token | *(none)* | Your [Load Order Library](https://loadorderlibrary.com) API token (create one under your profile → API on the site) for `share_load_order`. None: uploads are anonymous and expire. Set it in the panel only: it is kept in your Windows profile (`%LOCALAPPDATA%\Moth Priest`), not in MO2's settings, and the panel never shows a saved token again. The plugin never logs or returns it. A token typed into MO2's own `lol_token` setting is moved there when MO2 starts. |
 | `read_only` | off | Only let the AI look. Every tool that changes, downloads or uploads something, or starts a program the AI names, is refused; reading tools and dry runs keep working. |
 | `ask_before_downloads` | on | MO2 asks you before the AI downloads a file from Nexus. The question has a "don't ask again until MO2 restarts" tick box. |
-| `ask_before_programs` | on | MO2 asks you before the AI starts a program from MO2's list, and shows the command. "Don't ask again" covers that exact command until MO2 restarts. Off: programs start unasked with the arguments set in MO2; a start with arguments or a working folder chosen by the AI is still asked about. |
+| `ask_before_programs` | on | MO2 asks you before the AI starts a program from MO2's list, and shows the command. In the Moth Priest window this is the box **Let the Moth loose** (ticked = this setting off). "Don't ask again" covers that exact command until MO2 restarts. Off: programs start unasked with the arguments set in MO2; a start with arguments or a working folder chosen by the AI is still asked about. |
 
 ### Sharing on Load Order Library
 
