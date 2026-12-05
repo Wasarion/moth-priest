@@ -3185,6 +3185,15 @@ def client():
         e,t = call("get_mod", {"name":"nope"}); check("get_mod unknown -> isError", e)
         e,t = call("get_mod_conflicts", {"name":"SSE Engine Fixes"}); c=json.loads(t)
         check("conflicts: Engine Fixes overrides SKSE", not e and c["overrides"][0]["mod"]=="SKSE" and c["overrides"][0]["examples"]==["engine.ini"])
+        check("conflicts: a file whose two copies are byte for byte the same is counted as identical (both engine.ini are empty)",
+              not e and c["overrides"][0].get("identical")==1 and "identical" in c["note"])
+        for n_, body_ in (("SKSE", "a"), ("SSE Engine Fixes", "bb")):
+            open(os.path.join(org.ml.mods[n_].absolutePath(), "diff.ini"), "w").write(body_)
+        e,t = call("get_mod_conflicts", {"name":"SSE Engine Fixes"}); c=json.loads(t)
+        check("conflicts: a file whose copies differ is not identical",
+              not e and c["overrides"][0]["files"]==2 and c["overrides"][0].get("identical")==1)
+        for n_ in ("SKSE", "SSE Engine Fixes"):
+            os.remove(os.path.join(org.ml.mods[n_].absolutePath(), "diff.ini"))
         e,t = call("get_mod_conflicts", {"name":"SKSE"}); c=json.loads(t)
         check("conflicts: SKSE overridden by Engine Fixes, 1 unique file", c["overridden_by"][0]["mod"]=="SSE Engine Fixes" and c["files_without_conflict"]==1)
         e,t = call("get_mod_conflicts", {"name":"Unused"}); check("conflicts of disabled mod refused", e and "disabled" in t)
@@ -4892,16 +4901,23 @@ def client():
         # -- file_winner (virtual Data folder with BSAs) --
         from fixtures import make_bsa as _mk
         mods_root = os.path.join(tmp, "mods")
-        _mk(os.path.join(mods_root, "SKSE", "Bwin.bsa"), {"meshes\\test\\x.nif": b"bsa-x", "meshes\\test\\y.nif": b"bsa-y"})
+        _mk(os.path.join(mods_root, "SKSE", "Bwin.bsa"), {"meshes\\test\\x.nif": b"bsa-x", "meshes\\test\\y.nif": b"bsa-y",
+                                                          "meshes\\test\\z.nif": b"same bytes"}, compress=True)
         os.makedirs(os.path.join(mods_root, "SSE Engine Fixes", "meshes", "test"), exist_ok=True)
         open(os.path.join(mods_root, "SSE Engine Fixes", "meshes", "test", "x.nif"), "wb").write(b"loose")
+        open(os.path.join(mods_root, "SSE Engine Fixes", "meshes", "test", "z.nif"), "wb").write(b"same bytes")
         org.pl.order.append("Bwin.esp"); org.pl.st["Bwin.esp"] = mobase.PluginState.ACTIVE
         e,t = call("file_winner", {"path": "Meshes/Test/X.NIF"}); r=json.loads(t); m = r["matches"][0] if r.get("matches") else {}
         check("file_winner loose over bsa", not e and m.get("path")=="meshes\\test\\x.nif"
               and m["winner"]=={"kind":"mod","owner":"SSE Engine Fixes","size":5}
-              and m["overridden"]==[{"kind":"bsa","owner":"Bwin.esp","archive":"Bwin.bsa","archive_in":"SKSE","size":5}])
+              and [{k: v for k, v in x.items() if k != "size"} for x in m["overridden"]]
+                  ==[{"kind":"bsa","owner":"Bwin.esp","archive":"Bwin.bsa","archive_in":"SKSE","same_as_winner":False}])
+        e,t = call("file_winner", {"path": "meshes/test/z.nif"}); r=json.loads(t); m = r["matches"][0] if r.get("matches") else {}
+        check("file_winner: a losing copy in a compressed BSA that is byte for byte the winner is marked same_as_winner",
+              not e and m["winner"]["owner"]=="SSE Engine Fixes" and m["overridden"][0].get("same_as_winner") is True
+              and "same_as_winner" in r.get("note", ""))
         e,t = call("file_winner", {"path": "meshes\\test\\*.nif"}); r=json.loads(t)
-        check("file_winner glob", not e and [x["path"] for x in r["matches"]]==["meshes\\test\\x.nif","meshes\\test\\y.nif"]
+        check("file_winner glob", not e and [x["path"] for x in r["matches"]]==["meshes\\test\\x.nif","meshes\\test\\y.nif","meshes\\test\\z.nif"]
               and r["matches"][1]["winner"]["owner"]=="Bwin.esp")
         e,t = call("file_winner", {"path": "meshes/none.nif"}); r=json.loads(t)
         check("file_winner missing", not e and r["matches"]==[])
