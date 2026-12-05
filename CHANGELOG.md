@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0 (not released yet)
+
+- **Texture slots by shader type.** `inspect_nif` says what each texture slot is for under its shader type (on a face, slot 3 is the detail map and slot 6 the tint) and whether the vanilla shader reads it. `missing_assets` gives each missing texture inside a mesh its shader type and use; a missing file in a slot the vanilla shader doesn't read stays counted but is marked and counted apart (`vanilla_unread`), since Community Shaders may read it. The Full Moth Report names that count. Sources: nif.xml and CommonLibSSE-NG's lighting materials; the idea comes from houseCARL by Avick3110 (no code taken).
+
 ## 1.1.0
 
 - **The Moth Report.** One click on the moth in MO2's toolbar (or Tools → Moth Report) opens a short plain-text report: a verdict first (🟢 *Your game is safe to play*, 🟡 *Play, but read this first*, 🔴 *Don't play yet*), what needs you, what has changed since your last report of this profile (mods, plugins, load order, game version, game folder), and the build in one line. The quick checks take seconds: missing masters, SKSE and SKSE plugins that don't fit the game, a program from MO2 still running, the game folder, MO2's notifications, Overwrite and new crash logs. **The Full Moth Report** button adds the slow checks in the background. The last report is kept as `Moth Report.txt` in the profile folder. New tool `moth_report` gives the AI the same report. Reads only.

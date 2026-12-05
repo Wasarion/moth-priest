@@ -1128,6 +1128,32 @@ def pure_tests():
     sh = r.shaders[0] if r.shaders else None
     check("nif lighting shader", sh is not None and (sh.block, sh.kind, sh.name, sh.shader_type, sh.texture_set) == (1, "lighting", "Plate", "EnvironmentMap", 2)
           and {"specular", "environment_map", "double_sided"} <= set(sh.flags) and "parallax" not in sh.flags)
+    su_ = nif.slot_use
+    check("nif slot use by shader type (nif.xml + CommonLibSSE's lighting materials): what each slot is and "
+          "whether the vanilla shader reads it",
+          su_(0, "SkinTint", []) == ("diffuse", True) and su_(1, "HairTint", []) == ("normal", True)
+          and su_(3, "FaceTint", []) == ("detail", True) and su_(6, "FaceTint", []) == ("tint", True)
+          and su_(2, "FaceTint", []) == ("subsurface", True) and su_(4, "FaceTint", [])[1] is False
+          and su_(2, "SkinTint", []) == ("glow", False) and su_(2, "SkinTint", ["soft_lighting"]) == ("rim/soft light", True)
+          and su_(6, "SkinTint", [])[1] is False and su_(6, "HairTint", [])[1] is False and su_(3, "HairTint", [])[1] is False
+          and su_(2, "Glow", []) == ("glow", True) and su_(3, "Parallax", []) == ("height", True)
+          and su_(3, "ParallaxOcclusion", []) == ("height", True) and su_(3, "Default", [])[1] is False
+          and su_(4, "EnvironmentMap", []) == ("cubemap", True) and su_(5, "EyeEnvironmentMap", []) == ("envmask", True)
+          and su_(6, "EnvironmentMap", [])[1] is False and su_(6, "MultiLayerParallax", []) == ("inner layer", True)
+          and su_(3, "MultiLayerParallax", [])[1] is False
+          and su_(7, "Default", []) == ("backlight", False) and su_(7, "Default", ["back_lighting"]) == ("backlight", True)
+          and su_(7, "Default", ["model_space_normals"]) == ("specular", True)
+          and su_(4, "TreeAnim", []) == ("cubemap", None) and su_(6, "Snow", [])[1] is None)
+    r2_ = nif.read(make_nif([("BSTriShape", nif_shape(0)), ("BSLightingShaderProperty", nif_lighting_shader(4, 0, 0, 2, name=0)),
+                             ("BSShaderTextureSet", nif_texture_set(["textures\f_d.dds", "", "", "textures\f_detail.dds", "",
+                                                                     "textures\f_unread.dds", "textures\f_tint.dds", ""]))], strings=["Head"]))
+    check("nif: each texture-set slot knows its number, and texture_use gives the shader type, its use and whether "
+          "the vanilla shader reads it",
+          [(t.index, nif.texture_use(r2_, t)) for t in r2_.textures]
+          == [(0, ("FaceTint", "diffuse", True)), (3, ("FaceTint", "detail", True)), (5, ("FaceTint", "envmask", False)),
+              (6, ("FaceTint", "tint", True))]
+          and nif.texture_use(nif.read(make_nif([("BSShaderTextureSet", nif_texture_set(slots))])),
+                              nif.read(make_nif([("BSShaderTextureSet", nif_texture_set(slots))])).textures[0]) == (None, None, None))
     check("nif effect shader block", len(r.shaders) == 2 and (r.shaders[1].kind, r.shaders[1].shader_type, r.shaders[1].texture_set) == ("effect", None, None))
     check("nif shape names", r.names == {0: "Plate", 1: "Plate"})
     check("nif fallout 4 refused", raises(nif.NifError, nif.read, make_nif([("NiNode", bytes(8))], bs_version=130)))
@@ -1393,7 +1419,7 @@ def mothreport_pure():
           MR.load(d_) == json.loads(json.dumps(st0_)) and path_ == os.path.join(d_, "Moth Report.txt")
           and open(path_, encoding="utf-8").read() == text0_)
     res_ = {"check_outputs": {"outputs": [{"mod": "Pandora_Output", "verdict": "out of date: rerun Pandora"}, {"mod": "DynDOLOD Output", "verdict": "up to date"}]},
-            "missing_assets": {"missing": 3, "vanilla_missing": 10, "nif_textures": {"missing": 2}},
+            "missing_assets": {"missing": 3, "vanilla_missing": 10, "nif_textures": {"missing": 2, "vanilla_unread": 1}},
             "check_scripts": {"properties": {"undeclared": 4, "missing_scripts": 1}, "overrides": {"overridden": 2}, "log": {"found": True, "errors": 7}},
             "check_archives": {"summary": {"archives": 40, "problems": 0}},
             "check_animations": {"files": 900, "problems": {"le": 1, "xml": 0}},
@@ -1408,7 +1434,7 @@ def mothreport_pure():
     print("mothreport full:", fl_, [i.text for i in fi_])
     check("mothreport: The Full Moth Report has one line per check, in a fixed order, and a check that failed says so",
           len(fl_) == 9 and fl_[0].startswith("Outputs: 1 of 2 out of date") and fl_[-2] == "Textures: could not run: archive locked"
-          and fl_[3] == "Archives: 40 checked, none with problems" and "Missing meshes and textures: 5" in fl_[1])
+          and fl_[3] == "Archives: 40 checked, none with problems" and fl_[1] == "Missing meshes and textures: 5 that nothing provides (1 in a mesh slot the vanilla game doesn't read)")
     check("mothreport: Nexus updates are one line: which mods have newer files (installed → newer version) and retired files",
           fl_[-1] == "Nexus updates: 2 of 40 checked mods have newer files: USSEP 4.3.9b → 4.3.9c, SkyUI 6.10 → 6.11; "
                      "1 installed file retired by its author")
@@ -5042,6 +5068,7 @@ def client():
         check("inspect_nif loose winner, shader and texture status", not e and r["from"]["owner"]=="SSE Engine Fixes"
               and r["format"].startswith("Skyrim SE") and r["shapes"]==["Plate01"] and sh.get("type")=="EnvironmentMap"
               and [(x["slot"], x["status"]) for x in sh["textures"]]==[("diffuse","SSE Engine Fixes"),("normal","missing"),("envmask","SSE Engine Fixes")]
+              and [(x["use"], x["vanilla_reads"]) for x in sh["textures"]]==[("diffuse",True),("normal",True),("envmask",True)]
               and any("environment map" in m for m in r["markers"]))
         e,t = call("inspect_nif", {"path": "test\\n.nif", "source": "Nwin.esp"}); r = json.loads(t) if not e else {}
         check("inspect_nif reads a chosen source inside a compressed BSA", not e and r["from"]["archive"]=="Nwin.bsa"
@@ -5486,7 +5513,11 @@ def client():
             ("STAT", 0x01000807, [("EDID", zs("Van")), ("MODL", zs("test\\van.nif"))], 0),
             ("STAT", 0x01000808, [("EDID", zs("Cc")), ("MODL", zs("test\\cc.nif"))], 0),
             ("STAT", 0x01000809, [("EDID", zs("Inh")), ("MODL", zs("test\\inh.nif"))], 0),
-            ("STAT", 0x0100080A, [("EDID", zs("Skin")), ("MODL", zs("test\\skin.nif"))], 0)])
+            ("STAT", 0x0100080A, [("EDID", zs("Skin")), ("MODL", zs("test\\skin.nif"))], 0),
+            ("STAT", 0x0100080B, [("EDID", zs("Unread")), ("MODL", zs("test\\unread.nif"))], 0)])
+        open(os.path.join(sse, "meshes", "test", "unread.nif"), "wb").write(_nif([("BSTriShape", _sh(-1)),
+            ("BSLightingShaderProperty", _ls(0, 0, 0, 2)), ("BSShaderTextureSet", _ts(
+                ["textures\\test\\present_d.dds", "", "", "", "", "", "textures\\unread_gone.dds", ""]))]))
         open(os.path.join(sse, "meshes", "test", "skin.nif"), "wb").write(_nif([("BSTriShape", _sh(-1)),
             ("BSLightingShaderProperty", _ls(5, 0x2, 0, 2)), ("BSShaderTextureSet", _ts(["textures\\actors\\skin_gone.dds"]))]))
         open(os.path.join(sse, "meshes", "test", "tex.nif"), "wb").write(_nif([("BSShaderTextureSet", _ts(
@@ -5516,11 +5547,16 @@ def client():
         e,t = call("missing_assets"); nt = json.loads(t).get("nif_textures", {}) if not e else {}
         g = nt.get("groups", [{}])[0] if nt.get("groups") else {}
         check("missing_assets: missing textures inside meshes, by the mod that ships the mesh",
-              not e and nt.get("missing")==1 and len(nt["groups"])==1 and g.get("mod")=="SSE Engine Fixes" and g.get("nifs")==1
-              and g.get("examples")==[{"nif":"meshes\\test\\tex.nif","slot":"normal","path":"textures\\nope_n.dds"}])
+              not e and nt.get("missing")==2 and len(nt["groups"])==1 and g.get("mod")=="SSE Engine Fixes" and g.get("nifs")==2
+              and {"nif":"meshes\\test\\tex.nif","slot":"normal","path":"textures\\nope_n.dds"} in g.get("examples", []))
+        check("missing_assets: a missing texture in a slot the vanilla shader doesn't read stays counted, labelled, "
+              "with the shader type and the slot's use, and counted on its own line",
+              {"nif":"meshes\\test\\unread.nif","slot":"multilayer","path":"textures\\unread_gone.dds","shader":"Default",
+               "use":"multilayer","vanilla_reads":False} in g.get("examples", [])
+              and nt.get("vanilla_unread")==1 and g.get("vanilla_unread")==1 and "Community Shaders may read" in json.loads(t).get("note", ""))
         check("missing_assets: unreadable meshes listed, base-game meshes skipped",
               "meshes\\test\\broken.nif" in [x["nif"] for x in nt.get("unreadable_nifs", [])]
-              and "meshes\\test\\van.nif" not in [x["nif"] for x in nt.get("unreadable_nifs", [])] and nt.get("nifs_read")==3)  # tex.nif, inh.nif, skin.nif
+              and "meshes\\test\\van.nif" not in [x["nif"] for x in nt.get("unreadable_nifs", [])] and nt.get("nifs_read")==4)  # tex.nif, inh.nif, skin.nif, unread.nif
         check("missing_assets: Creation Club archives skipped like the base game", "cc_gone" not in json.dumps(nt))
         check("missing_assets: a missing texture the base-game copy also names is only counted",
               "inherited_gone" not in json.dumps(nt.get("groups", [])) and nt.get("vanilla_missing")==1)

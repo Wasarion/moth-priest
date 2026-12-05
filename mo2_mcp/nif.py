@@ -4,6 +4,12 @@ Only the blocks that hold textures or shader settings are decoded; every other b
 by its size from the header. Supports Skyrim SE (BS version 100) and Skyrim LE (BS version 82-83); Fallout 4 files (130) are refused.
 Layouts follow niftools' nif.xml (https://github.com/niftools/nifxml, BSD licence), with one
 deviation noted at the lighting shader (BS version 82); no code was copied from it. No MO2 import: works on the bytes of one file.
+
+What each texture-set slot is for, by lighting shader type (slot_use), follows nif.xml's notes on BSShaderTextureSet
+and BSLightingShaderType, checked against the texture members of the game's lighting materials as CommonLibSSE-NG
+lists them (BSLightingShaderMaterial*.h, MIT). The idea of naming slots by shader type comes from houseCARL
+(Avick3110, Nexus 181738); no code was taken. It describes the vanilla shader only: Community Shaders (Extended
+Materials, True PBR) reads more slots, so "not read" is a label, never a reason to hide a missing file.
 """
 
 from __future__ import annotations
@@ -12,6 +18,15 @@ import struct
 from dataclasses import dataclass, field
 
 SET_SLOTS = ("diffuse", "normal", "glow", "parallax", "cubemap", "envmask", "multilayer", "backlight")
+# Shader types whose slots are known (every lighting material reads diffuse and normal; slot 2 with rim or soft
+# lighting, slot 7 with back lighting or model-space normals); landscape, LOD, tree, snow and cloud types are not.
+_EXTRA_SLOTS = {
+    "Default": {}, "SkinTint": {}, "HairTint": {},
+    "EnvironmentMap": {4: "cubemap", 5: "envmask"}, "EyeEnvironmentMap": {4: "cubemap", 5: "envmask"},
+    "Glow": {2: "glow"}, "Parallax": {3: "height"}, "ParallaxOcclusion": {3: "height"},
+    "FaceTint": {2: "subsurface", 3: "detail", 6: "tint"},
+    "MultiLayerParallax": {4: "cubemap", 5: "envmask", 6: "inner layer"},
+}
 
 
 # BSLightingShaderProperty shader types, 0..20
@@ -34,6 +49,44 @@ NAMED = {"NiNode", "BSFadeNode", "BSLeafAnimNode", "BSMultiBoundNode", "BSOrdere
 SHAPES = {"BSTriShape", "BSDynamicTriShape", "BSSubIndexTriShape", "BSMeshLODTriShape", "BSLODTriShape", "NiTriShape", "NiTriStrips"}
 
 
+def slot_use(index: int, shader_type: str | None, flags: list[str]) -> tuple[str, bool | None]:
+    """What texture-set slot `index` is for under a lighting shader of this type, and whether the vanilla shader reads
+    it: True, False, or None when the type's slots aren't known (landscape, LOD, tree, snow, cloud)."""
+    generic = SET_SLOTS[index] if 0 <= index < len(SET_SLOTS) else f"slot{index}"
+    extra = _EXTRA_SLOTS.get(shader_type or "")
+    if extra is None:
+        return generic, None
+    if index in (0, 1):
+        return generic, True
+    if index in extra:
+        return extra[index], True
+    if index == 2 and {"rim_lighting", "soft_lighting"} & set(flags):
+        return "rim/soft light", True
+    if index == 7 and "back_lighting" in flags:
+        return "backlight", True
+    if index == 7 and "model_space_normals" in flags:
+        return "specular", True
+    return generic, False
+
+
+Use = tuple[str | None, str | None, bool | None]  # (shader type, what the slot is for, read by the vanilla shader)
+
+
+def texture_use(mesh: Nif, tex: TexSlot) -> Use:
+    """(shader type, use, read by the vanilla shader) for a texture-set slot, from the lighting shaders that use the
+    set; (None, None, None) when no lighting shader does. A set shared by several shaders counts as read if any reads it."""
+    if tex.kind != "set":
+        return None, None, None
+    users = [sh for sh in mesh.shaders if sh.kind == "lighting" and sh.texture_set == tex.block]
+    if not users:
+        return None, None, None
+    uses = [slot_use(tex.index, sh.shader_type, sh.flags) for sh in users]
+    reads = [r for _, r in uses]
+    read: bool | None = True if True in reads else (None if None in reads else False)
+    pick = next((i for i, r in enumerate(reads) if r is read), 0)
+    return users[pick].shader_type, uses[pick][0], read
+
+
 def flag_names(flags1: int, flags2: int) -> list[str]:
     words = {1: flags1, 2: flags2}
     return [name for (w, bit), name in FLAGS.items() if words[w] >> bit & 1]
@@ -49,6 +102,7 @@ class TexSlot:
     kind: str       # "set" (BSShaderTextureSet) | "effect" (BSEffectShaderProperty)
     slot: str       # SET_SLOTS name, or "source"/"greyscale" for an effect shader
     path: str       # as written in the file
+    index: int = -1  # slot number in a texture set (0..7); -1 for an effect shader
 
 
 @dataclass
@@ -168,7 +222,7 @@ def _decode(nif: Nif, i: int, kind: str, b: _Reader) -> None:
         for n in range(b.u32()):
             path = b.sized()
             if path:
-                nif.textures.append(TexSlot(i, "set", SET_SLOTS[n] if n < len(SET_SLOTS) else f"slot{n}", path))
+                nif.textures.append(TexSlot(i, "set", SET_SLOTS[n] if n < len(SET_SLOTS) else f"slot{n}", path, n))
     elif kind == "BSEffectShaderProperty":
         name = _name(nif, b.i32())
         b.take(4 * b.u32())          # extra data refs

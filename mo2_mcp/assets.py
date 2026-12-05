@@ -130,12 +130,13 @@ def missing(asks: list[Ask], official_paths: set[str], exists, official_plugins:
 
 
 def nif_textures(nif_paths: set[str], index: vfs.Vfs, read, game_archives: set[str],
-                 include_official: bool = False) -> tuple[dict[str, tuple[str, list[tuple[str, str]]]], list[dict[str, str]]]:
-    """Texture paths inside the winning copy of each mesh: nif path -> (owner of that copy, [(slot, path)]),
+                 include_official: bool = False) -> tuple[dict[str, tuple[str, list[tuple[str, str, nif.Use]]]], list[dict[str, str]]]:
+    """Texture paths inside the winning copy of each mesh: nif path -> (owner of that copy, [(slot, path, use)]) with
+    use = nif.texture_use (shader type, what the slot is for, read by the vanilla shader),
     and the meshes that could not be read. Meshes won by one of the game's own archives (game_archives,
     lower-case names) are skipped unless include_official: their textures are the base game's.
     read(path, source) -> bytes."""
-    out: dict[str, tuple[str, list[tuple[str, str]]]] = {}
+    out: dict[str, tuple[str, list[tuple[str, str, nif.Use]]]] = {}
     unreadable: list[dict[str, str]] = []
     for path in sorted(nif_paths):
         sources = index.files.get(path)
@@ -151,9 +152,9 @@ def nif_textures(nif_paths: set[str], index: vfs.Vfs, read, game_archives: set[s
             continue
         # skin and face tint shaders get their textures from the race's skin texture sets at runtime
         runtime = {sh.texture_set for sh in mesh.shaders if sh.shader_type in RUNTIME_SKIN}
-        found = [(t.slot, asset_path(t.path.encode("cp1252", "replace"), "textures")) for t in mesh.textures
+        found = [(t, asset_path(t.path.encode("cp1252", "replace"), "textures")) for t in mesh.textures
                  if t.block not in runtime]
-        out[path] = (win.owner, [(slot, p) for slot, p in found if p])
+        out[path] = (win.owner, [(t.slot, p, nif.texture_use(mesh, t)) for t, p in found if p])
     return out, unreadable
 
 
