@@ -16,7 +16,10 @@ You can ask things like:
 - "Did all my SKSE plugins load the last time I started the game?"
 - "I added a few mods since yesterday. Do I need to rerun Pandora, TexGen or DynDOLOD?"
 - "How many full plugin slots am I using, and which plugins could be flagged light without changing FormIDs?"
-- "Did every Community Shaders feature load, and is an old feature mod overriding the AIO?"
+- "Is my game safe to play right now?" (or one click on the moth in MO2's toolbar: the Moth Report)
+- "Did every Community Shaders feature load, is my chosen preset installed, and is an old feature mod overriding the AIO?"
+- "Which of my mods have newer files on Nexus?"
+- "Is there anything in the game folder that shouldn't be there?"
 - "Sort with LOOT and tell me what moved."
 - "The game just crashed. Which mods does the crash log point at?"
 - "Which menu settings will I have to set again by hand on a new character?" / "Do any hotkeys collide?"
@@ -25,6 +28,8 @@ You can ask things like:
 - "Switch to my Mod Dev profile." / "What is MO2 warning me about?"
 
 The assistant reads and changes MO2 through MO2's own plugin interface, so everything it does is exactly what you would have clicked, and MO2 keeps its own files consistent.
+
+Some of it works without any AI at all, right in MO2: **the Moth Report** (one click on the moth in the toolbar: is the game safe to play, and what changed since last time), a status light, and **Menus**, **Hotkeys** and **Shaders** tabs that show your settings menus, your hotkeys and Community Shaders before you start the game.
 
 **You stay in charge:** installing a mod always needs your **Yes** in an MO2 dialog, new mods arrive disabled, files are moved but never deleted, and nothing can be changed while a tool such as xEdit or DynDOLOD is still running, or while a window in MO2 is waiting for you (Settings, an install question, a FOMOD installer).
 
@@ -338,6 +343,9 @@ What ran live, and what did not yet:
 - `check_menus` found 32 MCMs and 5 other menus in about 10 s, every name as shown in game, and reads the values of the plain SkyUI menus from the newest save (27 Nov). The Menus and Hotkeys tabs run in the real MO2 window; `check_hotkeys` found 2 real conflicts.
 - The known crash patterns in `read_crash_log` matched a real crash log (27 Nov).
 - `compile_papyrus` (with the name replacing), `decompile_papyrus` and `lint_papyrus` ran on 27 Nov with Papyrus Analyzer 0.6.0.
+- `check_game_folder` ran live on 29 Nov: nothing needed attention (SKSE fits 1.7.104, CKPE's `winhttp.dll` was recognised, only Creation Kit material in the real Data folder).
+- The Moth Report ran live from 29 Nov: the quick report was green, and the Full Moth Report found three LOD and patcher outputs out of date. Its Nexus update check (`check_updates`), the plugin slots and the newest-save check ran live on 1 Dec.
+- The Shaders tab and the Community Shaders line in the Moth Report ran live on 5 Dec: 46 features, 4 presets with the chosen baseline marked and 0 problems on the Step build; in a profile with Community Shaders switched off, the tab just says so.
 - Not yet: the log part of `check_scripts` is only tested on a made-up log, because Papyrus logging is off on the test build.
 
 ## Limits
