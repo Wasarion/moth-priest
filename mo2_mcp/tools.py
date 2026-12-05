@@ -124,7 +124,8 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  self.vanilla_assets, main_thread=False, timeout=900),
             Tool("inspect_nif", "Look inside a mesh (.nif), loose or in a BSA: format (SE or LE), block types, shape names, "
                  "each shader with its type and main flags, and every texture it uses with the mod that provides it or "
-                 "'missing'; markers for PBR, parallax and environment-map meshes. 'source' reads another mod's or "
+                 "'missing', what the slot is for under that shader type and whether the vanilla shader reads it; "
+                 "markers for PBR, parallax and environment-map meshes. 'source' reads another mod's or "
                  "archive's copy instead of the winner. Reads only.",
                  {"path": s, "source": s}, self.inspect_nif, required=["path"], main_thread=False, timeout=120),
             Tool("file_origins", "Which mod wins a file in the virtual Data folder, and which mods it overrides. Path relative to Data, e.g. 'meshes/x.nif'.",
@@ -274,7 +275,9 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  "folder provides (loose files and BSAs both count). Only the winning version of each record is checked; "
                  "grouped by the plugin that wins it, with example records (FormID, type, EditorID) and paths. Paths "
                  "Bethesda's own plugins also ask for are only counted. Filters: plugins (only records these win), "
-                 "include_official. Reads files only; can take a minute.",
+                 "include_official. nif_textures (on by default) adds the textures named inside those meshes, with "
+                 "the shader type and slot use; a slot the vanilla shader doesn't read is marked, not dropped (Community "
+                 "Shaders may read it). Reads files only; can take a minute.",
                  {"plugins": names, "include_official": b, "nif_textures": b, "max_groups": {"type": "integer"},
                   "examples": {"type": "integer"}},
                  self.missing_assets, main_thread=False, timeout=900),

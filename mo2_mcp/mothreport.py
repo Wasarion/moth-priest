@@ -319,7 +319,9 @@ def _full_one(name: str, r: dict[str, Any], items: list[Item]) -> str:
         if n:
             items.append(Item("amber", f"{_count(n, 'mesh or texture path')} that records or meshes ask for, and "
                                        "nothing provides (ask for missing_assets to see them)."))
-        return f"{n} that nothing provides" if n else "none"
+        unread = _n(r, "nif_textures", "vanilla_unread")
+        note = f" ({unread} in a mesh slot the vanilla game doesn't read)" if unread else ""
+        return f"{n} that nothing provides{note}" if n else "none"
     if name == "check_scripts":
         missing = _n(r, "properties", "missing_scripts")
         if missing:

@@ -1172,7 +1172,11 @@ class ChecksTools(ToolsBase):
         def texture(t: nif.TexSlot) -> dict[str, Any]:
             path = assets.asset_path(t.path.encode("cp1252", "replace"), "textures")
             win = index.files.get(path)
-            return {"slot": t.slot, "path": path, "status": win[0].owner if win else "missing"}
+            row: dict[str, Any] = {"slot": t.slot, "path": path, "status": win[0].owner if win else "missing"}
+            _shader, use, reads = nif.texture_use(mesh, t)
+            if use is not None:
+                row.update(use=use, vanilla_reads=reads)
+            return row
 
         by_block: dict[int, list[nif.TexSlot]] = {}
         for t in mesh.textures:
@@ -1611,10 +1615,10 @@ class ChecksTools(ToolsBase):
 
             textures, bad_nifs = assets.nif_textures(meshes, index, read_nif, game, include_official)
             ngroups: dict[str, dict[str, Any]] = {}
-            n_missing = n_vanilla = 0
+            n_missing = n_vanilla = n_unread = 0
             for mesh_path, (owner, slots) in textures.items():
                 base: set[str] | None = None
-                for slot, tex in slots:
+                for slot, tex, (shader, use, reads) in slots:
                     if tex in index.files or assets.allowed(tex):
                         continue
                     if base is None:
@@ -1627,13 +1631,21 @@ class ChecksTools(ToolsBase):
                     g["nifs"].add(mesh_path)
                     g["missing"] += 1
                     g["files"].add(tex)
+                    if reads is False:  # still counted: Community Shaders may read the slot
+                        n_unread += 1
+                        g["vanilla_unread"] = g.get("vanilla_unread", 0) + 1
                     if len(g["examples"]) < n_examples:
-                        g["examples"].append({"nif": mesh_path, "slot": slot, "path": tex})
+                        row: dict[str, Any] = {"nif": mesh_path, "slot": slot, "path": tex}
+                        if shader is not None:
+                            row.update(shader=shader, use=use, vanilla_reads=reads)
+                        g["examples"].append(row)
             nrows = sorted(ngroups.values(), key=lambda g: (-g["missing"], g["mod"]))
             for g in nrows:
                 g["nifs"], g["files"] = len(g["nifs"]), len(g["files"])
             section: dict[str, Any] = {"nifs_read": len(textures), "missing": n_missing, "vanilla_missing": n_vanilla,
                                        "groups": nrows[:max_groups]}
+            if n_unread:
+                section["vanilla_unread"] = n_unread
             if len(nrows) > max_groups:
                 section["more_groups"] = len(nrows) - max_groups
             if bad_nifs:
@@ -1643,7 +1655,10 @@ class ChecksTools(ToolsBase):
                           "provides, grouped by the plugin that wins the record ('missing': record fields, 'files': different files). vanilla_missing: missing paths Bethesda's own "
                           "plugins ask for too (counted, not listed). nif_textures: textures named inside the winning copy of each mesh "
                           "those records use, grouped by the mod that ships the mesh (meshes from the game's own archives "
-                          "are skipped unless include_official). Look a record "
+                          "are skipped unless include_official); each example names the lighting shader type and what "
+                          "the slot is for, and vanilla_reads=false (counted in vanilla_unread) marks a slot the vanilla "
+                          "shader of that type doesn't read: still counted, as Community Shaders may read it "
+                          "(Extended Materials, True PBR). Look a record "
                           "up in xEdit by its FormID, or in game with DevBench. Reads files only.")
         return result
 
