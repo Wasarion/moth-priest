@@ -3,6 +3,7 @@
 ## 1.2.0 (not released yet)
 
 - **Texture slots by shader type.** `inspect_nif` says what each texture slot is for under its shader type (on a face, slot 3 is the detail map and slot 6 the tint) and whether the vanilla shader reads it. `missing_assets` gives each missing texture inside a mesh its shader type and use; a missing file in a slot the vanilla shader doesn't read stays counted but is marked and counted apart (`vanilla_unread`), since Community Shaders may read it. The Full Moth Report names that count. Sources: nif.xml and CommonLibSSE-NG's lighting materials; the idea comes from houseCARL by Avick3110 (no code taken).
+- **Identical copies.** `file_winner` marks each losing copy that holds exactly the winner's bytes (`same_as_winner`), BSA copies included, and `get_mod_conflicts` counts per mod how many conflicting files are byte for byte the same (`identical`): that part of a conflict changes nothing in game. `get_mod_conflicts` now reads the files on a worker thread, asking MO2 for the conflicts on its own thread. Idea from houseCARL (no code taken).
 
 ## 1.1.0
 

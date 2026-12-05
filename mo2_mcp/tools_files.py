@@ -2,7 +2,8 @@
 plan for xEdit, and what swapping one mod for another would change.
 
 get_mod_conflicts follows the approach of Antiarc123's "MCP - MO2" plugin (Nexus Mods site mod 2549,
-GPL-3.0-or-later).
+GPL-3.0-or-later). Marking copies that are byte for byte the same (a conflict that changes nothing in game) is an idea
+from houseCARL (Avick3110, Nexus 181738); no code was taken.
 """
 from __future__ import annotations
 
@@ -19,6 +20,30 @@ from . import modcompare, outputs, patches, pex, records, saves, skseinfo, tooll
 from .mcp import ToolError
 from .skse import dll_file_version, parse_skse_log
 from .tools_base import OFFICIAL, ToolsBase, _flag, _unreadable_archives, _walk_visible, log
+
+
+COMPARE_LIMIT = 512 * 1024 * 1024  # bytes: a bigger file is not compared (same_as_winner / identical left out)
+COMPARE_BUDGET = 2 * 1024 * 1024 * 1024  # bytes read in all by one get_mod_conflicts call before it stops comparing
+
+
+def same_loose(a: str, b: str) -> bool | None:
+    """Whether two loose files hold the same bytes: False at once when the sizes differ; None when either can't be
+    read or is past COMPARE_LIMIT."""
+    try:
+        size = os.path.getsize(a)
+        if size != os.path.getsize(b):
+            return False
+        if size > COMPARE_LIMIT:
+            return None
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            while True:
+                x, y = fa.read(1 << 20), fb.read(1 << 20)
+                if x != y:
+                    return False
+                if not x:
+                    return True
+    except OSError:
+        return None
 
 
 class FilesTools(ToolsBase):
@@ -56,61 +81,133 @@ class FilesTools(ToolsBase):
             paths = sorted(p for p in index.files if fnmatch.fnmatchcase(p, pattern))
         else:
             paths = [pattern] if pattern in index.files else []
-        result: dict[str, Any] = {"matches": [{"path": p, "winner": show(index.files[p][0]),
-                                               "overridden": [show(x) for x in index.files[p][1:]]} for p in paths[:limit]]}
+        cache: dict[str, Any] = {}
+
+        def same(p: str, win: vfs.Source, other: vfs.Source) -> bool | None:
+            if win.kind != "bsa" and other.kind != "bsa":
+                if win.size != other.size:
+                    return False
+            if max(win.size, other.size) > COMPARE_LIMIT:
+                return None
+            try:
+                return vfs.read(inp, p, win, cache) == vfs.read(inp, p, other, cache)
+            except (OSError, KeyError, ValueError):
+                return None
+
+        def match(p: str) -> dict[str, Any]:
+            win, *rest = index.files[p]
+            overridden = []
+            for x in rest:
+                row = show(x)
+                same_ = same(p, win, x)
+                if same_ is not None:
+                    row["same_as_winner"] = same_
+                overridden.append(row)
+            return {"path": p, "winner": show(win), "overridden": overridden}
+
+        result: dict[str, Any] = {"matches": [match(p) for p in paths[:limit]]}
         if len(paths) > limit:
             result["more"] = len(paths) - limit
+        if any(m["overridden"] for m in result["matches"]):
+            result["note"] = ("same_as_winner: whether a losing copy holds exactly the winner's bytes (true: that "
+                              "conflict changes nothing in game). Left out for a copy that couldn't be read or is over "
+                              f"{COMPARE_LIMIT // (1024 * 1024)} MB.")
         if index.unreadable:
             result["archives_unreadable"] = _unreadable_archives(index)
         return result
 
     def get_mod_conflicts(self, args: dict[str, Any]) -> Any:
-        ml = self.org.modList()
-        name = self._mod_name(args["name"])
-        mod = ml.getMod(name)
-        if mod.isSeparator():
-            raise ToolError(f"'{name}' is a separator.")
-        if not _flag(ml.state(name), mobase.ModState.ACTIVE):
-            raise ToolError(f"'{name}' is disabled. MO2 only tracks conflicts of enabled mods.")
         examples = min(max(0, int(args.get("examples", 5))), 100)
-        root = mod.absolutePath()
-        beats: dict[str, list[str]] = collections.defaultdict(list)
-        loses: dict[str, list[str]] = collections.defaultdict(list)
-        checked = unique = 0
-        truncated = False
-        visible, _hidden = _walk_visible(root)
-        for shown in visible:
-            if checked >= 50000:
-                truncated = True
-                break
-            checked += 1
-            origins = list(self.org.getFileOrigins(shown.replace("/", os.sep)))
-            if name not in origins:
-                continue
-            if origins[0] == name:
-                if len(origins) == 1:
-                    unique += 1
-                for other in origins[1:]:
-                    beats[other].append(shown)
-            else:
-                loses[origins[0]].append(shown)
-        known = set(ml.allMods())
+
+        def collect() -> dict[str, Any]:  # every MO2 call, on MO2's GUI thread
+            ml = self.org.modList()
+            name = self._mod_name(args["name"])
+            mod = ml.getMod(name)
+            if mod.isSeparator():
+                raise ToolError(f"'{name}' is a separator.")
+            if not _flag(ml.state(name), mobase.ModState.ACTIVE):
+                raise ToolError(f"'{name}' is disabled. MO2 only tracks conflicts of enabled mods.")
+            root = mod.absolutePath()
+            beats: dict[str, list[str]] = collections.defaultdict(list)
+            loses: dict[str, list[str]] = collections.defaultdict(list)
+            checked = unique = 0
+            truncated = False
+            visible, _hidden = _walk_visible(root)
+            for shown in visible:
+                if checked >= 50000:
+                    truncated = True
+                    break
+                checked += 1
+                origins = list(self.org.getFileOrigins(shown.replace("/", os.sep)))
+                if name not in origins:
+                    continue
+                if origins[0] == name:
+                    if len(origins) == 1:
+                        unique += 1
+                    for other in origins[1:]:
+                        beats[other].append(shown)
+                else:
+                    loses[origins[0]].append(shown)
+            known = set(ml.allMods())
+            others = set(beats) | set(loses)
+            return {"name": name, "root": root, "priority": ml.priority(name), "checked": checked, "unique": unique,
+                    "truncated": truncated, "beats": beats, "loses": loses,
+                    "priorities": {k: ml.priority(k) if k in known else None for k in others},
+                    "folders": {k: ml.getMod(k).absolutePath() for k in others if k in known},
+                    "data": self.org.managedGame().dataDirectory().absolutePath()}
+
+        c = self.invoke(collect, 120)
+        folders = dict(c["folders"], data=c["data"])
+        budget = [COMPARE_BUDGET]
+        skipped = [0]
+
+        def identical(other: str, files: list[str]) -> int | None:
+            folder = folders.get(other)
+            if folder is None:
+                return None
+            n = 0
+            for f in files:
+                a, b = os.path.join(c["root"], *f.split("/")), os.path.join(folder, *f.split("/"))
+                try:
+                    size = os.path.getsize(a)
+                except OSError:
+                    continue
+                if budget[0] < 2 * size:
+                    skipped[0] += 1
+                    continue
+                same_ = same_loose(a, b)
+                if same_ is not False:
+                    budget[0] -= 2 * size
+                n += same_ is True
+            return n
 
         def summary(d: dict[str, list[str]]) -> list[dict[str, Any]]:
             rows = sorted(d.items(), key=lambda kv: (-len(kv[1]), kv[0].lower()))
-            return [{"mod": k, "priority": ml.priority(k) if k in known else None,
-                     "files": len(v), "examples": v[:examples]} for k, v in rows]
+            out = []
+            for k, v in rows:
+                row: dict[str, Any] = {"mod": k, "priority": c["priorities"].get(k), "files": len(v)}
+                same_ = identical(k, v)
+                if same_ is not None:
+                    row["identical"] = same_
+                row["examples"] = v[:examples]
+                out.append(row)
+            return out
 
-        return {
-            "mod": name,
-            "priority": ml.priority(name),
-            "files_checked": checked,
-            "truncated": truncated,
-            "files_without_conflict": unique,
-            "overrides": summary(beats),
-            "overridden_by": summary(loses),
-            "note": "Loose files only, without files MO2 hides (.mohidden); BSA contents are not compared. 'data' means the game's own Data folder.",
+        result: dict[str, Any] = {
+            "mod": c["name"],
+            "priority": c["priority"],
+            "files_checked": c["checked"],
+            "truncated": c["truncated"],
+            "files_without_conflict": c["unique"],
+            "overrides": summary(c["beats"]),
+            "overridden_by": summary(c["loses"]),
+            "note": "Loose files only, without files MO2 hides (.mohidden); BSA contents are not compared. 'data' means "
+                    "the game's own Data folder. identical: of those files, how many are byte for byte the same in both "
+                    "mods (that part of the conflict changes nothing in game; file_winner compares BSA copies too).",
         }
+        if skipped[0]:
+            result["identical_not_compared"] = skipped[0]
+        return result
 
     def compare_mods(self, args: dict[str, Any]) -> Any:
         """Two installed mods side by side, as if the new one took the old one's place (see modcompare.py)."""

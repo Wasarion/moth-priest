@@ -55,7 +55,8 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
             Tool("file_winner", "Every source of a file in the virtual Data folder - loose files in mods, Overwrite, the game's "
                  "Data folder, mod BSAs and the game's own archives - in the order the game uses, winner first. BSAs count by "
                  "the load order of the plugin that loads them; loose files always beat archives. Path relative to Data, any "
-                 "case or slashes; * and ? work as a glob, e.g. 'meshes/clutter/*.nif'.",
+                 "case or slashes; * and ? work as a glob, e.g. 'meshes/clutter/*.nif'. Each losing copy says whether it holds "
+                 "exactly the winner's bytes (same_as_winner).",
                  {"path": {"type": "string"}, "max": {"type": "integer"}}, self.file_winner, required=["path"],
                  main_thread=False, timeout=300),
             Tool("check_animations", "Check every animation file (.hkx) the game sees, by the mod or archive that wins it: "
@@ -130,8 +131,9 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  {"path": s, "source": s}, self.inspect_nif, required=["path"], main_thread=False, timeout=120),
             Tool("file_origins", "Which mod wins a file in the virtual Data folder, and which mods it overrides. Path relative to Data, e.g. 'meshes/x.nif'.",
                  {"path": s}, self.file_origins, ["path"]),
-            Tool("get_mod_conflicts", "Loose-file conflicts of one enabled mod: which mods it overrides and which override it, with example files.",
-                 {"name": s, "examples": {"type": "integer"}}, self.get_mod_conflicts, ["name"], timeout=180),
+            Tool("get_mod_conflicts", "Loose-file conflicts of one enabled mod: which mods it overrides and which override it, with example files, "
+                 "and how many of those files are byte for byte the same in both mods (a conflict that changes nothing in game).",
+                 {"name": s, "examples": {"type": "integer"}}, self.get_mod_conflicts, ["name"], main_thread=False, timeout=180),
             Tool("read_log", "Read a log: MO2's own ('mo', default) or newest usvfs log, or the log of a tool run through MO2: "
                  "'dyndolod', 'texgen', 'xlodgen', 'xedit' (last session; for xEdit also what Quick Auto Clean "
                  "removed and saved; DynDOLOD also points to its summary), 'creationkit' (needs CKPE: versions, archives "
