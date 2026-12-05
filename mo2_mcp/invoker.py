@@ -10,18 +10,34 @@ from typing import Any, Callable
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal, pyqtSlot
 
+from .mcp import ToolError
+
+
+class StillRunning(ToolError, TimeoutError):
+    """A job that had started on MO2's thread and was still running when the caller's time ran out. It goes on and
+    may still make its change, so this must never be read as "nothing was done". `done` is set when it has ended.
+    A TimeoutError, so code that waits on MO2 treats it as a time-out; a ToolError, so the AI reads the message."""
+
+    def __init__(self, message: str, done: threading.Event):
+        super().__init__(message)
+        self.done = done
+
 
 class _Job:
     def __init__(self, fn: Callable[[], Any]):
         self.fn = fn
         self.done = threading.Event()
+        self.lock = threading.Lock()  # started and cancelled change together, so a job is either one or the other
+        self.started = False
         self.cancelled = False
         self.result: Any = None
         self.error: BaseException | None = None
 
     def run(self) -> None:
-        if self.cancelled:
-            return
+        with self.lock:
+            if self.cancelled:
+                return
+            self.started = True
         try:
             self.result = self.fn()
         except BaseException as e:  # noqa: BLE001 - re-raised in the caller's thread
@@ -54,10 +70,13 @@ class MainThreadInvoker(QObject):
         job = _Job(fn)
         self._submit.emit(job)
         if not job.done.wait(timeout):
-            job.cancelled = True
-            raise TimeoutError(
-                f"MO2 did not respond within {timeout:.0f} s (busy)."
-            )
+            with job.lock:
+                job.cancelled = not job.started
+            if job.cancelled:
+                raise TimeoutError(f"MO2 did not respond within {timeout:.0f} s (busy). Nothing was done.")
+            raise StillRunning(f"MO2 started this, but it was still running after {timeout:.0f} s. It goes on in MO2 and "
+                               "may still finish, so check the result (for example with list_mods or get_status) "
+                               "before trying again.", job.done)
         if job.error is not None:
             raise job.error
         return job.result

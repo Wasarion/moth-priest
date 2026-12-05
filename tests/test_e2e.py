@@ -2520,6 +2520,64 @@ def repeats_pure():
     check("repeats: a repeat that waits too long for the first call says so and does nothing",
           "still running" in waited_ and "dup2" not in runs_)
     check("repeats: nothing is kept once calls have finished", rp_._running == {})
+    # A job that started on MO2's thread and ran past its time limit (the invoker's StillRunning) may still make its
+    # change: the call is kept as running until the job really ends, and a repeat in that time does nothing.
+    from mo2_mcp.invoker import StillRunning as SR_
+    end_ = th_.Event()
+    def late_():
+        runs_.append("late"); raise SR_("still running in MO2", end_)
+    try:
+        rp_.run("create_separator", {"name": "X"}, late_, 5); first_err_ = None
+    except SR_ as e:
+        first_err_ = e
+    kept_ = list(rp_._running)
+    try:
+        rp_.run("create_separator", {"name": "X"}, fn_("dup3"), 0.2); during_ = ""
+    except TE_ as e:
+        during_ = str(e)
+    got3_ = {}
+    def after_():
+        try:
+            rp_.run("create_separator", {"name": "X"}, fn_("dup4"), 5)
+        except TE_ as e:
+            got3_["e"] = str(e)
+    t4_ = th_.Thread(target=after_); t4_.start(); time.sleep(0.2); end_.set(); t4_.join(5)
+    for _ in range(50):
+        if rp_._running == {}: break
+        time.sleep(0.02)
+    check("repeats: a call still running in MO2 past its time limit stays 'running': a repeat meanwhile does nothing, "
+          "a repeat that sees it end is told to check what it did, and afterwards it is forgotten",
+          isinstance(first_err_, TE_) and len(kept_) == 1 and "still running" in during_
+          and "has now finished" in got3_.get("e", "") and "dup3" not in runs_ and "dup4" not in runs_
+          and rp_._running == {})
+
+
+def invoker_live():
+    """Time limits on MO2's GUI thread: a job that never started did nothing; one that started may still finish."""
+    from mo2_mcp.invoker import StillRunning as SR_
+    from mo2_mcp.mcp import ToolError as TE_
+    import threading as th_
+    inv_ = plug._invoker
+    hold_, held_, ran_ = th_.Event(), th_.Event(), []
+    inv_.post(lambda: (held_.set(), hold_.wait(5)))  # MO2's thread busy with something else
+    held_.wait(5)
+    try:
+        inv_.invoke(lambda: ran_.append("queued"), 0.2); err_ = None
+    except TimeoutError as e:
+        err_ = e
+    hold_.set(); time.sleep(0.2)
+    check("invoker: a job MO2's thread never started in time is dropped: 'busy', nothing was done, and it never runs later",
+          err_ is not None and not isinstance(err_, SR_) and "Nothing was done" in str(err_) and ran_ == [])
+    try:
+        inv_.invoke(lambda: (time.sleep(0.5), ran_.append("slow")), 0.2); err2_ = None
+    except TimeoutError as e:
+        err2_ = e
+    still_ = ran_ == []
+    finished_ = isinstance(err2_, SR_) and err2_.done.wait(5)
+    check("invoker: a job that started and runs past the limit says it is still running in MO2 and may still finish "
+          "(a ToolError the AI reads, and still a TimeoutError), then finishes",
+          isinstance(err2_, SR_) and isinstance(err2_, TE_) and "still running" in str(err2_)
+          and "check" in str(err2_).lower() and still_ and finished_ and ran_ == ["slow"])
 
 
 def cshaders_pure():
@@ -2819,6 +2877,7 @@ def client():
         nexus_pure()
         updates_pure()
         repeats_pure()
+        invoker_live()
         cshaders_pure()
         dumps_pure()
         menus_pure()
