@@ -1348,7 +1348,7 @@ class ChecksTools(ToolsBase):
                 core_dll_time = max(st.st_mtime, getattr(st, "st_birthtime", 0.0))
             dll_copies.append(copy)
         problems: list[str] = []
-        if core is None:
+        if core is None:  # with feature files enabled (CS switched off entirely is handled below)
             problems.append("CommunityShaders.dll is not in any enabled mod.")
         enabled_dlls = [c["mod"] for c in dll_copies if c["mod_enabled"]]
         if len(enabled_dlls) > 1:
@@ -1373,6 +1373,16 @@ class ChecksTools(ToolsBase):
                     version = None
                 names.setdefault(feature.lower(), feature)
                 copies[feature.lower()].append((name, version))
+        if core is None and not copies:
+            # Nothing of CS is enabled: the log, settings and presets are left from another profile, so say just that.
+            note = ("Community Shaders isn't enabled in this profile (its DLL is only in switched-off mods)." if dll_copies
+                    else "Community Shaders isn't installed (no CommunityShaders.dll in any mod).")
+            off: dict[str, Any] = {"core": {"mod": None, "dll_copies": dll_copies, "note": note},
+                                   "summary": {"features": 0, "loaded_last_start": 0, "problems": 0},
+                                   "features": [], "presets": [], "weathers": []}
+            if not log:
+                off["core"]["log"] = f"not found: {log_path}"
+            return off
         if log:
             for key, name in log.names.items():
                 names.setdefault(key, name)

@@ -4459,6 +4459,21 @@ def client():
         check("Moth Report: a Community Shaders line under The build, and yellow for CS problems",
               not e and "Community Shaders 2-0-0-0:" in mr_["text"] and "features" in mr_["text"]
               and "Community Shaders:" in mr_["text"] and mr_["verdict"] in ("amber", "red"))
+        with open(os.path.join(org.ml.mods["SKSE Out"].absolutePath(), "SKSE", "Plugins", "CommunityShaders", "SettingsUser.json"), "w") as f_:
+            f_.write(cs_set_(["GoneBase"]))
+        org.ml.active.discard("CS Core")
+        e,t = call("check_community_shaders"); r=json.loads(t)
+        check("CS half installed (feature files enabled, the DLL's mod switched off): still a problem",
+              not e and "CommunityShaders.dll is not in any enabled mod." in r.get("problems", []))
+        for n_ in ("Beta Old", "Gamma"): org.ml.active.discard(n_)
+        e,t = call("check_community_shaders"); r=json.loads(t)
+        check("CS switched off in this profile (its DLL only in switched-off mods): said once, no problems, "
+              "and no features, presets or settings from other profiles",
+              not e and "problems" not in r and r["summary"]=={"features":0,"loaded_last_start":0,"problems":0}
+              and r["core"]["note"]=="Community Shaders isn't enabled in this profile (its DLL is only in switched-off mods)."
+              and r["features"]==[] and r["presets"]==[] and r["weathers"]==[] and "settings" not in r
+              and [c["mod"] for c in r["core"]["dll_copies"]]==["CS Old", "CS Core"])
+        for n_ in ("CS Core", "Beta Old", "Gamma"): org.ml.active.add(n_)
         org.ml.active.discard("SKSE Out"); org.ml.active.discard("Preset Pack")  # later checks expect CS's files as before
         # -- tool logs --
         tools_dir = os.path.join(tmp, "tools")
@@ -6486,6 +6501,10 @@ def client():
                   and ("Enable Disk Cache", "off", "", "") in srows_["Your settings"]
                   and ("Off at boot", "Epsilon", "", "") in srows_["Your settings"]
                   and srows_["Per-weather settings (1)"] == [("Gone.esp", "1 file", "", "plugin not in the load order")])
+            off_note_ = "Community Shaders isn't enabled in this profile (its DLL is only in switched-off mods)."
+            check("Shaders tab: CS switched off in this profile says just that; not installed at all says so",
+                  su_._summary({"core": {"mod": None, "note": off_note_, "dll_copies": []}}) == off_note_
+                  and su_._summary({"core": {"mod": None, "dll_copies": []}}).startswith("Community Shaders isn't installed"))
             plug._invoker.invoke(lambda: sw_.close())
         finally:
             for n_ in hk_mods_:
