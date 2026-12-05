@@ -122,7 +122,7 @@ A **Hotkeys** tab sits after the Menus tab: every hotkey in the build (`check_ho
 
 ### Shaders tab
 
-A **Shaders** tab sits after the Hotkeys tab: Community Shaders as it is before you start the game (`check_community_shaders`). **Problems** come first; then the core (`CommunityShaders.dll`, which mod gives it, how the last start went), every feature with its version, mod and status at the last start (and whether you switched it off in CS's menu), the **presets** with the ones chosen in your settings marked, **your settings** (`SettingsUser.json`: features off at boot and CS's general switches), per-weather settings by plugin, and the shader cache. It checks again a few seconds after the mod list changes.
+A **Shaders** tab sits after the Hotkeys tab: Community Shaders as it is before you start the game (`check_community_shaders`). **Problems** come first; then the core (`CommunityShaders.dll`, which mod gives it, how the last start went), every feature with its version, mod and status at the last start (and whether you switched it off in CS's menu), the **presets** with the ones chosen in your settings marked, **your settings** (`SettingsUser.json`: features off at boot and CS's general switches), per-weather settings by plugin, and the shader cache. It checks again a few seconds after the mod list changes. In a profile where Community Shaders is switched off, it just says so: the settings and presets other profiles share aren't checked there.
 
 ### Moth Priest theme
 

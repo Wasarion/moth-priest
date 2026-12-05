@@ -433,8 +433,9 @@ class ShadersUi(CheckTab):
     WHAT = "Community Shaders"
 
     def _summary(self, result: dict[str, Any]) -> str:
-        if not result.get("core", {}).get("mod"):
-            return "Community Shaders isn't installed (no CommunityShaders.dll in an enabled mod)."
+        core = result.get("core", {})
+        if not core.get("mod"):
+            return core.get("note") or "Community Shaders isn't installed (no CommunityShaders.dll in an enabled mod)."
         n = len(result.get("problems", []))
         presets = len(result.get("presets", []))
         return (f"{result.get('summary', {}).get('features', 0)} features, {presets} preset{'' if presets == 1 else 's'}, "
@@ -464,6 +465,9 @@ class ShadersUi(CheckTab):
                                        "enabled, not used" if c.get("mod_enabled") else "mod switched off"])
                 row.setForeground(0, QBrush(QColor(QUIET)))
                 group.addChild(row)
+        if not core.get("mod") and core.get("note"):  # CS switched off in this profile, or not installed: nothing more to show
+            self._fit()
+            return
         off = {f.lower() for f in r.get("settings", {}).get("off_at_boot", [])}
         features = r.get("features", [])
         group = self._group(f"Features ({len(features)})", "Each feature's .ini, the mod it comes from, and its status "
