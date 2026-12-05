@@ -1443,7 +1443,7 @@ class ChecksTools(ToolsBase):
 
         # -- the user's settings, presets and per-weather files (SKSE/Plugins/CommunityShaders/...)
         folders = {name: folder for name, folder, _ in sources}
-        enabled_sources = [(name, folder) for name, folder, on in sources if on]
+        enabled_folders = [folder for _, folder, on in sources if on]
         cs_dir = ("SKSE", "Plugins", "CommunityShaders")
 
         def winning_file(parts: tuple[str, ...]) -> tuple[str, str] | None:
@@ -1476,7 +1476,7 @@ class ChecksTools(ToolsBase):
 
         preset_files: dict[str, tuple[str, str]] = {}  # lower "id/file" -> (id, file) as first found
         weather_files: dict[str, str] = {}             # lower file name -> file name
-        for name, folder in enabled_sources:
+        for folder in enabled_folders:
             presets_dir = _child_dir(folder, *cs_dir, "Presets")
             if presets_dir is not None:
                 for pack in sorted(os.listdir(presets_dir)):

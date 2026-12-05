@@ -33,7 +33,7 @@ def soft_breaks(text: str) -> str:
         out.append(ch)
         run = 0 if ch.isspace() else run + 1
         if ch in BREAK_AFTER or run >= RUN:
-            out.append("​")
+            out.append("\u200b")  # zero-width space: a place where Qt may wrap the line
             run = 0
     return "".join(out)
 
