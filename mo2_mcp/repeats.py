@@ -18,6 +18,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from .invoker import StillRunning
 from .mcp import ToolError
 
 NOTE = "The same call was already running when this one arrived; this is its answer. Nothing was done again."
@@ -51,19 +52,34 @@ class Repeats:
             if not first.done.wait(wait):
                 raise ToolError(f"The same {name} call is still running. Nothing was done again; wait for the first "
                                 "one to finish.")
+            if isinstance(first.error, StillRunning):
+                raise ToolError(f"The same {name} call ran past its time limit in MO2 and has now finished. It may "
+                                "have made its change: check before trying again. Nothing was done again.")
             if first.error is not None:
                 raise first.error
             return _marked(first.result)
+        late: threading.Event | None = None
         try:
             mine.result = fn()
             return mine.result
+        except StillRunning as e:  # the job goes on in MO2: the call counts as running until it has really ended
+            mine.error, late = e, e.done
+            raise
         except BaseException as e:
             mine.error = e
             raise
         finally:
-            with self._lock:
-                del self._running[key]
-            mine.done.set()
+            if late is None:
+                self._forget(key, mine)
+            else:
+                ending = late
+                threading.Thread(target=lambda: (ending.wait(), self._forget(key, mine)), daemon=True,
+                                 name="moth-priest-late-call").start()
+
+    def _forget(self, key: str, mine: _Running) -> None:
+        with self._lock:
+            del self._running[key]
+        mine.done.set()
 
 
 def _marked(result: Any) -> Any:
