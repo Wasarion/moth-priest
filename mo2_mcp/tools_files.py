@@ -209,6 +209,28 @@ class FilesTools(ToolsBase):
             result["identical_not_compared"] = skipped[0]
         return result
 
+    def _patch_steps(self, patch: str, problems: list[patches.Check]) -> list[str]:
+        """The MO2 steps a verified patch still needs, and only those: listing, switching on, loading after its winners."""
+        def state() -> str:
+            pl = self.org.pluginList()
+            listed = {p.lower(): p for p in pl.pluginNames()}
+            name = listed.get(patch.lower())
+            if name is None:
+                return "missing"
+            return "active" if pl.state(name) == mobase.PluginState.ACTIVE else "inactive"
+
+        where = self.invoke(state, 30)
+        if where == "missing":
+            return [f"'{patch}' isn't in MO2's plugin list: save it in xEdit (it goes to the mod set as xEdit's output), "
+                    "make sure that mod is enabled, then verify again."]
+        if where == "inactive":
+            return [f"Switch on '{patch}' in the plugin list (set_plugins_enabled), then verify again."]
+        later = sorted({c.problem.split(": ", 1)[1] for c in problems if c.problem.startswith("not winning: ")}, key=str.lower)
+        if later:
+            names = ", ".join(f"'{n}'" for n in later)
+            return [f"Move '{patch}' below {names} in the load order (set_plugin_priority, or a LOOT rule), then verify again."]
+        return []
+
     def compare_mods(self, args: dict[str, Any]) -> Any:
         """Two installed mods side by side, as if the new one took the old one's place (see modcompare.py)."""
         limit = None if args.get("full") else max(1, int(args.get("limit") or 20))
@@ -501,6 +523,9 @@ class FilesTools(ToolsBase):
                 out["problems_more"] = len(problems) - 100
             if unreadable:
                 out["unreadable"] = unreadable
+            steps = self._patch_steps(patch, problems)
+            if steps:
+                out["next_steps"] = steps
             return out
         winners = self._plugin_names_lower(args.get("winners"))
         if not winners:
