@@ -31,6 +31,8 @@ The assistant reads and changes MO2 through MO2's own plugin interface, so every
 
 Some of it works without any AI at all, right in MO2: **the Moth Report** (one click on the moth in the toolbar: is the game safe to play, and what changed since last time), a status light, and **Menus**, **Hotkeys** and **Shaders** tabs that show your settings menus, your hotkeys and Community Shaders before you start the game.
 
+![MO2 in the Moth Priest theme on a Step SkyrimSE build, with Moth Priest's parts framed in red: the Moth Report button at the right end of the toolbar, the Menus, Hotkeys and Shaders tabs, the Moth Priest tab beside the Log, and the status light in the bottom right](docs/img/mo2-overview.png)
+
 **You stay in charge:** installing a mod always needs your **Yes** in an MO2 dialog, new mods arrive disabled, files are moved but never deleted, and nothing can be changed while a tool such as xEdit or DynDOLOD is still running, or while a window in MO2 is waiting for you (Settings, an install question, a FOMOD installer).
 
 No extra software is needed: the plugin runs on MO2's own Python, and the bridge to the AI app is a PowerShell script that comes with Windows. A few tools use a program you may already have, such as LOOT or the Creation Kit (see [Install](#install)).
@@ -75,7 +77,7 @@ Click it to show or hide the **Moth Priest** tab next to MO2's Log tab: one line
 
 One click on the moth in MO2's toolbar (or **Tools → Moth Report**) opens a short report in plain text:
 
-![The Moth Report open over MO2 on a Step SkyrimSE build: green, your game is safe to play; nothing has changed since the last report. The moth button at the right end of MO2's toolbar is framed in gold](docs/img/moth-report.png)
+![The Moth Report window in the Moth Priest theme on a Step SkyrimSE build: green, your game is safe to play; what changed since the last report (six mods added, three updated, two plugins added), and the build with its plugin slots, the newest save and Community Shaders](docs/img/moth-report.png)
 
 ```
 THE MOTH REPORT — Step Guide 3.0 — 2026-11-29 09:58
@@ -101,7 +103,7 @@ Shall the moths look deeper? Ask for The Full Moth Report (it takes a few minute
 - **What has changed** is compared with the last report of the same profile: mods added, removed, switched on or off and updated, plugins, load order, the game version and the game folder.
 - These quick checks take seconds. **The Full Moth Report** button adds the slow ones (outputs, missing meshes and textures, scripts, archives, animations, interface, FaceGen, textures, and which mods have newer files on Nexus) in the background. The Nexus line is information only and never changes the verdict.
 
-  ![The Full Moth Report on the same build: yellow, play but read this first; three generated outputs are out of date, and one line for each slow check](docs/img/moth-report-full.png)
+  ![The Full Moth Report on the same build: yellow, play but read this first; four generated outputs are out of date, 636 asset paths nothing provides, two scripts missing, three dark-face risks, and one line for each slow check, the last one the Nexus updates (4 of 432 mods have newer files)](docs/img/moth-report-full.png)
 
 - **Copy** puts the report on the clipboard. The last report is kept in the profile folder as `Moth Report.txt`. The report changes nothing in your build. Your AI app gets the same report with `moth_report`.
 
@@ -117,21 +119,25 @@ A **Menus** tab sits in MO2's right-hand tab row, after Downloads (or, if that r
 | Set by hand for each new character | the values live in the save only; the values in your newest save that differ from the menu's starting values are listed under the menu, as a checklist for a new character (values kept in global variables are not read yet) |
 | Other menus (SKSE plugins) | Community Shaders, IED, OAR, Improved Camera, SKSE Menu Framework, Risa's All In One Menu: their settings files and the mod holding each |
 
-![The Menus tab in MO2 on a Step SkyrimSE build: 32 MCMs and 5 other menus, grouped by how they keep their settings](docs/img/menus-tab.png)
+![The Menus tab in MO2 in the Moth Priest theme on a Step SkyrimSE build: 33 MCMs and 5 other menus, grouped by how they keep their settings, with values from the newest save](docs/img/menus-tab.png)
 
 Menus new since the last check are marked ★, and gone ones are listed at the end. Adding, removing or switching mods, plugins or the profile makes the list out of date; it checks again a few seconds later if the tab is in view, otherwise when you open it (about 10 s on a Step build), or press **Check now**.
 
 ### Hotkeys tab
 
-A **Hotkeys** tab sits after the Menus tab: every hotkey in the build (`check_hotkeys`) and the keys that collide. **Conflicts** come first, each key with the mods that use it; then the mods' hotkeys and the game's own controls, with where each works (everywhere, in game, in menus, in photo mode). It reads the game's control map (or your in-game remap), MCM Helper menus and the settings of known SKSE plugins; hotkeys set in plain SkyUI menus live in the save and are not read.
+A **Hotkeys** tab sits after the Menus tab: every hotkey in the build (`check_hotkeys`) and the keys that collide. **Conflicts** come first, each key with the mods that use it; then the mods' hotkeys and the game's own controls, with where each works (everywhere, in game, in menus, in photo mode). It reads the game's control map (or your in-game remap), MCM Helper menus and the settings of known SKSE plugins; hotkeys set in plain SkyUI menus live in the save, so they are read from your newest save and listed under **Guessed hotkeys**, together with settings in other SKSE plugins that look like a hotkey. A guess never counts as a conflict.
+
+![The Hotkeys tab in MO2 on a Step SkyrimSE build: one conflict (Page Up, used by two mods), 34 mod hotkeys with the mod and where each works, 5 guessed hotkeys, 46 game controls, and the save that was read](docs/img/hotkeys-tab.png)
 
 ### Shaders tab
 
 A **Shaders** tab sits after the Hotkeys tab: Community Shaders as it is before you start the game (`check_community_shaders`). **Problems** come first; then the core (`CommunityShaders.dll`, which mod gives it, how the last start went), every feature with its version, mod and status at the last start (and whether you switched it off in CS's menu), the **presets** with the ones chosen in your settings marked, **your settings** (`SettingsUser.json`: features off at boot and CS's general switches), per-weather settings by plugin, and the shader cache. It checks again a few seconds after the mod list changes. In a profile where Community Shaders is switched off, it just says so: the settings and presets other profiles share aren't checked there.
 
+![The Shaders tab in MO2 on a Step SkyrimSE build: Community Shaders 2-0-1-0 from the AIO, 46 features, 4 presets with the chosen baseline in bold, your settings (Effects11 off at boot), per-weather settings for A Clear Map of Skyrim and a shader cache of 9370 files](docs/img/shaders-tab.png)
+
 ### Moth Priest theme
 
-The plugin brings its own look for MO2: **Moth Priest**, slate green with parchment text and gold accents, like the Nexus page and the moth icon. MO2 starts with your usual style; choose the theme in **Settings → General → Style**. When MO2 starts, the plugin copies the theme into MO2's `stylesheets` folder (only `Moth Priest.qss` and its `Moth Priest` image folder; other themes are never touched) and updates it after a new version of the plugin.
+The plugin brings its own look for MO2: **Moth Priest**, slate green with parchment text and gold accents, like the Nexus page and the moth icon. MO2 starts with your usual style; choose the theme in **Settings → General → Style**. When MO2 starts, the plugin copies the theme into MO2's `stylesheets` folder (only `Moth Priest.qss` and its `Moth Priest` image folder; other themes are never touched) and updates it after a new version of the plugin. The pictures on this page show it.
 
 ## Tools
 
