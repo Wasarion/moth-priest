@@ -1,5 +1,6 @@
-"""The "Menus" and "Hotkeys" tabs: every settings menu in the build, grouped by how it keeps its settings
-(check_menus), and every hotkey with the keys that collide (check_hotkeys). It goes in MO2's right-hand tab row, after Downloads, where it gets the window's full height; if that
+"""The "Menus", "Hotkeys" and "Shaders" tabs: every settings menu in the build, grouped by how it keeps its settings
+(check_menus), every hotkey with the keys that collide (check_hotkeys), and Community Shaders' features, presets and
+your settings (check_community_shaders). It goes in MO2's right-hand tab row, after Downloads, where it gets the window's full height; if that
 row can't be found it is a panel next to the Moth Priest tab instead.
 
 The list goes out of date when mods or plugins are added, removed or switched on or off; it is checked
@@ -417,3 +418,111 @@ class HotkeysUi(CheckTab):
         if b.get("note"):
             row.setForeground(0, QBrush(QColor(QUIET)))
         return row
+
+
+SHADER_COLUMNS = ["Item", "Version", "Mod", "Status"]
+
+
+class ShadersUi(CheckTab):
+    """Community Shaders before the game starts (check_community_shaders): problems, the core, every feature,
+    the presets with the chosen ones marked, your settings, per-weather settings and the shader cache."""
+
+    TITLE = "Shaders"
+    NAME = "Shaders"
+    COLUMNS = SHADER_COLUMNS
+    WHAT = "Community Shaders"
+
+    def _summary(self, result: dict[str, Any]) -> str:
+        if not result.get("core", {}).get("mod"):
+            return "Community Shaders isn't installed (no CommunityShaders.dll in an enabled mod)."
+        n = len(result.get("problems", []))
+        presets = len(result.get("presets", []))
+        return (f"{result.get('summary', {}).get('features', 0)} features, {presets} preset{'' if presets == 1 else 's'}, "
+                f"{n} problem{'' if n == 1 else 's'}")
+
+    def _draw(self) -> None:
+        assert self.result is not None
+        r = self.result
+        self.tree.clear()
+        problems = r.get("problems", [])
+        if problems:
+            group = self._group(f"Problems ({len(problems)})", "Things to fix before playing.", PROBLEM)
+            for p in problems:
+                row = QTreeWidgetItem([p, "", "", ""])
+                row.setToolTip(0, p)
+                row.setForeground(0, QBrush(QColor(PROBLEM)))
+                group.addChild(row)
+        core = r.get("core", {})
+        group = self._group("Community Shaders", "CommunityShaders.dll and how the last game start went "
+                            "(CommunityShaders.log).")
+        when = core.get("note") or (f"last start {core['log_written']}" if core.get("log_written") else core.get("log", ""))
+        group.addChild(QTreeWidgetItem(["CommunityShaders.dll", core.get("log_version") or "", core.get("mod") or "not installed",
+                                        when]))
+        for c in core.get("dll_copies", []):
+            if not c.get("wins"):
+                row = QTreeWidgetItem(["another copy", c.get("file_version", ""), c["mod"],
+                                       "enabled, not used" if c.get("mod_enabled") else "mod switched off"])
+                row.setForeground(0, QBrush(QColor(QUIET)))
+                group.addChild(row)
+        off = {f.lower() for f in r.get("settings", {}).get("off_at_boot", [])}
+        features = r.get("features", [])
+        group = self._group(f"Features ({len(features)})", "Each feature's .ini, the mod it comes from, and its status "
+                            "at the last game start.")
+        for f in features:
+            status = f.get("last_start", "")
+            if f["feature"].lower() in off:
+                status += " · off at boot in your settings"
+            row = QTreeWidgetItem([f["feature"], f.get("version") or "", f.get("mod") or "", status])
+            if f.get("problem"):
+                row.setForeground(0, QBrush(QColor(PROBLEM)))
+                row.setToolTip(0, f["problem"])
+            group.addChild(row)
+        presets = r.get("presets", [])
+        group = self._group(f"Presets ({len(presets)})", "Presets in Presets\\<id>, with the ones chosen in your settings "
+                            "marked.", expanded=bool(presets))
+        bold = QFont()
+        bold.setBold(True)
+        for p in presets:
+            status = f"{p.get('type') or '?'} by {p.get('author') or '?'}"
+            if p.get("chosen"):
+                status += f" · chosen as {p['chosen']}"
+            if p.get("note") or p.get("error"):
+                status += f" · {p.get('note') or p.get('error')}"
+            row = QTreeWidgetItem([str(p.get("name") or p["id"]), p.get("version") or "", p.get("mod") or "", status])
+            row.setToolTip(0, f"Folder: Presets\\{p['id']}" + (f"\nMade for Community Shaders {p['cs_version']}"
+                                                              if p.get("cs_version") else ""))
+            if p.get("chosen"):
+                row.setFont(0, bold)
+            if p.get("note") or p.get("error"):
+                row.setForeground(3, QBrush(QColor(QUIET)))
+            group.addChild(row)
+        settings = r.get("settings", {})
+        group = self._group("Your settings", "SettingsUser.json: what you changed in Community Shaders' menu in game.")
+        if settings.get("note") or settings.get("error"):
+            group.addChild(QTreeWidgetItem(["Settings file", "", settings.get("mod", ""),
+                                            settings.get("note") or settings.get("error", "")]))
+        else:
+            group.addChild(QTreeWidgetItem(["Settings file", settings.get("version", ""), settings.get("mod", ""),
+                                            f"written {settings.get('written', '?')}"]))
+            group.addChild(QTreeWidgetItem(["Off at boot", ", ".join(settings.get("off_at_boot", [])) or "none", "", ""]))
+            for key, value in settings.get("general", {}).items():
+                text = ("on" if value else "off") if isinstance(value, bool) else str(value)
+                group.addChild(QTreeWidgetItem([key, text, "", ""]))
+        weathers = r.get("weathers", [])
+        if weathers:
+            group = self._group(f"Per-weather settings ({len(weathers)})", "Weathers\\<FormID>~<plugin>.json: settings "
+                                "saved for single weathers, by plugin.", expanded=False)
+            for w in weathers:
+                n = w["files"]
+                row = QTreeWidgetItem([w["plugin"], f"{n} file{'' if n == 1 else 's'}", "",
+                                       "in the load order" if w["in_load_order"] else "plugin not in the load order"])
+                if not w["in_load_order"]:
+                    row.setForeground(3, QBrush(QColor(QUIET)))
+                group.addChild(row)
+        caches = r.get("shader_cache", [])
+        if caches:
+            group = self._group("Shader cache", "Compiled shaders kept between game starts.", expanded=False)
+            for c in caches:
+                status = c.get("newest", "") + (f" · {c['note']}" if c.get("note") else "")
+                group.addChild(QTreeWidgetItem([c["mod"], f"{c['files']} files", "", status]))
+        self._fit()

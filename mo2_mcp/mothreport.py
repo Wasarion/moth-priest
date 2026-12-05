@@ -54,6 +54,9 @@ class Facts:
     # the newest save: file, when, player, level, location, missing [{plugin, status}]; or {none: True}, or
     # {file, error}; None when it wasn't looked at
     newest_save: dict[str, Any] | None = None
+    # Community Shaders: version, features (installed), off_at_boot (count), baseline [names], active (name),
+    # problems [texts]; None when CS isn't installed
+    shaders: dict[str, Any] | None = None
 
 
 @dataclass
@@ -139,7 +142,7 @@ def _changes(facts: Facts, previous: dict[str, Any]) -> list[str]:
 
 def build(facts: Facts, previous: dict[str, Any] | None, extra: list[Item] | tuple[Item, ...] = ()) -> Report:
     """The report for these facts, compared with the previous report's state (None: none yet)."""
-    items = list(facts.items) + slot_items(facts) + save_items(facts) + list(extra)
+    items = list(facts.items) + slot_items(facts) + save_items(facts) + shader_items(facts) + list(extra)
     if previous is not None:
         last = float(previous.get("when") or 0)
         for name, written in sorted(facts.crash_logs, key=lambda c: -c[1]):
@@ -217,6 +220,28 @@ def short_save_name(file: str) -> str:
     return name if len(name) <= SAVE_NAME_MAX else name[:SAVE_NAME_MAX - 1] + "…"
 
 
+def shader_items(facts: Facts) -> list[Item]:
+    """Yellow when check_community_shaders found problems: a feature that didn't load, a chosen preset that's
+    missing or needs a missing feature, and the like. Details are in the Shaders tab."""
+    problems = [str(p) for p in (facts.shaders or {}).get("problems") or []]
+    if not problems:
+        return []
+    shown = "; ".join(problems[:2]) + (f"; and {len(problems) - 2} more" if len(problems) > 2 else "")
+    return [Item("amber", f"Community Shaders: {_count(len(problems), 'problem')}: {shown}. See the Shaders tab.")]
+
+
+def _shaders_line(cs: dict[str, Any]) -> str:
+    off = int(cs.get("off_at_boot") or 0)
+    line = f"Community Shaders {cs.get('version') or '(version unknown)'}: {_count(int(cs.get('features') or 0), 'feature')}"
+    if off:
+        line += f" ({off} off at boot)"
+    if cs.get("baseline"):
+        line += f" · baseline {', '.join(str(b) for b in cs['baseline'])}"
+    if cs.get("active"):
+        line += f" · active {cs['active']}"
+    return line
+
+
 def _save_line(save: dict[str, Any]) -> str:
     if save.get("none"):
         return "none in this profile"
@@ -254,6 +279,8 @@ def render(report: Report, full: list[str] | None = None) -> str:
     out.append("  " + " · ".join(build_line))
     if f.newest_save is not None:
         out.append(f"  Newest save: {_save_line(f.newest_save)}")
+    if f.shaders is not None:
+        out.append(f"  {_shaders_line(f.shaders)}")
     out.append("")
     if full is None:
         out.append(OFFER)

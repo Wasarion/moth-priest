@@ -17,7 +17,7 @@ import mobase
 
 from . import (animations, archives, assets, bsa, coverage, dds, gamefolder, hotkeys, interface, menus, nif, outputs, pex,
                records, saves, scripts, swf, vfs)
-from .cshaders import ini_version, parse_cs_log
+from .cshaders import ini_version, newer, parse_cs_log, parse_preset, parse_settings, weather_plugin
 from .espm import read_plugin
 from .mcp import ToolError
 from .skse import dll_file_version
@@ -1412,7 +1412,10 @@ class ChecksTools(ToolsBase):
 
         # -- shader cache: compiled shaders kept between starts
         caches = []
-        for name, folder in [(n, f) for n, f, on in sources if on] + [("(Overwrite)", self.org.overwritePath())]:
+        cache_sources = [(n, f) for n, f, on in sources if on] + [("(Overwrite)", self.org.overwritePath())]
+        if args.get("_skip_cache"):  # the Moth Report: thousands of cache files aren't worth a pause on MO2's GUI thread
+            cache_sources = []
+        for name, folder in cache_sources:
             cache_dir = _child_dir(folder, "ShaderCache")
             if cache_dir is None:
                 continue
@@ -1427,6 +1430,92 @@ class ChecksTools(ToolsBase):
                 if core_dll_time and newest < core_dll_time:
                     cache["note"] = "older than the installed CommunityShaders.dll"
             caches.append(cache)
+
+        # -- the user's settings, presets and per-weather files (SKSE/Plugins/CommunityShaders/...)
+        folders = {name: folder for name, folder, _ in sources}
+        enabled_sources = [(name, folder) for name, folder, on in sources if on]
+        cs_dir = ("SKSE", "Plugins", "CommunityShaders")
+
+        def winning_file(parts: tuple[str, ...]) -> tuple[str, str] | None:
+            """(mod, path) of the file that wins in the virtual Data folder, matched case-insensitively."""
+            mod = origin(os.path.join(*parts))
+            folder = _child_dir(folders[mod], *parts[:-1]) if mod in folders else None
+            if mod is None or folder is None:
+                return None
+            name = next((f for f in os.listdir(folder) if f.lower() == parts[-1].lower()), None)
+            return (mod, os.path.join(folder, name)) if name else None
+
+        settings: dict[str, Any]
+        found = winning_file(cs_dir + ("SettingsUser.json",))
+        if found is None:
+            settings = {"note": "not found: Community Shaders writes SettingsUser.json when something is changed in "
+                                "its menu in game"}
+        else:
+            settings = {"mod": found[0], "written": fmt(os.path.getmtime(found[1]))}
+            try:
+                with open(found[1], encoding="utf-8-sig") as f:
+                    settings.update(parse_settings(f.read()))
+            except (OSError, ValueError) as e:
+                settings["error"] = f"could not be read: {e}"
+        off_at_boot = {f.lower() for f in settings.get("off_at_boot", [])}
+        chosen = {i.lower(): "baseline" for i in settings.get("baseline", [])}
+        if settings.get("active"):
+            chosen[str(settings["active"]).lower()] = "active"
+        installed = {r["feature"].lower() for r in rows if "mod" in r}
+        cs_version = (log.version if log else None) or settings.get("version") or None
+
+        preset_files: dict[str, tuple[str, str]] = {}  # lower "id/file" -> (id, file) as first found
+        weather_files: dict[str, str] = {}             # lower file name -> file name
+        for name, folder in enabled_sources:
+            presets_dir = _child_dir(folder, *cs_dir, "Presets")
+            if presets_dir is not None:
+                for pack in sorted(os.listdir(presets_dir)):
+                    pack_dir = os.path.join(presets_dir, pack)
+                    if os.path.isdir(pack_dir):
+                        for f in sorted(os.listdir(pack_dir)):
+                            if f.lower().endswith(".json"):
+                                preset_files.setdefault(f"{pack}/{f}".lower(), (pack, f))
+            weathers_dir = _child_dir(folder, *cs_dir, "Weathers")
+            if weathers_dir is not None:
+                for f in sorted(os.listdir(weathers_dir)):
+                    if weather_plugin(f):
+                        weather_files.setdefault(f.lower(), f)
+        presets: list[dict[str, Any]] = []
+        for pack, f in preset_files.values():
+            won = winning_file(cs_dir + ("Presets", pack, f))
+            if won is None:
+                continue
+            row = {"id": pack, "mod": won[0]}
+            try:
+                with open(won[1], encoding="utf-8-sig") as fh:
+                    row.update(parse_preset(fh.read()))
+            except (OSError, ValueError) as e:
+                row["error"] = f"could not be read: {e}"
+                presets.append(row)
+                continue
+            if pack.lower() in chosen:
+                row["chosen"] = chosen[pack.lower()]
+            trouble = [f"needs {feat}, which isn't installed" for feat in row["requires"] if feat.lower() not in installed]
+            trouble += [f"needs {feat}, which is switched off at boot in your settings" for feat in row["requires"]
+                        if feat.lower() in installed and feat.lower() in off_at_boot]
+            if newer(row["cs_version"], cs_version):
+                trouble.append(f"was made for Community Shaders {row['cs_version']} (installed: {cs_version})")
+            if trouble and row.get("chosen"):
+                problems.extend(f"The chosen {row['chosen']} preset '{row['name'] or pack}' {t}." for t in trouble)
+            elif trouble:
+                row["note"] = "; ".join(trouble)
+            presets.append(row)
+        presets.sort(key=lambda r: (r.get("chosen") is None, str(r.get("name") or r["id"]).lower()))
+        for pack_id, kind in chosen.items():
+            if not any(r["id"].lower() == pack_id for r in presets):
+                name = next((i for i in settings.get("baseline", []) + [settings.get("active", "")] if i.lower() == pack_id), pack_id)
+                problems.append(f"The chosen {kind} preset '{name}' isn't installed (no Presets\\{name} folder in an "
+                                "enabled mod).")
+        pl = self.org.pluginList()
+        loaded = {p.lower() for p in pl.pluginNames() if pl.state(p) == mobase.PluginState.ACTIVE}
+        per_plugin: dict[str, int] = collections.Counter(weather_plugin(f) or "" for f in weather_files.values())
+        weathers = [{"plugin": p, "files": n, "in_load_order": p.lower() in loaded}
+                    for p, n in sorted(per_plugin.items(), key=lambda x: x[0].lower())]
 
         result: dict[str, Any] = {
             "core": {"mod": core, "dll_copies": dll_copies},
@@ -1452,6 +1541,9 @@ class ChecksTools(ToolsBase):
             result["log_warnings"] = log.warnings[:40]
         if caches:
             result["shader_cache"] = caches
+        result["settings"] = settings
+        result["presets"] = presets
+        result["weathers"] = weathers
         return result
 
     def missing_assets(self, args: dict[str, Any]) -> Any:

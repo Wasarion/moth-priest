@@ -150,6 +150,7 @@ class ReportTools(LookTools, BackupTools, LogsTools):
             stamps = []
 
         newest_save = self._newest_save_facts()
+        shaders = self._shaders_facts()
         candidates: list[str] = []
         if mothreport.slots_of(plugins).full > espm.FULL_WARN:
             try:  # close to the limit: name the full plugins that could be light as they are
@@ -159,10 +160,28 @@ class ReportTools(LookTools, BackupTools, LogsTools):
                 log.warning(f"moth_report: could not look for light candidates: {e}")
 
         facts = Facts(profile=profile, when=time.time(), mods=mods, plugins=plugins, items=items,
-                      light_candidates=candidates, newest_save=newest_save,
+                      light_candidates=candidates, newest_save=newest_save, shaders=shaders,
                       game_version=game_version, skse_version=skse_version, game_folder_changes=folder_changes,
                       crash_logs=crashes, last_backup=max(stamps) if stamps else None)
         return facts, profile_dir
+
+    def _shaders_facts(self) -> dict[str, Any] | None:
+        """Community Shaders in one line for the report (check_community_shaders, on MO2's GUI thread); None without CS."""
+        try:
+            cs = self.invoke(lambda: self.check_community_shaders({"_skip_cache": True}), 60)
+        except Exception as e:  # noqa: BLE001 — the report goes on without the line
+            log.warning(f"moth_report: Community Shaders not checked: {e}")
+            return None
+        if not cs.get("core", {}).get("mod"):
+            return None
+        settings = cs.get("settings", {})
+        names = {str(p["id"]).lower(): p.get("name") or p["id"] for p in cs.get("presets", [])}
+        return {"version": cs["core"].get("log_version") or settings.get("version") or "",
+                "features": sum(1 for f in cs.get("features", []) if f.get("mod")),
+                "off_at_boot": len(settings.get("off_at_boot", [])),
+                "baseline": [names.get(str(b).lower(), b) for b in settings.get("baseline", [])],
+                "active": names.get(str(settings.get("active") or "").lower(), settings.get("active") or ""),
+                "problems": list(cs.get("problems", []))}
 
     def _newest_save_facts(self) -> dict[str, Any]:
         """The newest save of the active profile against the plugins that are on (only its plugin list is read)."""

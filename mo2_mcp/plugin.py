@@ -95,6 +95,7 @@ class McpPlugin(mobase.IPlugin):
         self._status: statusui.StatusUi | None = None
         self._menus: menusui.MenusUi | None = None
         self._hotkeys: menusui.HotkeysUi | None = None
+        self._shaders: menusui.ShadersUi | None = None
         self._open_question: questionui.QuestionDialog | None = None  # the question window that is up now, if any
         self._panel: panelui.Panel | None = None
         self._report_window: reportui.ReportWindow | None = None
@@ -236,7 +237,8 @@ class McpPlugin(mobase.IPlugin):
             beside = self._status.dock if self._status is not None else None
             self._menus = menusui.MenusUi(window, self._scan_menus, self._invoker.post, beside)
             self._hotkeys = menusui.HotkeysUi(window, self._scan_hotkeys, self._invoker.post, beside)
-            tabs = [self._menus, self._hotkeys]
+            self._shaders = menusui.ShadersUi(window, self._scan_shaders, self._invoker.post, beside)
+            tabs = [self._menus, self._hotkeys, self._shaders]
 
             def stale(*_: Any) -> None:
                 for tab in tabs:
@@ -266,6 +268,13 @@ class McpPlugin(mobase.IPlugin):
         if self._tools is None:
             raise RuntimeError("the Moth Priest server isn't running (see MO2's log)")
         return self._tools.check_hotkeys({"game_controls": True})
+
+    def _scan_shaders(self) -> dict[str, Any]:
+        """The Shaders tab's check (worker thread): check_community_shaders, run on MO2's GUI thread."""
+        tools = self._tools
+        if tools is None:
+            raise RuntimeError("the Moth Priest server isn't running (see MO2's log)")
+        return tools.invoke(lambda: tools.check_community_shaders({}), 60)
 
     def _waits(self) -> tuple[str, str]:
         """For the light: (what waits for the user, what the AI has running). GUI thread."""

@@ -1435,6 +1435,21 @@ def mothreport_pure():
           and MR.build(save_facts_({"file": "Bad.ess", "error": "damaged save: x"}), None).items == []
           and "Newest save: couldn't read Bad (damaged save: x)" in MR.render(MR.build(save_facts_({"file": "Bad.ess", "error": "damaged save: x"}), None))
           and "Newest save" not in MR.render(MR.build(save_facts_(None), None)))
+    # -- Community Shaders (t37) --
+    def cs_facts_(cs):
+        return MR.Facts(profile="P", when=t0_, mods=[], plugins=[{"name": "Skyrim.esm", "enabled": True}], shaders=cs)
+    cs_ok_ = {"version": "2-0-1-0", "features": 31, "off_at_boot": 1, "baseline": ["Azurite III CS"], "active": "", "problems": []}
+    rc_ = MR.build(cs_facts_(cs_ok_), None)
+    check("Moth Report: a Community Shaders line under The build (features, off at boot, chosen presets), needing nothing",
+          rc_.items == [] and "Community Shaders 2-0-1-0: 31 features (1 off at boot) · baseline Azurite III CS" in MR.render(rc_))
+    check("Moth Report: an active preset is named too; no CS means no line",
+          "· active Sky Pack" in MR.render(MR.build(cs_facts_(dict(cs_ok_, active="Sky Pack", off_at_boot=0)), None))
+          and "(0 off" not in MR.render(MR.build(cs_facts_(dict(cs_ok_, off_at_boot=0)), None))
+          and "Community Shaders" not in MR.render(MR.build(cs_facts_(None), None)))
+    rp_ = MR.build(cs_facts_(dict(cs_ok_, problems=["Zed: is an old feature version", "B", "C", "D"])), None)
+    check("Moth Report: Community Shaders problems are one yellow line, the first ones named, pointing to the Shaders tab",
+          rp_.verdict == "amber" and len(rp_.items) == 1 and rp_.items[0].text.startswith("Community Shaders: 4 problems:")
+          and "Zed: is an old feature version" in rp_.items[0].text and "Shaders tab" in rp_.items[0].text)
     # -- plugin slots (t29) --
     from mo2_mcp import espm as ES_
     s_ = ES_.count_slots(["full", "full", "light", "medium", "full"])
@@ -2507,6 +2522,30 @@ def repeats_pure():
     check("repeats: nothing is kept once calls have finished", rp_._running == {})
 
 
+def cshaders_pure():
+    """Community Shaders' settings, presets and weather files, read without MO2 (t37)."""
+    from mo2_mcp import cshaders as CS_
+    st_ = CS_.parse_settings(json.dumps({"Version": "2-0-1-0", "Disable at Boot": {"B": True, "A": True, "C": False},
+                                         "Presets": {"activePackId": "X", "baselinePackIds": ["Y", 3]},
+                                         "General": {"Enable Shaders": True, "Nested": {"a": 1}, "Language": "sv"}}))
+    check("cshaders: settings: off-at-boot features sorted, chosen presets, only simple general switches",
+          st_ == {"version": "2-0-1-0", "off_at_boot": ["A", "B"], "baseline": ["Y"], "active": "X",
+                  "general": {"Enable Shaders": True, "Language": "sv"}})
+    check("cshaders: settings that aren't a JSON object raise ValueError", raises(ValueError, CS_.parse_settings, "[1, 2]")
+          and raises(ValueError, CS_.parse_settings, "{bad"))
+    check("cshaders: an empty or odd settings file gives empty values", CS_.parse_settings("{}") ==
+          {"version": "", "off_at_boot": [], "baseline": [], "active": "", "general": {}})
+    pr_ = CS_.parse_preset(json.dumps({"name": "N", "type": "CS", "author": "Au", "version": "1", "csVersion": "2.0.0",
+                                       "requiredFeatures": ["F", 5], "disableAtBoot": {"G": True, "H": False}}))
+    check("cshaders: preset: name, type, author, version, CS version, what it needs and turns off",
+          pr_ == {"name": "N", "type": "CS", "author": "Au", "version": "1", "cs_version": "2.0.0", "requires": ["F"], "turns_off": ["G"]})
+    check("cshaders: weather file names give the plugin", CS_.weather_plugin("0xB8F~A Clear Map of Skyrim.esp.json") == "A Clear Map of Skyrim.esp"
+          and CS_.weather_plugin("notes.json") is None and CS_.weather_plugin("0x1~Mod.esm.JSON") == "Mod.esm")
+    check("cshaders: versions compare across the two spellings (2-0-1-0 and 2.1.0)",
+          CS_.newer("2.1.0", "2-0-1-0") and not CS_.newer("2.0.0", "2-0-0-0") and not CS_.newer("2.0.1", "2-0-1-0")
+          and not CS_.newer("x", "2-0-0") and not CS_.newer("2.0.0", None))
+
+
 def menus_pure():
     """check_menus: finding menus and reading their settings, without MO2."""
     from mo2_mcp import menus as M, pex as PX
@@ -2780,6 +2819,7 @@ def client():
         nexus_pure()
         updates_pure()
         repeats_pure()
+        cshaders_pure()
         dumps_pure()
         menus_pure()
         hotkeys_pure()
@@ -4364,6 +4404,62 @@ def client():
         check("CS shader cache found in Overwrite", r["shader_cache"][0]["mod"]=="(Overwrite)" and r["shader_cache"][0]["files"]==1)
         e,t = call("check_community_shaders", {"problems_only":True})
         check("CS problems_only", sorted(x["feature"] for x in json.loads(t)["features"])==["Beta","Zed"])
+        # -- CS settings, presets and per-weather files (t37) --
+        e,t = call("check_community_shaders"); r=json.loads(t)
+        check("CS without a settings file: says CS writes it when something is changed in its menu",
+              not e and "not found" in r["settings"]["note"] and r["presets"]==[] and r["weathers"]==[])
+        cs_set_ = lambda base, active="": json.dumps({"Version": "2-0-0-0", "Disable at Boot": {"Epsilon": True, "Gamma": True, "Alpha": False},
+                                                       "Presets": {"activePackId": active, "baselinePackIds": base},
+                                                       "General": {"Enable Shaders": True, "Enable Disk Cache": False, "Language": "en"}})
+        add_mod("SKSE Out", {"SKSE/Plugins/CommunityShaders/SettingsUser.json": (cs_set_(["GoneBase"]), 0),
+                             "SKSE/Plugins/CommunityShaders/Weathers/0xB8F~Skyrim.esm.json": ("{}", 0),
+                             "SKSE/Plugins/CommunityShaders/Weathers/0xB90~Skyrim.esm.json": ("{}", 0),
+                             "SKSE/Plugins/CommunityShaders/Weathers/0x1~Gone.esp.json": ("{}", 0)})
+        add_mod("Preset Pack", {"SKSE/Plugins/CommunityShaders/Presets/SkyPack/Sky Pack.json": (json.dumps(
+            {"name": "Sky Pack", "type": "CS", "author": "A. Uthor", "version": "1.0.0", "csVersion": "2.1.0",
+             "requiredFeatures": ["Alpha", "Omega"], "disableAtBoot": {"Alpha": False, "Beta": True}}), 0),
+            "SKSE/Plugins/CommunityShaders/Presets/Base/Base.json": (json.dumps(
+                {"name": "Base", "type": "Baseline", "author": "B", "version": "1.0.0", "csVersion": "2.0.0",
+                 "requiredFeatures": ["Gamma"]}), 0)})
+        e,t = call("check_community_shaders"); r=json.loads(t)
+        pre_ = {x["id"]: x for x in r.get("presets", [])}
+        check("CS settings: features off at boot, chosen presets, general switches and which mod holds the file",
+              not e and r["settings"]["mod"]=="SKSE Out" and r["settings"]["off_at_boot"]==["Epsilon", "Gamma"]
+              and r["settings"]["baseline"]==["GoneBase"] and r["settings"]["active"]==""
+              and r["settings"]["general"]=={"Enable Shaders": True, "Enable Disk Cache": False, "Language": "en"}
+              and r["settings"]["version"]=="2-0-0-0")
+        check("CS presets: every installed preset with name, type, author, version, CS version, needs and winning mod",
+              sorted(pre_)==["Base","SkyPack"] and pre_["SkyPack"]["name"]=="Sky Pack" and pre_["SkyPack"]["type"]=="CS"
+              and pre_["SkyPack"]["author"]=="A. Uthor" and pre_["SkyPack"]["cs_version"]=="2.1.0"
+              and pre_["SkyPack"]["requires"]==["Alpha","Omega"] and pre_["SkyPack"]["turns_off"]==["Beta"]
+              and pre_["SkyPack"]["mod"]=="Preset Pack" and pre_["SkyPack"].get("chosen") is None)
+        check("CS presets not chosen: their trouble is a note on the preset, not a problem",
+              "Omega" in pre_["SkyPack"]["note"] and "2.1.0" in pre_["SkyPack"]["note"]
+              and not any("Sky Pack" in p_ for p_ in r["problems"]))
+        check("CS settings: a chosen baseline preset that isn't installed is a problem",
+              any("GoneBase" in p_ and "isn't installed" in p_ for p_ in r["problems"]))
+        check("CS per-weather files: counted by plugin, with whether the plugin is in the load order",
+              r["weathers"]==[{"plugin": "Gone.esp", "files": 1, "in_load_order": False},
+                              {"plugin": "Skyrim.esm", "files": 2, "in_load_order": True}])
+        with open(os.path.join(org.ml.mods["SKSE Out"].absolutePath(), "SKSE", "Plugins", "CommunityShaders", "SettingsUser.json"), "w") as f_:
+            f_.write(cs_set_(["Base"], "SkyPack"))
+        e,t = call("check_community_shaders"); r=json.loads(t); pre_ = {x["id"]: x for x in r.get("presets", [])}
+        check("CS chosen presets: marked; a missing feature, a feature off at boot and a newer CS than installed are problems",
+              not e and pre_["SkyPack"]["chosen"]=="active" and pre_["Base"]["chosen"]=="baseline"
+              and any("Sky Pack" in p_ and "Omega" in p_ and "isn't installed" in p_ for p_ in r["problems"])
+              and any("Sky Pack" in p_ and "2.1.0" in p_ for p_ in r["problems"])
+              and any("Base" in p_ and "Gamma" in p_ and "switched off" in p_ for p_ in r["problems"])
+              and not any("GoneBase" in p_ for p_ in r["problems"]))
+        with open(os.path.join(org.ml.mods["SKSE Out"].absolutePath(), "SKSE", "Plugins", "CommunityShaders", "SettingsUser.json"), "w") as f_:
+            f_.write("{not json")
+        e,t = call("check_community_shaders"); r=json.loads(t)
+        check("CS settings file that can't be read: said, and the rest of the check still runs", not e and "error" in r["settings"]
+              and len(r["presets"])==2)
+        e,t = call("moth_report", {"remember": False}); mr_ = json.loads(t) if not e else {}
+        check("Moth Report: a Community Shaders line under The build, and yellow for CS problems",
+              not e and "Community Shaders 2-0-0-0:" in mr_["text"] and "features" in mr_["text"]
+              and "Community Shaders:" in mr_["text"] and mr_["verdict"] in ("amber", "red"))
+        org.ml.active.discard("SKSE Out"); org.ml.active.discard("Preset Pack")  # later checks expect CS's files as before
         # -- tool logs --
         tools_dir = os.path.join(tmp, "tools")
         def put(rel, text, age=0):
@@ -6343,6 +6439,54 @@ def client():
                   and grows_ == [("Home", "Dodge Menu: dodgekey", "Key Guess", 1)] and "1 guessed" in gsum_
                   and gnot_ == "Save not read: no saves in the profile")
             plug._invoker.invoke(lambda: hw2_.close())
+            # -- the Shaders tab (t37), drawn from a check_community_shaders answer --
+            cs_res_ = {"core": {"mod": "CS Core", "log_version": "2-0-1-0", "log_written": "2026-12-05 10:00",
+                                "dll_copies": [{"mod": "CS Core", "mod_enabled": True, "wins": True}]},
+                       "summary": {"features": 3, "loaded_last_start": 2, "problems": 1},
+                       "problems": ["Zed: Zed 0-1-0 is an old feature version"],
+                       "features": [{"feature": "Alpha", "mod": "CS Core", "version": "1-2-0", "last_start": "loaded"},
+                                    {"feature": "Epsilon", "mod": "CS Core", "version": "1-0-0", "last_start": "disabled at boot"},
+                                    {"feature": "Zed", "mod": "CS Core", "version": "0-1-0", "last_start": "not loaded",
+                                     "problem": "Zed 0-1-0 is an old feature version"}],
+                       "settings": {"mod": "SKSE Out", "written": "2026-12-05 09:00", "version": "2-0-1-0", "off_at_boot": ["Epsilon"],
+                                    "baseline": ["Base"], "active": "", "general": {"Enable Shaders": True, "Enable Disk Cache": False}},
+                       "presets": [{"id": "Base", "name": "Base", "type": "Baseline", "author": "B", "version": "1.0.0", "mod": "Pack",
+                                    "cs_version": "2.0.0", "requires": [], "turns_off": [], "chosen": "baseline"},
+                                   {"id": "Sky", "name": "Sky Pack", "type": "CS", "author": "A", "version": "1.0.0", "mod": "Pack",
+                                    "cs_version": "2.1.0", "requires": ["Omega"], "turns_off": [], "note": "needs Omega, which isn't installed"}],
+                       "weathers": [{"plugin": "Gone.esp", "files": 1, "in_load_order": False}],
+                       "shader_cache": [{"mod": "(Overwrite)", "files": 12, "newest": "2026-12-05 10:01"}]}
+            def sh_tab_():
+                from PyQt6.QtWidgets import QMainWindow as QMW_, QTabWidget as QTW_, QWidget as QW_
+                from mo2_mcp.menusui import ShadersUi as SU_
+                w_ = QMW_(); tabs_ = QTW_(w_); w_.setCentralWidget(tabs_)
+                pg_ = QW_(); pg_.setObjectName("downloadTab"); tabs_.addTab(pg_, "Downloads")
+                w_.resize(800, 600); w_.show(); app.processEvents()
+                su_ = SU_(w_, lambda: cs_res_, plug._invoker.post)
+                tabs_.setCurrentIndex(1); app.processEvents()
+                return w_, su_, [tabs_.tabText(i) for i in range(tabs_.count())]
+            sw_, su_, stabs_ = plug._invoker.invoke(sh_tab_, 30)
+            for _ in range(200):
+                if su_.result is not None and not plug._invoker.invoke(lambda: su_.running): break
+                time.sleep(0.05)
+            def sh_read_():
+                tops_ = [su_.tree.topLevelItem(i) for i in range(su_.tree.topLevelItemCount())]
+                rows_ = {t.text(0): [tuple(t.child(i).text(c) for c in range(4)) for i in range(t.childCount())] for t in tops_}
+                return [t.text(0) for t in tops_], rows_, su_.label.text(), su_.tree.objectName()
+            stitles_, srows_, slabel_, sname_ = plug._invoker.invoke(sh_read_, 30)
+            check("Shaders tab: problems first, then Community Shaders, features, presets, your settings, weathers and the cache",
+                  stabs_ == ["Downloads", "Shaders"] and sname_ == "mo2mcpShadersTree"
+                  and stitles_ == ["Problems (1)", "Community Shaders", "Features (3)", "Presets (2)", "Your settings",
+                                   "Per-weather settings (1)", "Shader cache"]
+                  and slabel_.startswith("Checked") and "3 features" in slabel_ and "1 problem" in slabel_)
+            check("Shaders tab: features with version, mod and status (off at boot shown), presets with the chosen one marked",
+                  ("Epsilon", "1-0-0", "CS Core", "disabled at boot · off at boot in your settings") in srows_["Features (3)"]
+                  and srows_["Presets (2)"][0] == ("Base", "1.0.0", "Pack", "Baseline by B · chosen as baseline")
+                  and srows_["Presets (2)"][1][3].startswith("CS by A · needs Omega")
+                  and ("Enable Disk Cache", "off", "", "") in srows_["Your settings"]
+                  and ("Off at boot", "Epsilon", "", "") in srows_["Your settings"]
+                  and srows_["Per-weather settings (1)"] == [("Gone.esp", "1 file", "", "plugin not in the load order")])
+            plug._invoker.invoke(lambda: sw_.close())
         finally:
             for n_ in hk_mods_:
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
