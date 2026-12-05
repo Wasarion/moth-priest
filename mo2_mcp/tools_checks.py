@@ -15,8 +15,8 @@ from typing import Any, Callable, Mapping
 
 import mobase
 
-from . import (animations, archives, assets, bsa, coverage, dds, gamefolder, hotkeys, interface, menus, nif, outputs, pex,
-               records, saves, scripts, swf, vfs)
+from . import (animations, archives, assets, bsa, coverage, dds, fileerrors, gamefolder, hotkeys, interface, menus, nif,
+               outputs, pex, records, saves, scripts, swf, vfs)
 from .cshaders import ini_version, newer, parse_cs_log, parse_preset, parse_settings, weather_plugin
 from .espm import read_plugin
 from .mcp import ToolError
@@ -58,7 +58,7 @@ class ChecksTools(ToolsBase):
             try:
                 kind = animations.header(vfs.read(inp, path, src, cache, limit=64))
             except (OSError, KeyError, ValueError) as e:
-                unreadable.append({"path": path, "owner": src.owner, "error": str(e)})
+                unreadable.append({"path": path, "owner": src.owner, "error": fileerrors.describe(e)})
                 continue
             cls = animations.classify(path, srcs, game)
             classes[cls] += 1
@@ -90,7 +90,7 @@ class ChecksTools(ToolsBase):
                 # plain utf-8: OAR's JSON reader does not skip a byte order mark, so a config with one is unreadable
                 json.loads(vfs.read(inp, path, index.files[path][0], cache).decode("utf-8"))
             except (OSError, KeyError, ValueError) as e:  # UnicodeDecodeError and JSONDecodeError are ValueErrors
-                bad_configs.append({"path": path, "owner": owner(path), "error": str(e)[:200]})
+                bad_configs.append({"path": path, "owner": owner(path), "error": fileerrors.describe(e)[:200]})
         hkx_paths = [p for p in paths if p.endswith(".hkx")]
         all_paths = list(index.files)  # a config or conditions file counts even when the filters leave it out
 
@@ -630,7 +630,7 @@ class ChecksTools(ToolsBase):
             try:
                 return swf.read(vfs.read(inp, path, src, cache))
             except (OSError, KeyError, ValueError) as e:  # SwfError is a ValueError
-                unreadable.append({"path": path, "owner": src.owner, "error": str(e)[:200]})
+                unreadable.append({"path": path, "owner": src.owner, "error": fileerrors.describe(e)[:200]})
                 return None
 
         classes: dict[str, int] = dict.fromkeys(("game", "replaces_game", "new"), 0)
@@ -744,7 +744,7 @@ class ChecksTools(ToolsBase):
             try:
                 head = vfs.read(inp, path, srcs[0], cache, limit=4)
             except (OSError, KeyError, ValueError) as e:
-                unreadable.append({"path": path, "owner": srcs[0].owner, "error": str(e)[:200]})
+                unreadable.append({"path": path, "owner": srcs[0].owner, "error": fileerrors.describe(e)[:200]})
                 continue
             if not interface.utf16(head):
                 not_utf16.append({"path": path, "owner": srcs[0].owner, "start": head.hex()})
@@ -805,7 +805,7 @@ class ChecksTools(ToolsBase):
             try:
                 return pex.read(vfs.read(inp, path, src, cache))
             except (OSError, KeyError, ValueError) as e:
-                unreadable.append({"path": path, "owner": src.owner, "error": str(e)})
+                unreadable.append({"path": path, "owner": src.owner, "error": fileerrors.describe(e)})
                 return None
 
         def load(name: str) -> pex.Script | None:
@@ -1016,7 +1016,7 @@ class ChecksTools(ToolsBase):
             try:
                 info = dds.read_header(vfs.read(inp, path, src, cache, limit=dds.HEADER_BYTES))
             except (OSError, KeyError, ValueError) as e:
-                unreadable.append({"path": path, "owner": src.owner, "error": str(e)})
+                unreadable.append({"path": path, "owner": src.owner, "error": fileerrors.describe(e)})
                 continue
             total += 1
             size += src.size
@@ -1083,7 +1083,7 @@ class ChecksTools(ToolsBase):
                 try:
                     info = dds.read_header(vfs.read(inp, path, src, cache, limit=dds.HEADER_BYTES))
                 except (OSError, KeyError, ValueError) as e:
-                    unreadable.append({"path": path, "owner": src.owner, "error": str(e)})
+                    unreadable.append({"path": path, "owner": src.owner, "error": fileerrors.describe(e)})
                     no_size[name] += 1
                 else:
                     sizes[name][coverage.size_label(info.width, info.height)] += 1
@@ -1167,7 +1167,7 @@ class ChecksTools(ToolsBase):
         try:
             mesh = nif.read(vfs.read(inp, rel, src))
         except (OSError, KeyError, ValueError) as e:
-            raise ToolError(f"Could not read '{rel}' from {src.owner}: {e}") from e
+            raise ToolError(f"Could not read '{rel}' from {src.owner}: {fileerrors.describe(e)}") from e
 
         def texture(t: nif.TexSlot) -> dict[str, Any]:
             path = assets.asset_path(t.path.encode("cp1252", "replace"), "textures")
@@ -1805,7 +1805,7 @@ class ChecksTools(ToolsBase):
                 try:
                     info = read_plugin(os.path.join(folder, entry))
                 except (OSError, ValueError, struct.error) as e:
-                    row.setdefault("plugins", []).append({"plugin": entry, "error": str(e)})
+                    row.setdefault("plugins", []).append({"plugin": entry, "error": fileerrors.describe(e)})
                     continue
                 prow: dict[str, Any] = {"plugin": entry}
                 missing = [m for m in info.masters if m.lower() not in plugin_set]

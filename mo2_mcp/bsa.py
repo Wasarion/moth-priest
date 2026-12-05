@@ -11,7 +11,7 @@ import struct
 import zlib
 from dataclasses import dataclass
 
-from . import lz4
+from . import fileerrors, lz4
 
 FLAG_DIR_NAMES = 0x1
 FLAG_FILE_NAMES = 0x2
@@ -49,6 +49,7 @@ def read_index(path: str, left_out: list[str] | None = None) -> list[BsaEntry]:
     """The archive's files. Names that point outside the archive's folder tree (unsafe_name) are not among them;
     they are appended to left_out when the caller gives a list."""
     with open(path, "rb") as f:
+        before = fileerrors.snapshot(f)
         first = f.read(36)
         head, offset, nfold, nfile, ldir, lfile = _header(first)
         rec = 24 if head.version == 105 else 16
@@ -58,6 +59,7 @@ def read_index(path: str, left_out: list[str] | None = None) -> list[BsaEntry]:
         if index_end > file_size:
             raise ValueError("BSA index runs past the end of the file (truncated or corrupt header)")
         data = first + f.read(max(0, index_end - 36))
+        fileerrors.check_unchanged(f, before)
     try:
         counts = [struct.unpack_from("<I", data, offset + i * rec + 8)[0] for i in range(nfold)]
         pos = offset + nfold * rec
@@ -116,6 +118,7 @@ def read_file(path: str, entry: BsaEntry, limit: int | None = None) -> bytes:
     With limit, only the start of the file is read from disk, also when it is compressed: READ_FIRST packed bytes
     more than the limit are nearly always enough to unpack its start. If they aren't, the whole file is read."""
     with open(path, "rb") as f:
+        before = fileerrors.snapshot(f)
         head = _header(f.read(36))[0]
         named = 256 if head.flags & FLAG_EMBEDDED_NAMES else 0   # room for a name stored before the data
         want = entry.size
@@ -123,6 +126,7 @@ def read_file(path: str, entry: BsaEntry, limit: int | None = None) -> bytes:
             want = min(entry.size, limit + named + (READ_FIRST if entry.compressed else 0))
         f.seek(entry.offset)
         raw = f.read(want)
+        fileerrors.check_unchanged(f, before)
         if len(raw) < want:
             raise ValueError("BSA truncated in file data")
         if limit is not None and entry.compressed and want < entry.size:
@@ -133,6 +137,7 @@ def read_file(path: str, entry: BsaEntry, limit: int | None = None) -> bytes:
             except ValueError:
                 pass   # the start read was not enough to unpack limit bytes: read it all
             raw += f.read(entry.size - want)
+            fileerrors.check_unchanged(f, before)
             if len(raw) < entry.size:
                 raise ValueError("BSA truncated in file data")
     return _unpack(head, entry, raw, limit)

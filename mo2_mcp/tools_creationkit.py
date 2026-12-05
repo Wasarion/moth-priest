@@ -15,7 +15,7 @@ from typing import Any
 import mobase
 from PyQt6.QtCore import QCoreApplication, QSettings
 
-from . import bsa, cksession, cksettings, facegen, outputs, papyrus, pex, seq, toollogs, vfs
+from . import bsa, cksession, cksettings, facegen, fileerrors, outputs, papyrus, pex, seq, toollogs, vfs
 from .mcp import Ask, ToolError, shown
 from .tools_base import BACKUP_FOLDER, MAX_WAIT, PLUGIN_NAME, ToolsBase, _child_dir, _flag, log
 
@@ -751,7 +751,7 @@ class CreationKitTools(ToolsBase):
                 try:
                     rep = cksession.read_plugin(path, others, limit)
                 except (OSError, ValueError) as e:
-                    result["plugins"].append({"plugin": rel, "place": name, "error": str(e)})
+                    result["plugins"].append({"plugin": rel, "place": name, "error": fileerrors.describe(e)})
                     continue
                 entry: dict[str, Any] = {"plugin": rep.plugin, "place": name, "masters": rep.masters,
                                          "new_records": dict(sorted(rep.new.items())),

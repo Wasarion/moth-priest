@@ -11,6 +11,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from . import fileerrors
 from .activity import Activity
 
 log = logging.getLogger("mo2_mcp")
@@ -264,6 +265,10 @@ class McpServer:
             return False, e, failed(str(e))[2]
         except ToolError as e:
             return failed(str(e))
+        except OSError as e:  # a file the tool didn't expect trouble with: in plain words, without its folder path
+            name = f"'{str(e.filename).replace(chr(92), '/').rsplit('/', 1)[-1]}'" if e.filename else "a file"
+            log.warning(f"tool {tool.name}: {type(e).__name__} {e.errno} on {name}")
+            return failed(f"{tool.name} could not use {name}: {fileerrors.describe(e)}.")
         except Exception as e:  # noqa: BLE001
             log.exception(f"tool {tool.name} failed")
             return failed(f"{type(e).__name__}: {e}")
