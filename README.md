@@ -103,7 +103,7 @@ Shall the moths look deeper? Ask for The Full Moth Report (it takes a few minute
 - **What has changed** is compared with the last report of the same profile: mods added, removed, switched on or off and updated, plugins, load order, the game version and the game folder.
 - These quick checks take seconds. **The Full Moth Report** button adds the slow ones (outputs, missing meshes and textures, scripts, archives, animations, interface, FaceGen, textures, and which mods have newer files on Nexus) in the background. The Nexus line is information only and never changes the verdict.
 
-  ![The Full Moth Report on the same build: yellow, play but read this first; three generated outputs are out of date, and one line for each slow check](docs/img/moth-report-full.png)
+  ![The Full Moth Report on the same build: yellow, play but read this first; four generated outputs are out of date, 636 asset paths nothing provides, two scripts missing, three dark-face risks, and one line for each slow check, the last one the Nexus updates (4 of 432 mods have newer files)](docs/img/moth-report-full.png)
 
 - **Copy** puts the report on the clipboard. The last report is kept in the profile folder as `Moth Report.txt`. The report changes nothing in your build. Your AI app gets the same report with `moth_report`.
 
@@ -119,7 +119,7 @@ A **Menus** tab sits in MO2's right-hand tab row, after Downloads (or, if that r
 | Set by hand for each new character | the values live in the save only; the values in your newest save that differ from the menu's starting values are listed under the menu, as a checklist for a new character (values kept in global variables are not read yet) |
 | Other menus (SKSE plugins) | Community Shaders, IED, OAR, Improved Camera, SKSE Menu Framework, Risa's All In One Menu: their settings files and the mod holding each |
 
-![The Menus tab in MO2 on a Step SkyrimSE build: 32 MCMs and 5 other menus, grouped by how they keep their settings](docs/img/menus-tab.png)
+![The Menus tab in MO2 in the Moth Priest theme on a Step SkyrimSE build: 33 MCMs and 5 other menus, grouped by how they keep their settings, with values from the newest save](docs/img/menus-tab.png)
 
 Menus new since the last check are marked ★, and gone ones are listed at the end. Adding, removing or switching mods, plugins or the profile makes the list out of date; it checks again a few seconds later if the tab is in view, otherwise when you open it (about 10 s on a Step build), or press **Check now**.
 
