@@ -184,6 +184,27 @@ class FakeBackend:
     def exit_code(s,h): return None if s.alive else 0
     def close(s,h): pass
 
+# Every MO2 call the plugin makes must run on MO2's GUI thread (MO2's API is not thread-safe). Each fake MO2 object
+# notes calls that come from plugin code on another thread; one check at the end fails if there were any. Calls made
+# by the test itself are not counted, nor the plugin's start and stop, which MO2 calls on its GUI thread.
+import collections, traceback as tb_off_
+OFF_THREAD = collections.Counter()
+def _guard_thread(cls):
+    for name_, fn_ in list(vars(cls).items()):
+        if not callable(fn_) or name_.startswith("__"):
+            continue
+        def wrapped(*a, _fn=fn_, _name=name_, **k):
+            if threading.current_thread() is not threading.main_thread():
+                ours_ = [fr for fr in tb_off_.extract_stack()[:-1] if os.sep + "mo2_mcp" + os.sep in fr.filename]
+                if ours_ and not (ours_[0].filename.endswith("plugin.py") and ours_[0].name in ("start", "stop")):
+                    OFF_THREAD[f"{cls.__name__}.{_name} from " + " < ".join(
+                        f"{os.path.basename(fr.filename)}:{fr.lineno} {fr.name}" for fr in ours_[::-1][:3])] += 1
+            return _fn(*a, **k)
+        setattr(cls, name_, wrapped)
+    return cls
+for cls_ in (Mod, ModList, PluginList, Game, Profile, Org, DownloadManager):
+    _guard_thread(cls_)
+
 app = QApplication([]); app.setQuitOnLastWindowClosed(False)  # test dialogs are the only windows here
 tmp = tempfile.mkdtemp()
 from mo2_mcp import plugin as P
@@ -6723,6 +6744,8 @@ def client():
         check("release zip: a release tag must be v + the plugin's version, or nothing is built",
               tag_("v" + P.VERSION) == "ok" and "does not match" in tag_("v9.9.9") and "does not match" in tag_(P.VERSION) and "does not match" in tag_(""))
         check("release zip: the version being released has its section in the changelog", br_.changelog_has(P.VERSION) and not br_.changelog_has("9.9.9"))
+        check("every MO2 call from the plugin ran on MO2's GUI thread" + (f" (off it: {dict(OFF_THREAD)})" if OFF_THREAD else ""),
+              not OFF_THREAD)
     except Exception as ex:
         import traceback; traceback.print_exc(); failures.append(repr(ex))
     finally:
