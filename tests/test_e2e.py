@@ -3418,6 +3418,25 @@ def client():
               not e and r["moved"]==4 and r["replaced"]==1 and replaced_text=="new" and os.listdir(ow)==[]
               and os.path.isfile(os.path.join(org.modsPath(),"SKSE","meshes","lod","a.nif"))
               and ("SKSE" in org.ml.active)==was_active and "enabled" not in r)
+        rw0_ = plug._tools._refresh_and_wait
+        plug._tools._refresh_and_wait = lambda *a_, **k_: False  # MO2 still busy refreshing
+        try:
+            put("late1.ini"); e,t = call("create_mod_from_overwrite", {"name":"SKSE","into_existing":True}); r1_ = json.loads(t) if not e else {}
+            put("late2.ini"); e2,t2 = call("create_mod_from_overwrite", {"name":"Late Output","after":"Address Library"}); r2_ = json.loads(t2) if not e2 else {}
+            put("late3.ini"); e3,t3 = call("create_mod_from_overwrite", {"name":"Late Off","enable":False}); r3_ = json.loads(t3) if not e3 else {}
+        finally:
+            plug._tools._refresh_and_wait = rw0_
+        check("create_mod_from_overwrite while MO2 is still refreshing names only the steps still owed: none for an "
+              "existing mod, placing and enabling for a new placed one, nothing to enable when enable=false",
+              not e and "enable" not in r1_.get("note", "") and "place" not in r1_.get("note", "") and "SKSE" in r1_.get("note", "")
+              and not e2 and "enable it" in r2_.get("note", "") and "after 'Address Library'" in r2_.get("note", "")
+              and not e3 and "enable" not in r3_.get("note", "") and "place" not in r3_.get("note", ""))
+        for n_ in ("Late Output", "Late Off"):
+            if n_ in org.ml.order: org.ml.order.remove(n_)
+            org.ml.mods.pop(n_, None); org.ml.active.discard(n_)
+            shutil.rmtree(os.path.join(org.modsPath(), n_), ignore_errors=True)
+        for f_ in ("late1.ini",):
+            if os.path.exists(os.path.join(org.modsPath(),"SKSE",f_)): os.remove(os.path.join(org.modsPath(),"SKSE",f_))
         e,t = call("file_origins", {"path":"Data/engine.ini"}); check("file_origins", json.loads(t)["winner"]=="SSE Engine Fixes")
         e,t = call("list_executables"); check("list_executables", [x["title"] for x in json.loads(t)]==["SSEEdit","LOOT"])
         bkroot_ = os.path.join(org.profilePath(), "mo2mcp_backups")
@@ -4306,12 +4325,26 @@ def client():
         check("build_patch overwrite replaces the plan and writes the script again", not e and os.path.isfile(script_f))
         e,t = call("build_patch", {"name": "Test Patch", "verify": True}); r = json.loads(t) if not e else {}
         check("build_patch verify: patch not active", not e and r["ok"] is False and r["problems"][0]["problem"] == "patch not active")
+        check("build_patch verify: a patch MO2 doesn't list yet: the next step is saving it where MO2 sees it, not switching it on",
+              "isn't in MO2's plugin list" in " ".join(r.get("next_steps", [])) and "Switch on" not in " ".join(r.get("next_steps", [])))
         def patch_rec(aidt):
             return rec_plugin(pbase, [(b"NPC_", 0x00000100, [(b"EDID", z("Kayd")), (b"DESC", z("win")), (b"AIDT", aidt),
                                                              (b"PKID", fid(0x00000902)), (b"PKID", fid(0x00000903)), (b"TINI", b"\x02\x00")])])
         add_plugin("Test Patch.esp", patch_rec(b"\x02" * 20), pbase)
         e,t = call("build_patch", {"name": "Test Patch", "verify": True}); r = json.loads(t) if not e else {}
-        check("build_patch verify: a correct patch", not e and r["ok"] is True and r["records_checked"] == 1 and r["problems"] == [])
+        check("build_patch verify: a correct patch", not e and r["ok"] is True and r["records_checked"] == 1 and r["problems"] == []
+              and "next_steps" not in r)
+        org.pl.st["Test Patch.esp"] = mobase.PluginState.INACTIVE
+        e,t = call("build_patch", {"name": "Test Patch", "verify": True}); r = json.loads(t) if not e else {}
+        check("build_patch verify: a listed patch that is switched off: the one step owed is switching it on",
+              not e and r.get("next_steps") == ["Switch on 'Test Patch.esp' in the plugin list (set_plugins_enabled), then verify again."])
+        org.pl.st["Test Patch.esp"] = mobase.PluginState.ACTIVE
+        org.pl.order.remove("Test Patch.esp"); org.pl.order.insert(org.pl.order.index("PWin.esp"), "Test Patch.esp")
+        e,t = call("build_patch", {"name": "Test Patch", "verify": True}); r = json.loads(t) if not e else {}
+        check("build_patch verify: a patch that loads before a winner it fixes: the step owed is moving it below that plugin",
+              not e and any("below 'PWin.esp'" in x for x in r.get("next_steps", []))
+              and not any("Switch on" in x for x in r.get("next_steps", [])))
+        org.pl.order.remove("Test Patch.esp"); org.pl.order.append("Test Patch.esp")
         add_plugin("PNew.esp", rec_plugin(pbase, [(b"NPC_", 0x00000100, [(b"EDID", z("Kayd")), (b"DESC", z("new"))]),
                                                   (b"MISC", 0x00000300, [(b"EDID", z("Extra"))])]), pbase)
         org.pl.order.remove("Test Patch.esp"); org.pl.order.append("Test Patch.esp")

@@ -280,7 +280,20 @@ class ChangeTools(ToolsBase):
         if clashes:
             result["replaced"] = len(clashes)
         if not self._refresh_and_wait():
-            return result | {"note": "Files moved, but MO2 is still refreshing; place and enable the mod later."}
+            # name only the steps still owed: placing if asked, enabling if a new mod should be enabled
+            owed = []
+            if move:
+                owed.append(f"move it after '{move['after']}'" if "after" in move else f"move it to priority {move['priority']}")
+            if "enable" in args or not into:  # what the call would have set, if MO2 doesn't have it that way yet
+                want = bool(args.get("enable", True))
+                on = self.invoke(lambda: _flag(self.org.modList().state(target), mobase.ModState.ACTIVE), 60)
+                if want and not on:
+                    owed.append("enable it")
+                elif on and not want:
+                    owed.append("switch it off")
+            later = f" Once it has, {' and '.join(owed)} (set_mod_priority, set_mods_enabled)." if owed else ""
+            return result | {"note": f"Files moved into '{target}', but MO2 is still refreshing, so it shows them a moment "
+                                     f"later.{later}"}
         if move:
             result["priority"] = self.invoke(lambda: self._move_mod({"name": target, **move}), 60)["priority"]
         if "enable" in args or not into:  # a new mod is enabled unless enable=false; an existing one keeps its state
