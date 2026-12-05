@@ -2665,6 +2665,18 @@ def fileerrors_pure():
           and V.read(inp_, "meshes\\a.nif", V.Source("mod", "M", size=3)) == b"abc"
           and B.read_file(os.path.join(d_, "A.bsa"), entry_) == b"bsa-b")
     shutil.rmtree(d_)
+    # Plugins are read with a handle that lets other programs rename or replace the file meanwhile (xEdit saves by
+    # replacing the plugin), and never mapped into memory: Windows refuses to replace a mapped file.
+    from mo2_mcp import records as R_, espm as E_, seq as S_, cksession as C_
+    d2_ = tempfile.mkdtemp(); f2_ = os.path.join(d2_, "x.bin"); open(f2_, "wb").write(b"plugin bytes")
+    with FE.open_shared(f2_) as fh_:
+        first_ = fh_.read(6)
+    check("fileerrors: open_shared and read_shared read the file (a plain open off Windows); a missing file is FileNotFoundError",
+          first_ == b"plugin" and FE.read_shared(f2_) == b"plugin bytes"
+          and raises(FileNotFoundError, FE.read_shared, os.path.join(d2_, "gone.bin")))
+    shutil.rmtree(d2_)
+    check("plugins are never mapped into memory (records, espm, seq, cksession), so xEdit can save over them during a check",
+          not any(hasattr(m_, "mmap") for m_ in (R_, E_, S_, C_)))
     from mo2_mcp import mcp as M_
     def held_tool_(args):
         e_ = PermissionError(13, "Permission denied", "C:\\Users\\Bob\\mods\\X\\Big.bsa"); e_.winerror = 32; raise e_

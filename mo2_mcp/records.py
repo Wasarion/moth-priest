@@ -18,11 +18,11 @@ Comparisons are byte-level with these allowances, so only real differences are r
 
 from __future__ import annotations
 
-import mmap
-import os
 import struct
 import zlib
 from dataclasses import dataclass, field
+
+from . import fileerrors
 
 FLAG_LOCALIZED = 0x80
 FLAG_COMPRESSED = 0x40000
@@ -59,7 +59,7 @@ class Version:
     flags: int = 0                        # the record header's flags (persistent, initially disabled, compressed...)
 
 
-def _header(data: mmap.mmap, src: Source) -> int:
+def _header(data: bytes, src: Source) -> int:
     if data[0:4] != b"TES4":
         raise ValueError(f"{src.name} is not a Skyrim plugin (no TES4 header).")
     size, flags = struct.unpack_from("<II", data, 4)
@@ -78,17 +78,19 @@ def _header(data: mmap.mmap, src: Source) -> int:
 def probe(src: Source) -> str | None:
     """None if the file can be read as a plugin, else why not."""
     try:
-        with open(src.path, "rb") as f:
-            if os.fstat(f.fileno()).st_size < 24:
+        with fileerrors.open_shared(src.path) as f:
+            data = f.read(64 * 1024)  # the header record with the masters; read on if a long list runs past this
+            if len(data) < 24:
                 return f"{src.name} is too small to be a plugin."
-            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
-                _header(data, src)
+            if 24 + struct.unpack_from("<I", data, 4)[0] > len(data):
+                data += f.read()
+        _header(data, src)
     except (OSError, ValueError, struct.error) as e:
         return str(e)
     return None
 
 
-def _walk(data: mmap.mmap, pos: int, end: int):
+def _walk(data: bytes, pos: int, end: int):
     """Yield (offset, signature, FormID) of every record, groups included."""
     while pos + 24 <= end:
         kind = bytes(data[pos:pos + 4])
@@ -126,25 +128,27 @@ class Scanner:
         """key -> record offset for the records in source i (only those in wanted, if given; record types
         in skip left out; with only, just those record types)."""
         src, out = self.sources[i], {}
-        with open(src.path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
-            start = _header(data, src)
-            owners = [self._owner(m) for m in src.masters]
-            last = len(owners) - 1
-            for pos, sig, form_id in _walk(data, start, len(data)):
-                if (skip and sig in skip) or (only and sig not in only):
-                    continue
-                key = owners[min(form_id >> 24, last)] << 24 | (form_id & 0xFFFFFF)
-                if wanted is None or key in wanted:
-                    out[key] = pos
+        data = fileerrors.read_shared(src.path)  # in memory: a mapped plugin can't be replaced by xEdit's save
+        start = _header(data, src)
+        owners = [self._owner(m) for m in src.masters]
+        last = len(owners) - 1
+        for pos, sig, form_id in _walk(data, start, len(data)):
+            if (skip and sig in skip) or (only and sig not in only):
+                continue
+            key = owners[min(form_id >> 24, last)] << 24 | (form_id & 0xFFFFFF)
+            if wanted is None or key in wanted:
+                out[key] = pos
         return out
 
     def versions(self, i: int, offsets: dict[int, int]) -> dict[int, Version]:
         src, out = self.sources[i], {}
-        with open(src.path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        with fileerrors.open_shared(src.path) as f:  # shared: xEdit may save over the plugin meanwhile
             for key, pos in offsets.items():
-                sig = bytes(data[pos:pos + 4]).decode("ascii", "replace")
-                size, flags = struct.unpack_from("<II", data, pos + 4)
-                body = b"" if flags & FLAG_DELETED else bytes(data[pos + 24:pos + 24 + size])
+                f.seek(pos)
+                head = f.read(24)
+                sig = head[:4].decode("ascii", "replace")
+                size, flags = struct.unpack_from("<II", head, 4)
+                body = b"" if flags & FLAG_DELETED else f.read(size)
                 fields: dict[str, list[bytes]] = {}
                 try:
                     if body and flags & FLAG_COMPRESSED:

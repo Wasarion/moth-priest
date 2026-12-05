@@ -21,11 +21,10 @@ No MO2 dependency, so it can be tested outside Mod Organizer.
 
 from __future__ import annotations
 
-import mmap
 import struct
 from dataclasses import dataclass, field
 
-from . import records
+from . import fileerrors, records
 
 START_GAME_ENABLED = 0x0001  # first flag of a quest's DNAM field
 
@@ -77,12 +76,13 @@ def needed(sources: list[records.Source]) -> list[Needs]:
         versions = scan.versions(i, offsets)
         own = scan.owners[src.name.lower()]
         need = Needs(src.name)
-        with open(src.path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        with fileerrors.open_shared(src.path) as f:  # shared, not mapped: xEdit may save over the plugin meanwhile
             for key, pos in offsets.items():
                 on = _enabled(versions[key])
                 new = key >> 24 == own
                 if on and (new or not enabled_before.get(key, False)):
-                    (form_id,) = struct.unpack_from("<I", data, pos + 12)
+                    f.seek(pos + 12)
+                    (form_id,) = struct.unpack("<I", f.read(4))
                     need.quests.append(Quest(form_id, versions[key].edid, new, key in talking))
                 enabled_before[key] = on
         need.quests.sort(key=lambda q: q.form_id)

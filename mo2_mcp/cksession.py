@@ -26,14 +26,13 @@ No MO2 dependency, so it can be tested outside Mod Organizer.
 from __future__ import annotations
 
 import calendar
-import mmap
 import os
 import re
 import struct
 import time
 from dataclasses import dataclass, field
 
-from . import records
+from . import fileerrors, records
 
 # The kinds of file the Creation Kit writes, by where they lie in the Data folder (lower case, \\ separators).
 KINDS: list[tuple[str, re.Pattern[str]]] = [
@@ -117,17 +116,17 @@ STORAGE_FLAGS = 0x40000                 # "compressed" says how the record is st
 def _parents_with_children(path: str) -> set[int]:
     """FormIDs (as written in the file) of the cells, worldspaces and topics that have a group of children here."""
     out: set[int] = set()
-    with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
-        pos = 24 + struct.unpack_from("<I", data, 4)[0]  # past the TES4 header record
-        while pos + 24 <= len(data):
-            (size,) = struct.unpack_from("<I", data, pos + 4)
-            if data[pos:pos + 4] == b"GRUP":
-                label, group_type = struct.unpack_from("<Ii", data, pos + 8)
-                if group_type in CHILD_GROUPS:
-                    out.add(label)
-                pos += 24  # step into the group
-            else:
-                pos += 24 + size
+    data = fileerrors.read_shared(path)  # in memory, not mapped: the CK or xEdit may save over the plugin meanwhile
+    pos = 24 + struct.unpack_from("<I", data, 4)[0]  # past the TES4 header record
+    while pos + 24 <= len(data):
+        (size,) = struct.unpack_from("<I", data, pos + 4)
+        if data[pos:pos + 4] == b"GRUP":
+            label, group_type = struct.unpack_from("<Ii", data, pos + 8)
+            if group_type in CHILD_GROUPS:
+                out.add(label)
+            pos += 24  # step into the group
+        else:
+            pos += 24 + size
     return out
 
 

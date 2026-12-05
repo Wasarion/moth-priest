@@ -6,11 +6,12 @@ plugins are read quickly. No MO2 dependency, so it can be tested outside Mod Org
 
 from __future__ import annotations
 
-import mmap
 import os
 import struct
 from dataclasses import dataclass, field
 from typing import Iterable
+
+from . import fileerrors
 
 FLAG_MASTER = 0x1
 FLAG_LIGHT = 0x200
@@ -85,21 +86,20 @@ class PluginFile:
 
 def read_plugin(path: str) -> PluginFile:
     name = os.path.basename(path)
-    with open(path, "rb") as f:
-        size = os.fstat(f.fileno()).st_size
-        if size < 24:
-            raise ValueError(f"{name} is too small to be a plugin.")
-        with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
-            if data[0:4] != b"TES4":
-                raise ValueError(f"{name} is not a Skyrim plugin (no TES4 header).")
-            header_size, flags = struct.unpack_from("<II", data, 4)
-            plugin = PluginFile(name, flags, 0.0, [])
-            _read_header(data, 24, 24 + header_size, plugin)
-            _count_records(data, 24 + header_size, size, plugin)
+    data = fileerrors.read_shared(path)  # in memory, not mapped: xEdit may save over the plugin meanwhile
+    size = len(data)
+    if size < 24:
+        raise ValueError(f"{name} is too small to be a plugin.")
+    if data[0:4] != b"TES4":
+        raise ValueError(f"{name} is not a Skyrim plugin (no TES4 header).")
+    header_size, flags = struct.unpack_from("<II", data, 4)
+    plugin = PluginFile(name, flags, 0.0, [])
+    _read_header(data, 24, 24 + header_size, plugin)
+    _count_records(data, 24 + header_size, size, plugin)
     return plugin
 
 
-def _read_header(data: mmap.mmap, start: int, end: int, plugin: PluginFile) -> None:
+def _read_header(data: bytes, start: int, end: int, plugin: PluginFile) -> None:
     pos = start
     big_size = None
     while pos + 6 <= end:
@@ -117,7 +117,7 @@ def _read_header(data: mmap.mmap, start: int, end: int, plugin: PluginFile) -> N
         pos += sub_size
 
 
-def _count_records(data: mmap.mmap, pos: int, end: int, plugin: PluginFile) -> None:
+def _count_records(data: bytes, pos: int, end: int, plugin: PluginFile) -> None:
     own_index = len(plugin.masters)  # a FormID whose top byte is this index is a new record
     top = ""
     while pos + 24 <= end:
