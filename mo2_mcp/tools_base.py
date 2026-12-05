@@ -12,7 +12,6 @@ import codecs
 import locale
 import logging
 import os
-import re
 import subprocess
 import threading
 from typing import Any, Callable
