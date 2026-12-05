@@ -167,7 +167,10 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
             Tool("check_community_shaders", "Community Shaders check: which mod provides CommunityShaders.dll (and "
                  "other copies), every feature .ini with its version and winning mod, feature files overriding the "
                  "core's own version, each feature's status at the last game start and the warnings from "
-                 "CommunityShaders.log, and the shader cache. problems_only keeps features with problems or "
+                 "CommunityShaders.log, the shader cache, your settings (SettingsUser.json: features off at boot, chosen "
+                 "presets, general switches), every installed preset (type, author, version, needed CS version and "
+                 "features) with chosen presets that are missing or need a missing feature as problems, and per-weather "
+                 "settings by plugin. problems_only keeps features with problems or "
                  "overridden copies. Reads files only.",
                  {"problems_only": b}, self.check_community_shaders),
             Tool("read_crash_log", "Read the newest Crash Logger crash log (or 'file'): the exception, the probable call "
