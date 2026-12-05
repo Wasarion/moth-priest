@@ -17,7 +17,7 @@ from __future__ import annotations
 import fnmatch
 from dataclasses import dataclass
 
-from . import nif, records, vfs
+from . import fileerrors, nif, records, vfs
 
 # (record type or "*", subrecord) -> the folder the path is relative to; "" = not a path in that record type
 ASSET_FIELDS: dict[tuple[str, str], str] = {
@@ -148,7 +148,7 @@ def nif_textures(nif_paths: set[str], index: vfs.Vfs, read, game_archives: set[s
         try:
             mesh = nif.read(read(path, win))
         except (OSError, KeyError, ValueError) as e:
-            unreadable.append({"nif": path, "owner": win.owner, "error": str(e)})
+            unreadable.append({"nif": path, "owner": win.owner, "error": fileerrors.describe(e)})
             continue
         # skin and face tint shaders get their textures from the race's skin texture sets at runtime
         runtime = {sh.texture_set for sh in mesh.shaders if sh.shader_type in RUNTIME_SKIN}

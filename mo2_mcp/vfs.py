@@ -16,7 +16,7 @@ import configparser
 import os
 from dataclasses import dataclass, field
 
-from . import bsa
+from . import bsa, fileerrors
 
 DEFAULT_ARCHIVES = [
     "Skyrim - Misc.bsa", "Skyrim - Shaders.bsa", "Skyrim - Interface.bsa", "Skyrim - Animations.bsa",
@@ -130,7 +130,7 @@ def build(inp: VfsInput) -> Vfs:
         try:
             entries = bsa.read_index(path)
         except (OSError, ValueError) as e:
-            out.unreadable.append({"archive": path, "owner": owner, "error": str(e)})
+            out.unreadable.append({"archive": path, "owner": owner, "error": fileerrors.describe(e)})
             return
         out.archives.append((path, owner))
         try:
@@ -182,4 +182,7 @@ def read(inp: VfsInput, rel: str, src: Source, cache: dict[str, dict[str, bsa.Bs
         return bsa.read_file(src.archive, entries[rel], limit)
     folder = {"overwrite": inp.overwrite, "data": inp.data_dir}.get(src.kind) or dict(inp.mods)[src.owner]
     with open(os.path.join(folder, *rel.split("\\")), "rb") as f:
-        return f.read() if limit is None else f.read(limit)
+        before = fileerrors.snapshot(f)
+        data = f.read() if limit is None else f.read(limit)
+        fileerrors.check_unchanged(f, before)
+        return data

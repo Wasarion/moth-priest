@@ -14,7 +14,7 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QAction, QTextDocument
 from PyQt6.QtWidgets import QApplication, QDialog, QTreeWidget
 
-from . import skseinfo
+from . import fileerrors, skseinfo
 from .espm import Slots, count_slots, light_verdict, plugin_kind, read_plugin
 from .mcp import ToolError
 from .skse import dll_file_version, parse_skse_log
@@ -325,7 +325,7 @@ class LookTools(ToolsBase):
             try:
                 info = read_plugin(path)
             except (OSError, ValueError, struct.error) as e:
-                rows.append(row | {"error": str(e)})
+                rows.append(row | {"error": fileerrors.describe(e)})
                 continue
             code, why = light_verdict(info)
             flags = "".join(f for f, on in (("M", info.master_flag), ("L", info.light)) if on)

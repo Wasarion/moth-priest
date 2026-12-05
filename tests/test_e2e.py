@@ -2627,6 +2627,56 @@ def invoker_live():
           and "check" in str(err2_).lower() and still_ and finished_ and ran_ == ["slow"])
 
 
+def fileerrors_pure():
+    """Plain words for a file another program holds or changes during a read, without the file's full path."""
+    from mo2_mcp import fileerrors as FE, vfs as V, bsa as B
+    from fixtures import make_bsa as mk_
+    held_ = PermissionError(13, "Permission denied", "C:\\Users\\Bob\\Mods\\X.esp"); held_.winerror = 32
+    check("fileerrors: a file another program holds says so, says what to do, and never shows the path",
+          "another program has it open" in FE.describe(held_) and "run the check again" in FE.describe(held_)
+          and "Bob" not in FE.describe(held_))
+    check("fileerrors: gone, refused and changed each get their own sentence",
+          "removed or renamed" in FE.describe(FileNotFoundError(2, "No such file", "C:\\Users\\Bob\\x.nif"))
+          and "refused access" in FE.describe(PermissionError(13, "Permission denied"))
+          and "changed on disk" in FE.describe(FE.ChangedDuringRead("x")) and FE.describe(ValueError("damaged NIF")) == "damaged NIF")
+    d_ = tempfile.mkdtemp()
+    os.makedirs(os.path.join(d_, "M", "meshes"))
+    open(os.path.join(d_, "M", "meshes", "a.nif"), "wb").write(b"abc")
+    mk_(os.path.join(d_, "A.bsa"), {"meshes\\b.nif": b"bsa-b"})
+    inp_ = V.VfsInput(mods=[("M", os.path.join(d_, "M"))], overwrite=d_, data_dir=d_, plugins=[], game_ini=None)
+    entry_ = B.read_index(os.path.join(d_, "A.bsa"))[0]
+    real_ = FE.snapshot
+    try:
+        seq_ = iter([(3, 1), (3, 2)])
+        FE.snapshot = lambda f: next(seq_)
+        try:
+            V.read(inp_, "meshes\\a.nif", V.Source("mod", "M", size=3)); loose_ = ""
+        except FE.ChangedDuringRead as e:
+            loose_ = str(e)
+        seq_ = iter([(9, 1), (10, 1)])
+        try:
+            B.read_file(os.path.join(d_, "A.bsa"), entry_); arch_ = ""
+        except FE.ChangedDuringRead as e:
+            arch_ = str(e)
+    finally:
+        FE.snapshot = real_
+    check("fileerrors: a loose file or an archive whose size or time changes during the read is ChangedDuringRead, "
+          "not damaged data", "a.nif" in loose_ and "A.bsa" in arch_
+          and V.read(inp_, "meshes\\a.nif", V.Source("mod", "M", size=3)) == b"abc"
+          and B.read_file(os.path.join(d_, "A.bsa"), entry_) == b"bsa-b")
+    shutil.rmtree(d_)
+    from mo2_mcp import mcp as M_
+    def held_tool_(args):
+        e_ = PermissionError(13, "Permission denied", "C:\\Users\\Bob\\mods\\X\\Big.bsa"); e_.winerror = 32; raise e_
+    srv_ = M_.McpServer("t", "1", [M_.Tool("held", "d", {}, held_tool_)])
+    rep_ = json.loads(srv_.handle_payload(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                      "params": {"name": "held", "arguments": {}}}).encode()))
+    txt_ = rep_["result"]["content"][0]["text"]
+    check("mcp: a file error no tool caught names the file, says another program holds it and what to do, "
+          "and shows no folder path", rep_["result"]["isError"] and "Big.bsa" in txt_
+          and "another program has it open" in txt_ and "Bob" not in txt_ and "PermissionError" not in txt_)
+
+
 def cshaders_pure():
     """Community Shaders' settings, presets and weather files, read without MO2 (t37)."""
     from mo2_mcp import cshaders as CS_
@@ -2926,6 +2976,7 @@ def client():
         repeats_pure()
         invoker_live()
         cshaders_pure()
+        fileerrors_pure()
         dumps_pure()
         menus_pure()
         hotkeys_pure()
@@ -5100,6 +5151,17 @@ def client():
         os.remove(os.path.join(mods_root, "SKSE", "Nwin - Textures.bsa"))
         e,t = call("inspect_nif", {"path": "meshes/test/onlybsa.nif"}); r = json.loads(t) if not e else {}
         check("inspect_nif mesh only in a BSA", not e and r["from"]["kind"]=="bsa")
+        from mo2_mcp import vfs as vfs_held_
+        real_read_ = vfs_held_.read
+        def held_read_(*a, **k):
+            e_ = PermissionError(13, "Permission denied", "C:\\Users\\Bob\\mods\\n.nif"); e_.winerror = 32; raise e_
+        vfs_held_.read = held_read_
+        try:
+            e,t = call("inspect_nif", {"path": "meshes/test/n.nif"})
+        finally:
+            vfs_held_.read = real_read_
+        check("inspect_nif: a mesh another program holds says so, what to do, and not the user's path",
+              e and "another program has it open" in t and "Bob" not in t)
         e,t = call("inspect_nif", {"path": "meshes/test/le.nif"})
         check("inspect_nif says LE format", not e and json.loads(t)["format"].startswith("Skyrim LE"))
         e,t = call("inspect_nif", {"path": "meshes/test/none.nif"})

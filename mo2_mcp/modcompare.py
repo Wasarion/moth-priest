@@ -14,7 +14,7 @@ import struct
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from . import bsa, outputs, pex, records
+from . import bsa, fileerrors, outputs, pex, records
 
 ARCHIVES = (".bsa", ".ba2")
 PLUGINS = (".esp", ".esm", ".esl")
@@ -48,7 +48,7 @@ def mod_files(folder: str, unreadable: list[dict[str, str]]) -> dict[str, Entry]
             try:
                 size = os.path.getsize(full)
             except OSError as e:
-                unreadable.append({"file": rel, "error": str(e)})
+                unreadable.append({"file": rel, "error": fileerrors.describe(e)})
                 continue
             loose[rel] = Entry(rel, size, "", full)
             if "/" not in rel and low.endswith(".bsa"):
@@ -60,7 +60,7 @@ def mod_files(folder: str, unreadable: list[dict[str, str]]) -> dict[str, Entry]
             for e in bsa.read_index(archive):
                 out.setdefault(e.path.replace("\\", "/").lower(), Entry(e.path.replace("\\", "/").lower(), e.size, name))
         except (OSError, ValueError) as e:
-            unreadable.append({"file": name, "error": str(e)})
+            unreadable.append({"file": name, "error": fileerrors.describe(e)})
     out.update(loose)
     return out
 
@@ -377,7 +377,7 @@ def compare_scripts(old: dict[str, bytes], new: dict[str, bytes]) -> dict[str, A
         try:
             a, b = pex.read(old[name]), pex.read(new[name])
         except pex.PexError as e:
-            out["unreadable"].append({"script": name, "error": str(e)})
+            out["unreadable"].append({"script": name, "error": fileerrors.describe(e)})
             continue
         change: dict[str, Any] = {"script": name,
                                   "properties_added": sorted(set(b.properties) - set(a.properties)),
@@ -391,7 +391,7 @@ def compare_scripts(old: dict[str, bytes], new: dict[str, bytes]) -> dict[str, A
         try:
             pex.read(new[name])
         except pex.PexError as e:
-            out["unreadable"].append({"script": name, "error": str(e)})
+            out["unreadable"].append({"script": name, "error": fileerrors.describe(e)})
     out["added"] = [n for n in out["added"] if not any(u["script"] == n for u in out["unreadable"])]
     return out
 
@@ -489,7 +489,7 @@ def script_bytes(folder: str, files: dict[str, Entry], unreadable: list[dict[str
                 with open(entry.path, "rb") as f:
                     out[name] = f.read()
         except (OSError, ValueError, KeyError) as e:
-            unreadable.append({"file": rel, "error": str(e)})
+            unreadable.append({"file": rel, "error": fileerrors.describe(e)})
     return out
 
 

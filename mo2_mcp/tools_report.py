@@ -13,7 +13,7 @@ from typing import Any
 
 import mobase
 
-from . import espm, mothreport, saves
+from . import espm, fileerrors, mothreport, saves
 from .mothreport import Facts, Item, Report
 from .tools_backups import BackupTools
 from .tools_base import BACKUP_FOLDER, _flag, _missing_save_plugins, _saves_newest_first, log
@@ -205,7 +205,7 @@ class ReportTools(LookTools, BackupTools, LogsTools):
             with open(path, "rb") as fh:
                 got = saves.read_plugins(fh)
         except (OSError, saves.SaveError) as e:
-            return {"file": name, "error": str(e)}
+            return {"file": name, "error": fileerrors.describe(e)}
         h = got.header
         return {"file": name, "when": when, "player": h.player, "level": h.level, "location": h.location,
                 "missing": _missing_save_plugins(got.plugins + got.light_plugins, known, off_mods)}
