@@ -327,7 +327,7 @@ Version numbers follow [semantic versioning](https://semver.org), MAJOR.MINOR.PA
 
 Where the code is: `mo2_mcp/plugin.py` is the plugin MO2 loads, `mcp.py` the small server the AI talks to, and `tools.py` the list of all tools. The tools themselves are in `tools_*.py`, one file per group in the table above (`tools_checks.py`, `tools_install.py`, ...), with what they share in `tools_base.py`. The other files each read one kind of thing (`bsa.py` archives, `saves.py` saves, `records.py` plugin records, ...).
 
-The test starts the real plugin and HTTP server against a fake organizer (`tests/mobase.py` is a tiny runtime stand-in for `mobase`) and exercises every tool over HTTP.
+The test starts the real plugin and HTTP server against a fake organizer (`tests/mobase.py` is a tiny runtime stand-in for `mobase`) and exercises every tool over HTTP. Every fake MO2 object also notes calls the plugin makes to it from another thread than MO2's GUI thread; one check fails if there are any.
 
 Every tool has also run against a live MO2 2.5.2 with Skyrim SE 1.7.104. `fomod` drove a 3-page FOMOD installer (AI Overhaul) live on 24 Nov 2026. The status light and the tab that lists the tool calls (then called "Claude", now "Moth Priest") were checked in the real MO2 window the same day (grey, blue while a call ran, a refused call in red). `compare_mods` compared Vanilla Script (micro)Optimizations with Ultimate Optimized Scripts Compilation on the live build (about 600 mods) in 5 s, and `list_skse_plugins`' game check matched what SKSE loaded (every DLL that loaded fits 1.7.104). `check_archives` checked all 183 archives (33 GB) of the build in about a second.
 

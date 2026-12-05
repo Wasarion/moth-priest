@@ -212,7 +212,7 @@ class ReportTools(LookTools, BackupTools, LogsTools):
 
     def quick_report(self, remember: bool = True) -> ReportRun:
         """The quick report, saved in the profile folder unless remember is false or read_only is on."""
-        remember = remember and not self._on("read_only", False)
+        remember = remember and not self.invoke(lambda: self._on("read_only", False), 30)  # a worker thread: MO2 is asked on its own
         facts, profile_dir = self._report_facts(remember)
         run = ReportRun(facts, mothreport.load(profile_dir), profile_dir, remember)
         run.report = mothreport.build(facts, run.previous)
