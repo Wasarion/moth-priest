@@ -367,11 +367,6 @@ def _full_one(name: str, r: dict[str, Any], items: list[Item]) -> str:
             return "no cell is edited by two or more mods"
         busiest = [f"{x.get('cell')} ({x.get('count')})" for x in (r.get("cells") or [])[:3] if isinstance(x, dict)]
         line = f"{_count(shared, 'cell')} edited by two or more mods, busiest {_names(busiest)}"
-        itm = r.get("itm_copies") or {}
-        if _n(itm, "count"):
-            n = _n(itm, "count")
-            line += (f"; {n} ITM {'copy' if n == 1 else 'copies'} of shared cells (Quick Auto Clean removes them) in "
-                     f"{_names(list(itm.get('plugins') or []))}")
         return line
     if name == "check_updates":
         return _updates_line(r)  # information only: an update never needs you (lists often keep versions on purpose)

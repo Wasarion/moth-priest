@@ -527,8 +527,9 @@ class FilesTools(ToolsBase):
                 if note is None:
                     entry["cell_record"] = "not found"
                 elif t.plugin in same_as_masters and not has_content:
-                    entry["cell_record"] = ("same as its master's copy, nothing else (an ITM edit: Quick Auto Clean "
-                                            "in xEdit removes it)" + (f"; in game it {note}" if note else ""))
+                    entry["cell_record"] = ("same as its masters' copy, nothing else (an ITM by xEdit's rules; clean "
+                                            "only if LOOT or the mod's author says so)"
+                                            + (f"; in game it {note}" if note else ""))
                     itm.append({"plugin": entry["plugin"], "cell": row["cell"]})
                 elif note:
                     entry["cell_record"] = note
@@ -577,8 +578,10 @@ class FilesTools(ToolsBase):
                           "change), 'reverts earlier changes: <fields>' (it puts back the master's value over an earlier "
                           "plugin's change: often a missing patch, unless a later plugin fixes it), 'keeps earlier "
                           "changes: <fields>' (it carries them forward), or 'identical copy' (it only carries the cell "
-                          "for its references). An ITM edit is a copy the same as its own masters' with nothing else in the "
-                          "cell: xEdit's Quick Auto Clean removes it. Not seen: persistent references in exterior "
+                          "for its references). A copy the same as its own masters', with nothing else in the cell, is an ITM by "
+                          "xEdit's rules (itm_copies). Many are on purpose: an ITM that loads after another plugin's "
+                          "change reverts it, so cleaning can change the game. Clean only what LOOT or the mod's "
+                          "author says to clean. Not seen: persistent references in exterior "
                           "cells (doors, map markers, many NPCs), which the game keeps in the worldspace's persistent cell, "
                           "so a mod whose only change somewhere is such a reference shows no overlap there. Bethesda's own "
                           "plugins are left out unless include_official. 'modmapper' opens the cell on modmapper.com "
