@@ -25,8 +25,9 @@ TITLE = "The Moth Report"
 ACTION = "mothReportAction"
 READING = "The moths are reading your build…"
 DEEPER = "The moths are looking deeper… This takes a few minutes. You can keep using MO2 meanwhile."
-MODMAPPER_TIP = ("Opens modmapper.com and this profile's folder. Drag plugins.txt from the folder into the page (and "
-                 "your mods folder, if you like) to see your load order's cell edits on the map.")
+MODMAPPER_TIP = ("Opens modmapper.com, MO2's mods folder and this profile's folder. To see your load order on the map: "
+                 "1. drag the mods folder into the page (it reads the plugins in your browser; nothing is uploaded), "
+                 "2. then drag plugins.txt from the profile folder, so the page uses your load order.")
 
 
 def open_url(url: QUrl) -> bool:
@@ -40,10 +41,10 @@ class ReportWindow(QDialog):
 
     def __init__(self, parent: QWidget | None, quick: Callable[[], tuple[Any, str]],
                  full: Callable[[Any], tuple[Any, str]], post: Callable[[Callable[[], None]], None],
-                 profile_dir: Callable[[], str] | None = None) -> None:
+                 folders: Callable[[], list[str]] | None = None) -> None:
         super().__init__(parent)
         self._quick, self._full, self._post = quick, full, post
-        self._profile_dir = profile_dir
+        self._folders = folders  # what Open Modmapper opens beside the page: the mods folder, the profile folder
         self._run: Any = None
         self._busy = False
         self._made = 0  # counts reports, so a late answer for an older one is dropped
@@ -143,9 +144,9 @@ class ReportWindow(QDialog):
 
     def _open_modmapper(self) -> None:
         open_url(QUrl(MODMAPPER))
-        folder = self._profile_dir() if self._profile_dir else ""
-        if folder:
-            open_url(QUrl.fromLocalFile(folder))
+        for folder in (self._folders() if self._folders else []):
+            if folder:
+                open_url(QUrl.fromLocalFile(folder))
 
     def _copy(self) -> None:
         clipboard = QApplication.clipboard()

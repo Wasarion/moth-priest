@@ -518,7 +518,7 @@ class FilesTools(ToolsBase):
                     row["editor_id"] = edid
                 if xy and world.lower() == cells.MODMAPPER_WORLD:
                     row["modmapper"] = cells.modmapper_cell(*xy)
-            notes = cells.record_notes(c, res, sources)
+            notes, same_as_masters = cells.record_notes(c, res, sources)
             touches = []
             for t in c.touches:
                 entry: dict[str, Any] = {"plugin": sources[t.plugin].name, "mod": origin.get(sources[t.plugin].name)}
@@ -526,13 +526,14 @@ class FilesTools(ToolsBase):
                 has_content = bool(t.refs_new or t.refs_changed or t.land or t.navmesh)
                 if note is None:
                     entry["cell_record"] = "not found"
+                elif t.plugin in same_as_masters and not has_content:
+                    entry["cell_record"] = ("same as its master's copy, nothing else (an ITM edit: Quick Auto Clean "
+                                            "in xEdit removes it)" + (f"; in game it {note}" if note else ""))
+                    itm.append({"plugin": entry["plugin"], "cell": row["cell"]})
                 elif note:
                     entry["cell_record"] = note
-                elif has_content:
-                    entry["cell_record"] = "identical copy"
                 else:
-                    entry["cell_record"] = "identical copy, nothing else (an ITM edit: clean it in xEdit)"
-                    itm.append({"plugin": entry["plugin"], "cell": row["cell"]})
+                    entry["cell_record"] = "identical copy"
                 entry["refs_new"] = t.refs_new
                 entry["refs_changed"] = t.refs_changed
                 if t.land:
@@ -576,7 +577,8 @@ class FilesTools(ToolsBase):
                           "change), 'reverts earlier changes: <fields>' (it puts back the master's value over an earlier "
                           "plugin's change: often a missing patch, unless a later plugin fixes it), 'keeps earlier "
                           "changes: <fields>' (it carries them forward), or 'identical copy' (it only carries the cell "
-                          "for its references). Not seen: persistent references in exterior "
+                          "for its references). An ITM edit is a copy the same as its own masters' with nothing else in the "
+                          "cell: xEdit's Quick Auto Clean removes it. Not seen: persistent references in exterior "
                           "cells (doors, map markers, many NPCs), which the game keeps in the worldspace's persistent cell, "
                           "so a mod whose only change somewhere is such a reference shows no overlap there. Bethesda's own "
                           "plugins are left out unless include_official. 'modmapper' opens the cell on modmapper.com "

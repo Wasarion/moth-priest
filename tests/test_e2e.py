@@ -1444,9 +1444,9 @@ def mothreport_pure():
         {"cell": "RiftenWorld 42,-24", "count": 13}, {"cell": "Tamriel -2,16", "count": 12},
         {"cell": "WhiterunBreezehome", "count": 11}, {"cell": "Tamriel 3,-3", "count": 11}],
         "itm_copies": {"count": 2, "plugins": ["AcousticTemplateFixes_USSEP.esp"]}}})
-    check("mothreport: Shared cells is one line, busiest three, empty copies to clean; information only",
+    check("mothreport: Shared cells is one line, busiest three, ITM copies to clean; information only",
           cl_ == ["Shared cells: 12681 cells edited by two or more mods, busiest RiftenWorld 42,-24 (13), Tamriel -2,16 (12), "
-                  "WhiterunBreezehome (11); 2 empty copies of a cell (ITM, clean in xEdit) in AcousticTemplateFixes_USSEP.esp"]
+                  "WhiterunBreezehome (11); 2 ITM copies of shared cells (Quick Auto Clean removes them) in AcousticTemplateFixes_USSEP.esp"]
           and ci_ == [] and MR.full_lines({"cell_overlaps": {"cells_shared": 0}})[1] == ["Shared cells: no cell is edited by two or more mods"])
     up_ = lambda r_: MR.full_lines({"check_updates": r_})[1][0]
     check("mothreport: no updates, nothing to check, and a check Nexus stopped early each say so",
@@ -3254,6 +3254,11 @@ def client():
         check("get_mod leaves out files MO2 hides", m["file_count"]==2 and m["hidden_by_mo2"]==2
               and m["hidden_files"]==["Textures.mohidden/", "old.esp.mohidden"] and not any("mohidden" in f for f in m["files"]))
         check("get_mod links the mod on Modmapper (Nexus id 42)", m.get("modmapper")=="https://modmapper.com/?game=skyrimspecialedition&mod=42")
+        Mod.gameName = lambda s_: "Fallout4"; Game.gameShortName = lambda s_: "SkyrimSE"
+        try:
+            e,t = call("get_mod", {"name":"sse engine fixes"}); check("get_mod: no Modmapper link for a mod of another game", "modmapper" not in json.loads(t))
+        finally:
+            del Mod.gameName, Game.gameShortName
         nid0_ = Mod.nexusId; Mod.nexusId = lambda s_: 0
         try:
             e,t = call("get_mod", {"name":"sse engine fixes"}); check("get_mod: no Modmapper link without a Nexus id", "modmapper" not in json.loads(t))
@@ -4368,7 +4373,7 @@ def client():
         e,t = call("cell_overlaps", {"plugins":["ModD.esp"]}); r = json.loads(t)
         md_ = {p_["plugin"]: p_["cell_record"] for p_ in r["cells"][0]["plugins"]} if r["cells"] else {}
         check("cell_overlaps: a copy with nothing in it is named an ITM edit",
-              md_.get("ModD.esp")=="identical copy, nothing else (an ITM edit: clean it in xEdit)"
+              md_.get("ModD.esp")=="same as its master's copy, nothing else (an ITM edit: Quick Auto Clean in xEdit removes it)"
               and md_.get("ModB.esp")=="reverts earlier changes: XCLW"
               and r.get("itm_copies", {}).get("plugins")==["ModD.esp"])
         add_plugin("ModE.esp", cplugin(cb, [interior([(crec(b"CELL", 0xA00, [(b"EDID", z("MothHall")), water(-20.0)]),
@@ -4377,6 +4382,15 @@ def client():
         me_ = {p_["plugin"]: p_["cell_record"] for p_ in r["cells"][0]["plugins"]} if r["cells"] else {}
         check("cell_overlaps: a copy that carries an earlier plugin's change keeps it, it isn't its own",
               me_=={"ModA.esp":"changed: XCLW","ModE.esp":"keeps earlier changes: XCLW"})
+        ia_ = ["ccCellBase.esm", "ModA.esp"]
+        add_plugin("ModG.esp", cplugin(ia_, [interior([(crec(b"CELL", 0xA00, [(b"EDID", z("MothHall")), water(-20.0)]), b"")])]), ia_)
+        add_plugin("ModH.esp", cplugin(ia_, [interior([(crec(b"CELL", 0xA00, [(b"EDID", z("MothHall")), water(0.0)]), b"")])]), ia_)
+        e,t = call("cell_overlaps", {"plugins":["ModA.esp"], "worldspace":"interior", "ignore":["ModB.esp","ModD.esp","ModE.esp"]}); r = json.loads(t)
+        mg_ = {p_["plugin"]: p_["cell_record"] for p_ in r["cells"][0]["plugins"]} if r["cells"] else {}
+        check("cell_overlaps ITM is judged by the plugin's own masters, as Quick Auto Clean does",
+              mg_.get("ModG.esp")=="same as its master's copy, nothing else (an ITM edit: Quick Auto Clean in xEdit removes it); in game it keeps earlier changes: XCLW"
+              and mg_.get("ModH.esp")=="reverts earlier changes: XCLW"
+              and r.get("itm_copies", {}).get("plugins")==["ModG.esp"])
         e,t = call("cell_overlaps", {"plugins":["ModA.esp"], "worldspace":"interior"}); r = json.loads(t)
         check("cell_overlaps worldspace filter: interior", [x["cell"] for x in r["cells"]]==["MothHall"])
         e,t = call("cell_overlaps", {"plugins":["ModA.esp"], "interiors":False, "worldspace":"tamriel"}); r = json.loads(t)
@@ -4651,10 +4665,10 @@ def client():
                 plug._invoker.invoke(lambda: plug._report_window.findChild(QPB_, "modmapperButton").click())
             finally:
                 RU_.open_url = ou0_
-            check("Moth Report window: Open Modmapper opens modmapper.com and this profile's folder, with a tip on what to drag in",
-                  len(opened_) == 2 and opened_[0] == "https://modmapper.com/" and opened_[1].startswith("file://")
-                  and opened_[1].rstrip("/").endswith("profiles/" + org.profile_name)
-                  and "plugins.txt" in plug._invoker.invoke(lambda: plug._report_window.findChild(QPB_, "modmapperButton").toolTip()))
+            check("Moth Report window: Open Modmapper opens modmapper.com, the mods folder and this profile's folder, with the steps",
+                  len(opened_) == 3 and opened_[0] == "https://modmapper.com/" and opened_[1].rstrip("/").endswith("/mods")
+                  and opened_[2].startswith("file://") and opened_[2].rstrip("/").endswith("profiles/" + org.profile_name)
+                  and "1. drag the mods folder" in plug._invoker.invoke(lambda: plug._report_window.findChild(QPB_, "modmapperButton").toolTip()))
             plug._invoker.invoke(lambda: plug._report_window.findChild(QPB_, "copyButton").click())
             check("Moth Report window: Copy puts the report on the clipboard",
                   plug._invoker.invoke(lambda: QApplication.clipboard().text()) == got_)

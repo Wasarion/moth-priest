@@ -127,16 +127,19 @@ def changed_fields(version: records.Version, master: records.Version | None, sou
     return sorted(t for t in names if not records.same_field(t, master, version, sources))
 
 
-def record_notes(c: Cell, res: Result, sources: list[records.Source]) -> dict[int, str]:
+def record_notes(c: Cell, res: Result, sources: list[records.Source]) -> tuple[dict[int, str], set[int]]:
     """For each plugin that carries the cell: what it does to the cell record, compared with the version just before
-    it in the load order (Bethesda's included) and with the master. '' means the same as both."""
+    it in the load order (Bethesda's included) and with the master ('' means the same as both). Also the plugins
+    whose copy is the same as the version of their own masters that loads last: what xEdit's Quick Auto Clean
+    removes as an ITM, if nothing else of the plugin is in the cell."""
     master = res.masters.get(c.key)
     chain = sorted(res.earlier.get(c.key, []) + [(t.plugin, res.versions[(t.plugin, c.key)]) for t in c.touches
                                                  if (t.plugin, c.key) in res.versions], key=lambda x: x[0])
     touching = {t.plugin for t in c.touches}
     out: dict[int, str] = {}
+    same_as_masters: set[int] = set()
     prev: records.Version | None = None
-    for i, v in chain:
+    for n, (i, v) in enumerate(chain):
         if i in touching:
             if master is None:
                 out[i] = "master not loaded"
@@ -155,8 +158,12 @@ def record_notes(c: Cell, res: Result, sources: list[records.Source]) -> dict[in
                 if kept:
                     parts.append(f"keeps earlier changes: {', '.join(kept)}")
                 out[i] = "; ".join(parts)
+                own_masters = set(sources[i].masters[:-1])
+                base = next((w for j, w in reversed(chain[:n]) if sources[j].name.lower() in own_masters), master)
+                if not changed_fields(v, base, sources):
+                    same_as_masters.add(i)
         prev = v
-    return out
+    return out, same_as_masters
 
 
 def modmapper_cell(x: int, y: int) -> str:

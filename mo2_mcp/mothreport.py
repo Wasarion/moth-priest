@@ -370,7 +370,7 @@ def _full_one(name: str, r: dict[str, Any], items: list[Item]) -> str:
         itm = r.get("itm_copies") or {}
         if _n(itm, "count"):
             n = _n(itm, "count")
-            line += (f"; {n} empty {'copy' if n == 1 else 'copies'} of a cell (ITM, clean in xEdit) in "
+            line += (f"; {n} ITM {'copy' if n == 1 else 'copies'} of shared cells (Quick Auto Clean removes them) in "
                      f"{_names(list(itm.get('plugins') or []))}")
         return line
     if name == "check_updates":
