@@ -1440,6 +1440,14 @@ def mothreport_pure():
                      "1 installed file retired by its author")
     check("mothreport: Nexus updates are information only: they never need you or change the verdict",
           not any("Nexus" in i.text or "USSEP" in i.text for i in fi_))
+    ci_, cl_ = MR.full_lines({"cell_overlaps": {"cells_shared": 12681, "cells": [
+        {"cell": "RiftenWorld 42,-24", "count": 13}, {"cell": "Tamriel -2,16", "count": 12},
+        {"cell": "WhiterunBreezehome", "count": 11}, {"cell": "Tamriel 3,-3", "count": 11}],
+        "itm_copies": {"count": 2, "plugins": ["AcousticTemplateFixes_USSEP.esp"]}}})
+    check("mothreport: Shared cells is one line, busiest three, empty copies to clean; information only",
+          cl_ == ["Shared cells: 12681 cells edited by two or more mods, busiest RiftenWorld 42,-24 (13), Tamriel -2,16 (12), "
+                  "WhiterunBreezehome (11); 2 empty copies of a cell (ITM, clean in xEdit) in AcousticTemplateFixes_USSEP.esp"]
+          and ci_ == [] and MR.full_lines({"cell_overlaps": {"cells_shared": 0}})[1] == ["Shared cells: no cell is edited by two or more mods"])
     up_ = lambda r_: MR.full_lines({"check_updates": r_})[1][0]
     check("mothreport: no updates, nothing to check, and a check Nexus stopped early each say so",
           up_({"checked": 12, "updates": [], "retired": [], "not_on_nexus": []}) == "Nexus updates: all 12 checked mods are up to date"
@@ -3245,6 +3253,12 @@ def client():
         check("get_mod case-insensitive + plugins", not e and m["plugins"]==["EngineFixes.esp"])
         check("get_mod leaves out files MO2 hides", m["file_count"]==2 and m["hidden_by_mo2"]==2
               and m["hidden_files"]==["Textures.mohidden/", "old.esp.mohidden"] and not any("mohidden" in f for f in m["files"]))
+        check("get_mod links the mod on Modmapper (Nexus id 42)", m.get("modmapper")=="https://modmapper.com/?game=skyrimspecialedition&mod=42")
+        nid0_ = Mod.nexusId; Mod.nexusId = lambda s_: 0
+        try:
+            e,t = call("get_mod", {"name":"sse engine fixes"}); check("get_mod: no Modmapper link without a Nexus id", "modmapper" not in json.loads(t))
+        finally:
+            Mod.nexusId = nid0_
         e,t = call("get_mod", {"name":"nope"}); check("get_mod unknown -> isError", e)
         e,t = call("get_mod_conflicts", {"name":"SSE Engine Fixes"}); c=json.loads(t)
         check("conflicts: Engine Fixes overrides SKSE", not e and c["overrides"][0]["mod"]=="SKSE" and c["overrides"][0]["examples"]==["engine.ini"])
@@ -4334,7 +4348,7 @@ def client():
               and rows_["Tamriel -6,0"]["modmapper"]=="https://modmapper.com/?cell=-6%2C0" and rows_["Tamriel -6,0"]["count"]==2)
         int_ = {p_["plugin"]: p_["cell_record"] for p_ in rows_.get("MothHall", {}).get("plugins", [])}
         check("cell_overlaps: an interior cell by editor ID, no Modmapper link",
-              int_=={"ModA.esp":"changed: XCLW","ModB.esp":"identical copy"} and rows_["MothHall"].get("interior") is True
+              int_=={"ModA.esp":"changed: XCLW","ModB.esp":"reverts earlier changes: XCLW"} and rows_["MothHall"].get("interior") is True
               and "modmapper" not in rows_["MothHall"])
         check("cell_overlaps: one mod alone, the persistent cell and Bethesda's plugins are no overlap",
               "Tamriel 3,4" not in rows_ and not any("00003C" in c for c in rows_) and r.get("shared_by_worldspace")=={"Tamriel":1,"interiors":1}
@@ -4342,22 +4356,35 @@ def client():
         check("cell_overlaps leaves LOD-generated plugins out, and says so",
               r.get("left_out", {}).get("plugins")==["Occlusion.esp"]
               and not any(p_["plugin"]=="Occlusion.esp" for x in r.get("cells", []) for p_ in x["plugins"]))
+        add_plugin("ccCellFix.esm", cplugin(cb, [world(0xD00, None, [(crec(b"CELL", 0xF00, [xclc(3, 4), water(-5.0)]), b"")])]), cb)
+        org.pl.order.remove("ccCellFix.esm"); org.pl.order.insert(org.pl.order.index("ccCellBase.esm") + 1, "ccCellFix.esm")
         e,t = call("cell_overlaps", {"plugins":["ModC.esp"], "include_generated":True}); r = json.loads(t)
+        c34g_ = {p_["plugin"]: p_["cell_record"] for p_ in r["cells"][0]["plugins"]} if r["cells"] else {}
         check("cell_overlaps include_generated counts them",
-              [{p_["plugin"] for p_ in x["plugins"]} for x in r["cells"]]==[{"ModC.esp","Occlusion.esp"}] and "left_out" not in r)
+              set(c34g_)=={"ModC.esp","Occlusion.esp"} and "left_out" not in r)
+        check("cell_overlaps compares with Bethesda's own later versions (Update.esm, DLCs, cc)",
+              c34g_.get("ModC.esp")=="reverts earlier changes: XCLW")
         add_plugin("ModD.esp", cplugin(cb, [interior([(crec(b"CELL", 0xA00, [(b"EDID", z("MothHall")), water(0.0)]), b"")])]), cb)
         e,t = call("cell_overlaps", {"plugins":["ModD.esp"]}); r = json.loads(t)
         md_ = {p_["plugin"]: p_["cell_record"] for p_ in r["cells"][0]["plugins"]} if r["cells"] else {}
         check("cell_overlaps: a copy with nothing in it is named an ITM edit",
               md_.get("ModD.esp")=="identical copy, nothing else (an ITM edit: clean it in xEdit)"
-              and md_.get("ModB.esp")=="identical copy")
+              and md_.get("ModB.esp")=="reverts earlier changes: XCLW"
+              and r.get("itm_copies", {}).get("plugins")==["ModD.esp"])
+        add_plugin("ModE.esp", cplugin(cb, [interior([(crec(b"CELL", 0xA00, [(b"EDID", z("MothHall")), water(-20.0)]),
+                                                        grp(0xA00, 9, crec(b"REFR", 0x01000800)))])]), cb)
+        e,t = call("cell_overlaps", {"plugins":["ModE.esp"], "ignore":["ModB.esp","ModD.esp"]}); r = json.loads(t)
+        me_ = {p_["plugin"]: p_["cell_record"] for p_ in r["cells"][0]["plugins"]} if r["cells"] else {}
+        check("cell_overlaps: a copy that carries an earlier plugin's change keeps it, it isn't its own",
+              me_=={"ModA.esp":"changed: XCLW","ModE.esp":"keeps earlier changes: XCLW"})
         e,t = call("cell_overlaps", {"plugins":["ModA.esp"], "worldspace":"interior"}); r = json.loads(t)
         check("cell_overlaps worldspace filter: interior", [x["cell"] for x in r["cells"]]==["MothHall"])
         e,t = call("cell_overlaps", {"plugins":["ModA.esp"], "interiors":False, "worldspace":"tamriel"}); r = json.loads(t)
         check("cell_overlaps: interiors off, worldspace by editor ID", [x["cell"] for x in r["cells"]]==["Tamriel -6,0"])
         e,t = call("cell_overlaps", {"plugins":["ModC.esp"], "include_official":True}); r = json.loads(t)
         c34_ = {p_["plugin"]: p_["cell_record"] for p_ in r["cells"][0]["plugins"]} if r["cells"] else {}
-        check("cell_overlaps include_official: the master adds the cell", c34_=={"ccCellBase.esm":"new","ModC.esp":"identical copy"})
+        check("cell_overlaps include_official: the master adds the cell",
+              c34_=={"ccCellBase.esm":"new","ccCellFix.esm":"changed: XCLW","ModC.esp":"reverts earlier changes: XCLW"})
         e,t = call("cell_overlaps", {"plugins":["ModA.esp"], "max_cells":1}); r = json.loads(t)
         check("cell_overlaps max_cells", len(r["cells"])==1 and r["more_cells"]==1)
         from mo2_mcp import cells as CL_
@@ -4595,7 +4622,8 @@ def client():
             r3 = json.loads(call("moth_report", {"full": True, "remember": False})[1])
             print(r3["text"])
             check("moth_report: full=true adds The Full Moth Report, one line per check, and keeps the changes since the last saved report",
-                  "\nThe Full Moth Report\n" in r3["text"] and r3["text"].count("\n  • ") >= 9 and "Shall the moths" not in r3["text"]
+                  "\nThe Full Moth Report\n" in r3["text"] and r3["text"].count("\n  • ") >= 10 and "Shall the moths" not in r3["text"]
+                  and "  • Shared cells: " in r3["text"]
                   and "Nothing has changed." in r3["text"] and r3["full"] is True)
             check("moth_report: after a saved report, the next one says nothing has changed",
                   "1 mod switched off: Address Library" in r["text"] and "Nothing has changed." in r2["text"] and r2["first_report"] is False)
@@ -4618,6 +4646,15 @@ def client():
                   "The moths are reading your build" in first_ and got_.startswith("THE MOTH REPORT — Step")
                   and buttons_.get("fullButton") == ("The Full Moth Report", True) and "copyButton" in buttons_ and "closeButton" in buttons_
                   and plug._invoker.invoke(lambda: plug._report_window.windowTitle()) == "The Moth Report")
+            opened_ = []; ou0_ = RU_.open_url; RU_.open_url = lambda u_: opened_.append(u_.toString()) or True
+            try:
+                plug._invoker.invoke(lambda: plug._report_window.findChild(QPB_, "modmapperButton").click())
+            finally:
+                RU_.open_url = ou0_
+            check("Moth Report window: Open Modmapper opens modmapper.com and this profile's folder, with a tip on what to drag in",
+                  len(opened_) == 2 and opened_[0] == "https://modmapper.com/" and opened_[1].startswith("file://")
+                  and opened_[1].rstrip("/").endswith("profiles/" + org.profile_name)
+                  and "plugins.txt" in plug._invoker.invoke(lambda: plug._report_window.findChild(QPB_, "modmapperButton").toolTip()))
             plug._invoker.invoke(lambda: plug._report_window.findChild(QPB_, "copyButton").click())
             check("Moth Report window: Copy puts the report on the clipboard",
                   plug._invoker.invoke(lambda: QApplication.clipboard().text()) == got_)

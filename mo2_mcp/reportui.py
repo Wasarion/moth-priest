@@ -11,11 +11,12 @@ import logging
 import threading
 from typing import Any, Callable
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QAction, QFont, QFontDatabase, QIcon
+from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtGui import QAction, QDesktopServices, QFont, QFontDatabase, QIcon
 from PyQt6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QLabel, QMainWindow, QPlainTextEdit, QPushButton,
                              QToolBar, QVBoxLayout, QWidget)
 
+from .cells import MODMAPPER
 from .questionui import ICON_SIZE, moth
 
 log = logging.getLogger("mo2_mcp")
@@ -24,6 +25,13 @@ TITLE = "The Moth Report"
 ACTION = "mothReportAction"
 READING = "The moths are reading your build…"
 DEEPER = "The moths are looking deeper… This takes a few minutes. You can keep using MO2 meanwhile."
+MODMAPPER_TIP = ("Opens modmapper.com and this profile's folder. Drag plugins.txt from the folder into the page (and "
+                 "your mods folder, if you like) to see your load order's cell edits on the map.")
+
+
+def open_url(url: QUrl) -> bool:
+    """Open a web page or folder with Windows' default program (replaced in tests)."""
+    return QDesktopServices.openUrl(url)
 
 
 class ReportWindow(QDialog):
@@ -31,9 +39,11 @@ class ReportWindow(QDialog):
     (run, text). Both run on a worker thread; post(fn) runs fn on the GUI thread."""
 
     def __init__(self, parent: QWidget | None, quick: Callable[[], tuple[Any, str]],
-                 full: Callable[[Any], tuple[Any, str]], post: Callable[[Callable[[], None]], None]) -> None:
+                 full: Callable[[Any], tuple[Any, str]], post: Callable[[Callable[[], None]], None],
+                 profile_dir: Callable[[], str] | None = None) -> None:
         super().__init__(parent)
         self._quick, self._full, self._post = quick, full, post
+        self._profile_dir = profile_dir
         self._run: Any = None
         self._busy = False
         self._made = 0  # counts reports, so a late answer for an older one is dropped
@@ -66,10 +76,13 @@ class ReportWindow(QDialog):
         self.text.setFont(mono)
 
         self.full_button = self._button("fullButton", "The Full Moth Report", self._start_full)
+        modmapper = self._button("modmapperButton", "Open Modmapper", self._open_modmapper)
+        modmapper.setToolTip(MODMAPPER_TIP)
         copy = self._button("copyButton", "Copy", self._copy)
         close = self._button("closeButton", "Close", self.close)
         buttons = QHBoxLayout()
         buttons.addWidget(self.full_button)
+        buttons.addWidget(modmapper)
         buttons.addStretch(1)
         buttons.addWidget(copy)
         buttons.addWidget(close)
@@ -127,6 +140,12 @@ class ReportWindow(QDialog):
         self._run = run
         self.text.setPlainText(text)
         self.full_button.setEnabled(not full)
+
+    def _open_modmapper(self) -> None:
+        open_url(QUrl(MODMAPPER))
+        folder = self._profile_dir() if self._profile_dir else ""
+        if folder:
+            open_url(QUrl.fromLocalFile(folder))
 
     def _copy(self) -> None:
         clipboard = QApplication.clipboard()

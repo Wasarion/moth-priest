@@ -14,7 +14,7 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QAction, QTextDocument
 from PyQt6.QtWidgets import QApplication, QDialog, QTreeWidget
 
-from . import fileerrors, skseinfo
+from . import cells, fileerrors, skseinfo
 from .espm import Slots, count_slots, light_verdict, plugin_kind, read_plugin
 from .mcp import ToolError
 from .skse import dll_file_version, parse_skse_log
@@ -170,6 +170,8 @@ class LookTools(ToolsBase):
             "file_count": len(files),
             "hidden_by_mo2": len(hidden),
         }
+        if mod.nexusId() > 0 and self.org.managedGame().gameNexusName() == "skyrimspecialedition":
+            info["modmapper"] = cells.modmapper_mod(mod.nexusId())  # every cell the mod edits, on modmapper.com
         if args.get("list_files"):
             limit = int(args.get("max_files", 300))
             info["files"] = sorted(files)[:limit]

@@ -215,7 +215,12 @@ class McpPlugin(mobase.IPlugin):
                 run = tools.add_full(run)
                 return run, run.text
 
-            self._report_window = reportui.ReportWindow(self._main_window, quick, full, self._invoker.post)
+            org = self._organizer
+
+            def profile_dir() -> str:  # GUI thread: the button's click
+                return org.profilePath() if org is not None else ""
+
+            self._report_window = reportui.ReportWindow(self._main_window, quick, full, self._invoker.post, profile_dir)
         self._report_window.start()
         self._report_window.show()
         self._report_window.raise_()
