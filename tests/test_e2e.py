@@ -1444,9 +1444,9 @@ def mothreport_pure():
         {"cell": "RiftenWorld 42,-24", "count": 13}, {"cell": "Tamriel -2,16", "count": 12},
         {"cell": "WhiterunBreezehome", "count": 11}, {"cell": "Tamriel 3,-3", "count": 11}],
         "itm_copies": {"count": 2, "plugins": ["AcousticTemplateFixes_USSEP.esp"]}}})
-    check("mothreport: Shared cells is one line, busiest three, ITM copies to clean; information only",
+    check("mothreport: Shared cells is one line, busiest three, no cleaning advice (ITMs are often on purpose); information only",
           cl_ == ["Shared cells: 12681 cells edited by two or more mods, busiest RiftenWorld 42,-24 (13), Tamriel -2,16 (12), "
-                  "WhiterunBreezehome (11); 2 ITM copies of shared cells (Quick Auto Clean removes them) in AcousticTemplateFixes_USSEP.esp"]
+                  "WhiterunBreezehome (11)"]
           and ci_ == [] and MR.full_lines({"cell_overlaps": {"cells_shared": 0}})[1] == ["Shared cells: no cell is edited by two or more mods"])
     up_ = lambda r_: MR.full_lines({"check_updates": r_})[1][0]
     check("mothreport: no updates, nothing to check, and a check Nexus stopped early each say so",
@@ -4373,7 +4373,7 @@ def client():
         e,t = call("cell_overlaps", {"plugins":["ModD.esp"]}); r = json.loads(t)
         md_ = {p_["plugin"]: p_["cell_record"] for p_ in r["cells"][0]["plugins"]} if r["cells"] else {}
         check("cell_overlaps: a copy with nothing in it is named an ITM edit",
-              md_.get("ModD.esp")=="same as its master's copy, nothing else (an ITM edit: Quick Auto Clean in xEdit removes it)"
+              md_.get("ModD.esp")=="same as its masters' copy, nothing else (an ITM by xEdit's rules; clean only if LOOT or the mod's author says so)"
               and md_.get("ModB.esp")=="reverts earlier changes: XCLW"
               and r.get("itm_copies", {}).get("plugins")==["ModD.esp"])
         add_plugin("ModE.esp", cplugin(cb, [interior([(crec(b"CELL", 0xA00, [(b"EDID", z("MothHall")), water(-20.0)]),
@@ -4388,7 +4388,7 @@ def client():
         e,t = call("cell_overlaps", {"plugins":["ModA.esp"], "worldspace":"interior", "ignore":["ModB.esp","ModD.esp","ModE.esp"]}); r = json.loads(t)
         mg_ = {p_["plugin"]: p_["cell_record"] for p_ in r["cells"][0]["plugins"]} if r["cells"] else {}
         check("cell_overlaps ITM is judged by the plugin's own masters, as Quick Auto Clean does",
-              mg_.get("ModG.esp")=="same as its master's copy, nothing else (an ITM edit: Quick Auto Clean in xEdit removes it); in game it keeps earlier changes: XCLW"
+              mg_.get("ModG.esp")=="same as its masters' copy, nothing else (an ITM by xEdit's rules; clean only if LOOT or the mod's author says so); in game it keeps earlier changes: XCLW"
               and mg_.get("ModH.esp")=="reverts earlier changes: XCLW"
               and r.get("itm_copies", {}).get("plugins")==["ModG.esp"])
         e,t = call("cell_overlaps", {"plugins":["ModA.esp"], "worldspace":"interior"}); r = json.loads(t)
