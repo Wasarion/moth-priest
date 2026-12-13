@@ -21,7 +21,7 @@ import struct
 from dataclasses import dataclass, field
 from urllib.parse import quote
 
-from . import records
+from . import outputs, records
 
 WORLD_CHILDREN = 1                 # group types (UESP: Skyrim mod file format, Groups)
 CELL_CHILDREN, PERSISTENT, TEMPORARY = 6, 8, 9
@@ -29,6 +29,13 @@ EXTERIOR_BLOCKS = {4, 5}
 PLACED = {s.encode() for s in records.PLACED}
 MODMAPPER = "https://modmapper.com/"
 MODMAPPER_WORLD = "tamriel"       # Modmapper's map shows Skyrim's main worldspace only
+
+
+def generated(name: str) -> bool:
+    """Plugins LOD tools make from the load order itself (Occlusion.esp, DynDOLOD.esp/.esm): they carry almost every
+    exterior cell, so counting them would make every cell look shared."""
+    n = name.lower()
+    return n in outputs.GENERATED or (n.startswith("dyndolod") and n.endswith(outputs.PLUGIN_EXT))
 
 
 @dataclass
@@ -136,16 +143,21 @@ class Result:
     world_names: dict[int, str]             # worldspace key -> editor ID
     cells_edited: int                       # cells at least one of the scanned plugins touches
     scan: records.Scanner
+    left_out: list[str] = field(default_factory=list)  # generated plugins not counted
 
 
 def find_overlaps(sources: list[records.Source], include_official: bool = False, min_plugins: int = 2,
-                  progress=None) -> Result:
+                  include_generated: bool = False, progress=None) -> Result:
     scan = records.Scanner(sources)
+    left_out: list[str] = []
     by_key: dict[int, Cell] = {}
     world_pos: dict[int, tuple[int, int]] = {}   # worldspace key -> (plugin, offset), the first plugin found
     persistent: set[int] = set()
     for i, src in enumerate(sources):
         if src.official and not include_official:
+            continue
+        if generated(src.name) and not include_generated:
+            left_out.append(src.name)
             continue
         if progress:
             progress(src.name)
@@ -192,7 +204,7 @@ def find_overlaps(sources: list[records.Source], include_official: bool = False,
     for wk, (i, wpos) in world_pos.items():
         v = scan.versions(i, {wk: wpos}).get(wk)
         world_names[wk] = v.edid if v and v.edid else label(scan, wk)
-    return Result(shared, versions, masters, world_names, len(edited), scan)
+    return Result(shared, versions, masters, world_names, len(edited), scan, left_out)
 
 
 def label(scan: records.Scanner, key: int) -> str:

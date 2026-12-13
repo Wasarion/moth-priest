@@ -486,9 +486,10 @@ class FilesTools(ToolsBase):
         min_plugins = max(2, int(args.get("min_plugins") or 2))
         max_cells = int(args.get("max_cells") or 30)
         include_official = bool(args.get("include_official"))
+        include_generated = bool(args.get("include_generated"))
 
         sources, origin, unreadable = self._plugin_sources(ignore)
-        res = cells.find_overlaps(sources, include_official, min_plugins)
+        res = cells.find_overlaps(sources, include_official, min_plugins, include_generated)
         rows: list[dict[str, Any]] = []
         by_world: collections.Counter[str] = collections.Counter()
         for c in res.cells:
@@ -526,7 +527,9 @@ class FilesTools(ToolsBase):
                     entry["cell_record"] = "new" if master is v else "master not loaded"
                 else:
                     changed = cells.changed_fields(v, master, sources)
-                    entry["cell_record"] = f"changed: {', '.join(changed)}" if changed else "identical copy"
+                    entry["cell_record"] = (f"changed: {', '.join(changed)}" if changed
+                                            else "identical copy" if t.refs_new or t.refs_changed or t.land or t.navmesh
+                                            else "identical copy, nothing else (an ITM edit: clean it in xEdit)")
                 entry["refs_new"] = t.refs_new
                 entry["refs_changed"] = t.refs_changed
                 if t.land:
@@ -545,7 +548,7 @@ class FilesTools(ToolsBase):
         unreadable.extend({"plugin": name, "error": f"{n} record(s) could not be read (damaged data); the rest was checked."}
                           for name, n in res.scan.errors.items())
         result: dict[str, Any] = {
-            "plugins_scanned": sum(1 for s in sources if include_official or not s.official),
+            "plugins_scanned": sum(1 for s in sources if include_official or not s.official) - len(res.left_out),
             "cells_edited": res.cells_edited,
             "cells_shared": len(rows),
             "shared_by_worldspace": dict(by_world.most_common()),
@@ -553,6 +556,9 @@ class FilesTools(ToolsBase):
         }
         if len(rows) > max_cells:
             result["more_cells"] = len(rows) - max_cells
+        if res.left_out:
+            result["left_out"] = {"plugins": res.left_out, "why": "made by LOD tools from the whole load order; they carry "
+                                  "almost every exterior cell (include_generated: true counts them)"}
         if unreadable:
             result["unreadable"] = unreadable
         result["note"] = ("A plugin 'edits' a cell when it carries the cell, as on Modmapper: to place, move or remove "
@@ -560,8 +566,10 @@ class FilesTools(ToolsBase):
                           "adds a tree, another a house); look closer where several plugins change the landscape or the "
                           "cell record itself (lighting, water, ...), and check the spot in game or in xEdit. "
                           "cell_record: 'new' (the plugin adds the cell), 'changed: <fields>', or 'identical copy' (it only "
-                          "carries the cell for its references). The worldspaces' persistent cells are left out, and "
-                          "Bethesda's own plugins unless include_official. 'modmapper' opens the cell on modmapper.com "
+                          "carries the cell for its references). Not seen: persistent references in exterior "
+                          "cells (doors, map markers, many NPCs), which the game keeps in the worldspace's persistent cell, "
+                          "so a mod whose only change somewhere is such a reference shows no overlap there. Bethesda's own "
+                          "plugins are left out unless include_official. 'modmapper' opens the cell on modmapper.com "
                           "(Tyler Hallada's map of every Nexus mod's cell edits). Reads files only.")
         return result
 

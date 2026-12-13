@@ -298,8 +298,11 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  "landscape or the cell record itself (and which fields) or only carries an identical copy, and a "
                  "Modmapper link for cells in Skyrim's main worldspace. Busiest cells first. Filters: plugins (cells these "
                  "touch), worldspace (editor ID, e.g. Tamriel, or 'interior'), interiors (false leaves interior cells "
-                 "out), ignore, include_official, min_plugins (default 2), max_cells (default 30). Reads files only.",
+                 "out), ignore, include_official, include_generated (Occlusion.esp and DynDOLOD's plugins, left out by "
+                 "default), min_plugins (default 2), max_cells (default 30). Persistent references (doors, map markers) "
+                 "in exterior cells aren't counted. Reads files only.",
                  {"plugins": names, "worldspace": s, "interiors": b, "ignore": names, "include_official": b,
+                  "include_generated": b,
                   "min_plugins": {"type": "integer"}, "max_cells": {"type": "integer"}},
                  self.cell_overlaps, main_thread=False, timeout=900),
             Tool("build_patch", "Turn lost record changes into a patch you make in xEdit. For records won by the plugins in "

@@ -4321,6 +4321,8 @@ def client():
                  grp(0xE00, 9, crec(b"LAND", 0xE01, [(b"DATA", b"\x01\0\0\0")]) + crec(b"NAVM", 0x01000800)))]),
             interior([(crec(b"CELL", 0xA00, [(b"EDID", z("MothHall")), water(0.0)]), grp(0xA00, 9, crec(b"REFR", 0x01000802)))])]), cb)
         add_plugin("ModC.esp", cplugin(cb, [world(0xD00, None, [(crec(b"CELL", 0xF00, [xclc(3, 4)]), grp(0xF00, 9, crec(b"REFR", 0x01000800)))])]), cb)
+        add_plugin("Occlusion.esp", cplugin(cb, [world(0xD00, None, [
+            (crec(b"CELL", 0xE00, [xclc(-6, 0), water(0.0)]), b""), (crec(b"CELL", 0xF00, [xclc(3, 4)]), b"")])]), cb)
         e,t = call("cell_overlaps", {"plugins":["moda.esp","ModB.esp","ModC.esp"]}); r = json.loads(t) if not e else {}
         rows_ = {x["cell"]: x for x in r.get("cells", [])}
         ext_ = {p_["plugin"]: p_ for p_ in rows_.get("Tamriel -6,0", {}).get("plugins", [])}
@@ -4337,6 +4339,18 @@ def client():
         check("cell_overlaps: one mod alone, the persistent cell and Bethesda's plugins are no overlap",
               "Tamriel 3,4" not in rows_ and not any("00003C" in c for c in rows_) and r.get("shared_by_worldspace")=={"Tamriel":1,"interiors":1}
               and r.get("cells_shared")==2 and r.get("cells_edited", 0)>=3)
+        check("cell_overlaps leaves LOD-generated plugins out, and says so",
+              r.get("left_out", {}).get("plugins")==["Occlusion.esp"]
+              and not any(p_["plugin"]=="Occlusion.esp" for x in r.get("cells", []) for p_ in x["plugins"]))
+        e,t = call("cell_overlaps", {"plugins":["ModC.esp"], "include_generated":True}); r = json.loads(t)
+        check("cell_overlaps include_generated counts them",
+              [{p_["plugin"] for p_ in x["plugins"]} for x in r["cells"]]==[{"ModC.esp","Occlusion.esp"}] and "left_out" not in r)
+        add_plugin("ModD.esp", cplugin(cb, [interior([(crec(b"CELL", 0xA00, [(b"EDID", z("MothHall")), water(0.0)]), b"")])]), cb)
+        e,t = call("cell_overlaps", {"plugins":["ModD.esp"]}); r = json.loads(t)
+        md_ = {p_["plugin"]: p_["cell_record"] for p_ in r["cells"][0]["plugins"]} if r["cells"] else {}
+        check("cell_overlaps: a copy with nothing in it is named an ITM edit",
+              md_.get("ModD.esp")=="identical copy, nothing else (an ITM edit: clean it in xEdit)"
+              and md_.get("ModB.esp")=="identical copy")
         e,t = call("cell_overlaps", {"plugins":["ModA.esp"], "worldspace":"interior"}); r = json.loads(t)
         check("cell_overlaps worldspace filter: interior", [x["cell"] for x in r["cells"]]==["MothHall"])
         e,t = call("cell_overlaps", {"plugins":["ModA.esp"], "interiors":False, "worldspace":"tamriel"}); r = json.loads(t)
