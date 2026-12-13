@@ -3205,7 +3205,7 @@ def client():
         check("check_updates reaches a website: open world, not read-only", cut_.get("openWorldHint") is True and cut_.get("readOnlyHint") is False)
         lt_ = next((t_ for t_ in r["result"]["tools"] if t_["name"] == "lint_papyrus"), {}).get("annotations", {})
         check("lint_papyrus is read-only", lt_.get("readOnlyHint") is True)
-        check("tools/list has 66 tools", len(names)==66 and "check_updates" in names and "moth_report" in names and "check_game_folder" in names and "vanilla_assets" in names and "lint_papyrus" in names and "decompile_papyrus" in names and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 67 tools", len(names)==67 and "cell_overlaps" in names and "check_updates" in names and "moth_report" in names and "check_game_folder" in names and "vanilla_assets" in names and "lint_papyrus" in names and "decompile_papyrus" in names and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -4283,6 +4283,86 @@ def client():
         check("record_conflicts plugins filter", r["groups"]==[] and r["records_compared"]==1)
         e,t = call("record_conflicts", {"ignore":["Old.esp"]}); r=json.loads(t)
         check("record_conflicts ignore leaves a plugin out", r["groups"]==[])
+        # -- cell overlaps (t45) --
+        def crec(kind, form_id, fields=()):
+            body = b"".join(sub(t, v) for t, v in fields)
+            return kind + struct.pack("<IIIIHH", len(body), 0, form_id, 0, 44, 0) + body
+        def grp(label, gtype, body):
+            lab = label if isinstance(label, bytes) else struct.pack("<I", label)
+            return b"GRUP" + struct.pack("<I4siHHHH", 24 + len(body), lab, gtype, 0, 0, 0, 0) + body
+        def cplugin(masters, top):
+            hdr = b"HEDR" + struct.pack("<HfII", 12, 1.71, 1, 0x800)
+            for m in masters: hdr += sub(b"MAST", z(m)) + sub(b"DATA", b"\0" * 8)
+            return b"TES4" + struct.pack("<IIIIHH", len(hdr), 0, 0, 0, 44, 0) + hdr + b"".join(top)
+        def xclc(x, y): return (b"XCLC", struct.pack("<iiB", x, y, 0) + b"\0\0\0")
+        def water(h): return (b"XCLW", struct.pack("<f", h))
+        def world(wid, persistent, cells_):  # cells_: [(cell record, children)]
+            blocks = b"".join(c + grp(int.from_bytes(c[12:16], "little"), 6, ch) for c, ch in cells_)
+            pers = persistent[0] + grp(int.from_bytes(persistent[0][12:16], "little"), 6, persistent[1]) if persistent else b""
+            return grp(b"WRLD", 0, crec(b"WRLD", wid, [(b"EDID", z("Tamriel"))])
+                       + grp(wid, 1, pers + grp(0, 4, grp(0, 5, blocks))))
+        def interior(cells_):
+            return grp(b"CELL", 0, grp(0, 2, grp(0, 3, b"".join(c + grp(int.from_bytes(c[12:16], "little"), 6, ch) for c, ch in cells_))))
+        cb = ["ccCellBase.esm"]
+        add_plugin("ccCellBase.esm", cplugin([], [
+            world(0xD00, (crec(b"CELL", 0x3C), grp(0x3C, 8, crec(b"REFR", 0x3D))), [
+                (crec(b"CELL", 0xE00, [xclc(-6, 0), water(0.0)]),
+                 grp(0xE00, 9, crec(b"LAND", 0xE01) + crec(b"REFR", 0xE02, [(b"DATA", struct.pack("<6f", 1, 2, 3, 0, 0, 0))]))),
+                (crec(b"CELL", 0xF00, [xclc(3, 4)]), b"")]),
+            interior([(crec(b"CELL", 0xA00, [(b"EDID", z("MothHall")), water(0.0)]), b"")])]))
+        add_plugin("ModA.esp", cplugin(cb, [
+            world(0xD00, (crec(b"CELL", 0x3C), grp(0x3C, 8, crec(b"REFR", 0x01000900))), [
+                (crec(b"CELL", 0xE00, [xclc(-6, 0), water(0.0)]),
+                 grp(0xE00, 9, crec(b"REFR", 0x01000800) + crec(b"REFR", 0xE02, [(b"DATA", struct.pack("<6f", 5, 2, 3, 0, 0, 0))])))]),
+            interior([(crec(b"CELL", 0xA00, [(b"EDID", z("MothHall")), water(-20.0)]), grp(0xA00, 9, crec(b"REFR", 0x01000801)))])]), cb)
+        add_plugin("ModB.esp", cplugin(cb, [
+            world(0xD00, (crec(b"CELL", 0x3C), grp(0x3C, 8, crec(b"REFR", 0x01000900))), [
+                (crec(b"CELL", 0xE00, [xclc(-6, 0), water(-50.0)]),
+                 grp(0xE00, 9, crec(b"LAND", 0xE01, [(b"DATA", b"\x01\0\0\0")]) + crec(b"NAVM", 0x01000800)))]),
+            interior([(crec(b"CELL", 0xA00, [(b"EDID", z("MothHall")), water(0.0)]), grp(0xA00, 9, crec(b"REFR", 0x01000802)))])]), cb)
+        add_plugin("ModC.esp", cplugin(cb, [world(0xD00, None, [(crec(b"CELL", 0xF00, [xclc(3, 4)]), grp(0xF00, 9, crec(b"REFR", 0x01000800)))])]), cb)
+        add_plugin("Occlusion.esp", cplugin(cb, [world(0xD00, None, [
+            (crec(b"CELL", 0xE00, [xclc(-6, 0), water(0.0)]), b""), (crec(b"CELL", 0xF00, [xclc(3, 4)]), b"")])]), cb)
+        e,t = call("cell_overlaps", {"plugins":["moda.esp","ModB.esp","ModC.esp"]}); r = json.loads(t) if not e else {}
+        rows_ = {x["cell"]: x for x in r.get("cells", [])}
+        ext_ = {p_["plugin"]: p_ for p_ in rows_.get("Tamriel -6,0", {}).get("plugins", [])}
+        check("cell_overlaps: an exterior cell two mods edit, with refs, landscape, navmesh and what changed",
+              not e and ext_.get("ModA.esp", {}).get("cell_record")=="identical copy"
+              and ext_["ModA.esp"]["refs_new"]==1 and ext_["ModA.esp"]["refs_changed"]==1 and "landscape" not in ext_["ModA.esp"]
+              and ext_.get("ModB.esp", {}).get("cell_record")=="changed: XCLW" and ext_["ModB.esp"].get("landscape") is True
+              and ext_["ModB.esp"].get("navmeshes")==1 and ext_["ModB.esp"]["refs_new"]==0
+              and rows_["Tamriel -6,0"]["modmapper"]=="https://modmapper.com/?cell=-6%2C0" and rows_["Tamriel -6,0"]["count"]==2)
+        int_ = {p_["plugin"]: p_["cell_record"] for p_ in rows_.get("MothHall", {}).get("plugins", [])}
+        check("cell_overlaps: an interior cell by editor ID, no Modmapper link",
+              int_=={"ModA.esp":"changed: XCLW","ModB.esp":"identical copy"} and rows_["MothHall"].get("interior") is True
+              and "modmapper" not in rows_["MothHall"])
+        check("cell_overlaps: one mod alone, the persistent cell and Bethesda's plugins are no overlap",
+              "Tamriel 3,4" not in rows_ and not any("00003C" in c for c in rows_) and r.get("shared_by_worldspace")=={"Tamriel":1,"interiors":1}
+              and r.get("cells_shared")==2 and r.get("cells_edited", 0)>=3)
+        check("cell_overlaps leaves LOD-generated plugins out, and says so",
+              r.get("left_out", {}).get("plugins")==["Occlusion.esp"]
+              and not any(p_["plugin"]=="Occlusion.esp" for x in r.get("cells", []) for p_ in x["plugins"]))
+        e,t = call("cell_overlaps", {"plugins":["ModC.esp"], "include_generated":True}); r = json.loads(t)
+        check("cell_overlaps include_generated counts them",
+              [{p_["plugin"] for p_ in x["plugins"]} for x in r["cells"]]==[{"ModC.esp","Occlusion.esp"}] and "left_out" not in r)
+        add_plugin("ModD.esp", cplugin(cb, [interior([(crec(b"CELL", 0xA00, [(b"EDID", z("MothHall")), water(0.0)]), b"")])]), cb)
+        e,t = call("cell_overlaps", {"plugins":["ModD.esp"]}); r = json.loads(t)
+        md_ = {p_["plugin"]: p_["cell_record"] for p_ in r["cells"][0]["plugins"]} if r["cells"] else {}
+        check("cell_overlaps: a copy with nothing in it is named an ITM edit",
+              md_.get("ModD.esp")=="identical copy, nothing else (an ITM edit: clean it in xEdit)"
+              and md_.get("ModB.esp")=="identical copy")
+        e,t = call("cell_overlaps", {"plugins":["ModA.esp"], "worldspace":"interior"}); r = json.loads(t)
+        check("cell_overlaps worldspace filter: interior", [x["cell"] for x in r["cells"]]==["MothHall"])
+        e,t = call("cell_overlaps", {"plugins":["ModA.esp"], "interiors":False, "worldspace":"tamriel"}); r = json.loads(t)
+        check("cell_overlaps: interiors off, worldspace by editor ID", [x["cell"] for x in r["cells"]]==["Tamriel -6,0"])
+        e,t = call("cell_overlaps", {"plugins":["ModC.esp"], "include_official":True}); r = json.loads(t)
+        c34_ = {p_["plugin"]: p_["cell_record"] for p_ in r["cells"][0]["plugins"]} if r["cells"] else {}
+        check("cell_overlaps include_official: the master adds the cell", c34_=={"ccCellBase.esm":"new","ModC.esp":"identical copy"})
+        e,t = call("cell_overlaps", {"plugins":["ModA.esp"], "max_cells":1}); r = json.loads(t)
+        check("cell_overlaps max_cells", len(r["cells"])==1 and r["more_cells"]==1)
+        from mo2_mcp import cells as CL_
+        check("modmapper links", CL_.modmapper_cell(12, -3)=="https://modmapper.com/?cell=12%2C-3"
+              and CL_.modmapper_mod(201596)=="https://modmapper.com/?game=skyrimspecialedition&mod=201596")
         # -- build_patch --
         pbase = ["PBase.esm"]
         add_plugin("PBase.esm", rec_plugin([], [
@@ -6749,7 +6829,7 @@ def client():
             for n_ in hk_mods_:
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             if os.path.exists(custom_): os.remove(custom_)
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==66)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==67)
         # -- the token's new home, the panel, the entry in MO2's Tools menu --
         from mo2_mcp import keep as K_, panelui as PU_
         K_.put("lol_token", "")

@@ -123,14 +123,19 @@ class Scanner:
         """The key of a record named by its master plugin and object ID."""
         return self._owner(master.lower()) << 24 | (object_id & 0xFFFFFF)
 
+    def load(self, i: int) -> tuple[bytes, int, list[int]]:
+        """Source i's bytes, where its records start, and the owner number of each master (the plugin itself last)."""
+        src = self.sources[i]
+        data = fileerrors.read_shared(src.path)  # in memory: a mapped plugin can't be replaced by xEdit's save
+        start = _header(data, src)
+        return data, start, [self._owner(m) for m in src.masters]
+
     def keys(self, i: int, wanted: set[int] | None = None, skip: set[bytes] | None = None,
              only: set[bytes] | None = None) -> dict[int, int]:
         """key -> record offset for the records in source i (only those in wanted, if given; record types
         in skip left out; with only, just those record types)."""
-        src, out = self.sources[i], {}
-        data = fileerrors.read_shared(src.path)  # in memory: a mapped plugin can't be replaced by xEdit's save
-        start = _header(data, src)
-        owners = [self._owner(m) for m in src.masters]
+        out: dict[int, int] = {}
+        data, start, owners = self.load(i)
         last = len(owners) - 1
         for pos, sig, form_id in _walk(data, start, len(data)):
             if (skip and sig in skip) or (only and sig not in only):

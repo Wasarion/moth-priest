@@ -16,7 +16,7 @@ from typing import Any
 import mobase
 from PyQt6.QtCore import QSettings
 
-from . import modcompare, outputs, patches, pex, records, saves, skseinfo, toollogs, vfs
+from . import cells, modcompare, outputs, patches, pex, records, saves, skseinfo, toollogs, vfs
 from .mcp import ToolError
 from .skse import dll_file_version, parse_skse_log
 from .tools_base import OFFICIAL, ToolsBase, _flag, _unreadable_archives, _walk_visible, log
@@ -476,6 +476,101 @@ class FilesTools(ToolsBase):
                           "is undone - usually a missing patch. 'overwritten': the winner has its own value, which is often "
                           "intended. Fields are subrecord types (e.g. DESC, PKID, VMAD); open the records in xEdit to see "
                           "them. Reads files only; nothing is changed and no patch is made.")
+        return result
+
+    def cell_overlaps(self, args: dict[str, Any]) -> Any:
+        focus = self._plugin_names_lower(args.get("plugins"))
+        ignore = self._plugin_names_lower(args.get("ignore"))
+        want_world = str(args.get("worldspace") or "").strip().lower()
+        interiors = args.get("interiors") is not False
+        min_plugins = max(2, int(args.get("min_plugins") or 2))
+        max_cells = int(args.get("max_cells") or 30)
+        include_official = bool(args.get("include_official"))
+        include_generated = bool(args.get("include_generated"))
+
+        sources, origin, unreadable = self._plugin_sources(ignore)
+        res = cells.find_overlaps(sources, include_official, min_plugins, include_generated)
+        rows: list[dict[str, Any]] = []
+        by_world: collections.Counter[str] = collections.Counter()
+        for c in res.cells:
+            names = [sources[t.plugin].name for t in c.touches]
+            if focus and not any(n.lower() in focus for n in names):
+                continue
+            master = res.masters.get(c.key)
+            any_version = master or next((res.versions[(t.plugin, c.key)] for t in c.touches
+                                          if (t.plugin, c.key) in res.versions), None)
+            edid = any_version.edid if any_version else ""
+            row: dict[str, Any] = {}
+            if c.world is None:
+                if not interiors or (want_world and want_world not in ("interior", "interiors")):
+                    continue
+                world = "interiors"
+                row["cell"] = edid or cells.label(res.scan, c.key)
+                row["interior"] = True
+            else:
+                world = res.world_names.get(c.world) or cells.label(res.scan, c.world)
+                if want_world and world.lower() != want_world:
+                    continue
+                xy = cells.grid(any_version)
+                row["cell"] = f"{world} {xy[0]},{xy[1]}" if xy else f"{world} {cells.label(res.scan, c.key)}"
+                if edid:
+                    row["editor_id"] = edid
+                if xy and world.lower() == cells.MODMAPPER_WORLD:
+                    row["modmapper"] = cells.modmapper_cell(*xy)
+            touches = []
+            for t in c.touches:
+                v = res.versions.get((t.plugin, c.key))
+                entry: dict[str, Any] = {"plugin": sources[t.plugin].name, "mod": origin.get(sources[t.plugin].name)}
+                if v is None:
+                    entry["cell_record"] = "not found"
+                elif master is None or v is master:
+                    entry["cell_record"] = "new" if master is v else "master not loaded"
+                else:
+                    changed = cells.changed_fields(v, master, sources)
+                    entry["cell_record"] = (f"changed: {', '.join(changed)}" if changed
+                                            else "identical copy" if t.refs_new or t.refs_changed or t.land or t.navmesh
+                                            else "identical copy, nothing else (an ITM edit: clean it in xEdit)")
+                entry["refs_new"] = t.refs_new
+                entry["refs_changed"] = t.refs_changed
+                if t.land:
+                    entry["landscape"] = True
+                if t.navmesh:
+                    entry["navmeshes"] = t.navmesh
+                touches.append(entry)
+            row["plugins"] = touches
+            row["count"] = len(touches)
+            row["_heavy"] = sum(1 for e in touches if e.get("landscape") or e["cell_record"].startswith("changed"))
+            rows.append(row)
+            by_world[world] += 1
+        rows.sort(key=lambda r: (-r["count"], -r["_heavy"], r["cell"]))
+        for r in rows:
+            del r["_heavy"]
+        unreadable.extend({"plugin": name, "error": f"{n} record(s) could not be read (damaged data); the rest was checked."}
+                          for name, n in res.scan.errors.items())
+        result: dict[str, Any] = {
+            "plugins_scanned": sum(1 for s in sources if include_official or not s.official) - len(res.left_out),
+            "cells_edited": res.cells_edited,
+            "cells_shared": len(rows),
+            "shared_by_worldspace": dict(by_world.most_common()),
+            "cells": rows[:max_cells],
+        }
+        if len(rows) > max_cells:
+            result["more_cells"] = len(rows) - max_cells
+        if res.left_out:
+            result["left_out"] = {"plugins": res.left_out, "why": "made by LOD tools from the whole load order; they carry "
+                                  "almost every exterior cell (include_generated: true counts them)"}
+        if unreadable:
+            result["unreadable"] = unreadable
+        result["note"] = ("A plugin 'edits' a cell when it carries the cell, as on Modmapper: to place, move or remove "
+                          "anything there (references, landscape, navmesh) it must. Sharing a cell is often fine (one mod "
+                          "adds a tree, another a house); look closer where several plugins change the landscape or the "
+                          "cell record itself (lighting, water, ...), and check the spot in game or in xEdit. "
+                          "cell_record: 'new' (the plugin adds the cell), 'changed: <fields>', or 'identical copy' (it only "
+                          "carries the cell for its references). Not seen: persistent references in exterior "
+                          "cells (doors, map markers, many NPCs), which the game keeps in the worldspace's persistent cell, "
+                          "so a mod whose only change somewhere is such a reference shows no overlap there. Bethesda's own "
+                          "plugins are left out unless include_official. 'modmapper' opens the cell on modmapper.com "
+                          "(Tyler Hallada's map of every Nexus mod's cell edits). Reads files only.")
         return result
 
     def _xedit_scripts(self) -> str:
