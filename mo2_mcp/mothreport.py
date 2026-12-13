@@ -292,10 +292,11 @@ def render(report: Report, full: list[str] | None = None) -> str:
 
 # The slow checks of The Full Moth Report, in the order the report lists them.
 FULL_CHECKS = ["check_outputs", "missing_assets", "check_scripts", "check_archives", "check_animations",
-               "check_interface", "check_facegen", "check_textures", "check_updates"]
+               "check_interface", "check_facegen", "check_textures", "cell_overlaps", "check_updates"]
 LABELS = {"check_outputs": "Outputs", "missing_assets": "Missing meshes and textures", "check_scripts": "Scripts",
           "check_archives": "Archives", "check_animations": "Animations", "check_interface": "Interface",
-          "check_facegen": "FaceGen", "check_textures": "Textures", "check_updates": "Nexus updates"}
+          "check_facegen": "FaceGen", "check_textures": "Textures", "cell_overlaps": "Shared cells",
+          "check_updates": "Nexus updates"}
 
 
 def _n(d: Any, *keys: str) -> int:
@@ -360,6 +361,18 @@ def _full_one(name: str, r: dict[str, Any], items: list[Item]) -> str:
     if name == "check_textures":
         gb = (r.get("vram_bytes") or 0) / 2 ** 30
         return f"{_n(r, 'textures')} textures, about {gb:.1f} GB of video memory"
+    if name == "cell_overlaps":  # information only: sharing a cell is normal; the line shows where to look
+        shared = _n(r, "cells_shared")
+        if not shared:
+            return "no cell is edited by two or more mods"
+        busiest = [f"{x.get('cell')} ({x.get('count')})" for x in (r.get("cells") or [])[:3] if isinstance(x, dict)]
+        line = f"{_count(shared, 'cell')} edited by two or more mods, busiest {_names(busiest)}"
+        itm = r.get("itm_copies") or {}
+        if _n(itm, "count"):
+            n = _n(itm, "count")
+            line += (f"; {n} ITM {'copy' if n == 1 else 'copies'} of shared cells (Quick Auto Clean removes them) in "
+                     f"{_names(list(itm.get('plugins') or []))}")
+        return line
     if name == "check_updates":
         return _updates_line(r)  # information only: an update never needs you (lists often keep versions on purpose)
     return "done"

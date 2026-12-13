@@ -491,6 +491,7 @@ class FilesTools(ToolsBase):
         sources, origin, unreadable = self._plugin_sources(ignore)
         res = cells.find_overlaps(sources, include_official, min_plugins, include_generated)
         rows: list[dict[str, Any]] = []
+        itm: list[dict[str, str]] = []
         by_world: collections.Counter[str] = collections.Counter()
         for c in res.cells:
             names = [sources[t.plugin].name for t in c.touches]
@@ -517,19 +518,22 @@ class FilesTools(ToolsBase):
                     row["editor_id"] = edid
                 if xy and world.lower() == cells.MODMAPPER_WORLD:
                     row["modmapper"] = cells.modmapper_cell(*xy)
+            notes, same_as_masters = cells.record_notes(c, res, sources)
             touches = []
             for t in c.touches:
-                v = res.versions.get((t.plugin, c.key))
                 entry: dict[str, Any] = {"plugin": sources[t.plugin].name, "mod": origin.get(sources[t.plugin].name)}
-                if v is None:
+                note = notes.get(t.plugin)
+                has_content = bool(t.refs_new or t.refs_changed or t.land or t.navmesh)
+                if note is None:
                     entry["cell_record"] = "not found"
-                elif master is None or v is master:
-                    entry["cell_record"] = "new" if master is v else "master not loaded"
+                elif t.plugin in same_as_masters and not has_content:
+                    entry["cell_record"] = ("same as its master's copy, nothing else (an ITM edit: Quick Auto Clean "
+                                            "in xEdit removes it)" + (f"; in game it {note}" if note else ""))
+                    itm.append({"plugin": entry["plugin"], "cell": row["cell"]})
+                elif note:
+                    entry["cell_record"] = note
                 else:
-                    changed = cells.changed_fields(v, master, sources)
-                    entry["cell_record"] = (f"changed: {', '.join(changed)}" if changed
-                                            else "identical copy" if t.refs_new or t.refs_changed or t.land or t.navmesh
-                                            else "identical copy, nothing else (an ITM edit: clean it in xEdit)")
+                    entry["cell_record"] = "identical copy"
                 entry["refs_new"] = t.refs_new
                 entry["refs_changed"] = t.refs_changed
                 if t.land:
@@ -539,7 +543,8 @@ class FilesTools(ToolsBase):
                 touches.append(entry)
             row["plugins"] = touches
             row["count"] = len(touches)
-            row["_heavy"] = sum(1 for e in touches if e.get("landscape") or e["cell_record"].startswith("changed"))
+            row["_heavy"] = sum(1 for e in touches if e.get("landscape") or "changed:" in e["cell_record"]
+                                or "reverts" in e["cell_record"])
             rows.append(row)
             by_world[world] += 1
         rows.sort(key=lambda r: (-r["count"], -r["_heavy"], r["cell"]))
@@ -556,6 +561,8 @@ class FilesTools(ToolsBase):
         }
         if len(rows) > max_cells:
             result["more_cells"] = len(rows) - max_cells
+        if itm:
+            result["itm_copies"] = {"count": len(itm), "plugins": sorted({x["plugin"] for x in itm}), "examples": itm[:10]}
         if res.left_out:
             result["left_out"] = {"plugins": res.left_out, "why": "made by LOD tools from the whole load order; they carry "
                                   "almost every exterior cell (include_generated: true counts them)"}
@@ -565,8 +572,13 @@ class FilesTools(ToolsBase):
                           "anything there (references, landscape, navmesh) it must. Sharing a cell is often fine (one mod "
                           "adds a tree, another a house); look closer where several plugins change the landscape or the "
                           "cell record itself (lighting, water, ...), and check the spot in game or in xEdit. "
-                          "cell_record: 'new' (the plugin adds the cell), 'changed: <fields>', or 'identical copy' (it only "
-                          "carries the cell for its references). Not seen: persistent references in exterior "
+                          "cell_record compares each plugin's copy of the cell record with the plugin before it (Bethesda's "
+                          "own included) and with the master: 'new' (it adds the cell), 'changed: <fields>' (its own "
+                          "change), 'reverts earlier changes: <fields>' (it puts back the master's value over an earlier "
+                          "plugin's change: often a missing patch, unless a later plugin fixes it), 'keeps earlier "
+                          "changes: <fields>' (it carries them forward), or 'identical copy' (it only carries the cell "
+                          "for its references). An ITM edit is a copy the same as its own masters' with nothing else in the "
+                          "cell: xEdit's Quick Auto Clean removes it. Not seen: persistent references in exterior "
                           "cells (doors, map markers, many NPCs), which the game keeps in the worldspace's persistent cell, "
                           "so a mod whose only change somewhere is such a reference shows no overlap there. Bethesda's own "
                           "plugins are left out unless include_official. 'modmapper' opens the cell on modmapper.com "

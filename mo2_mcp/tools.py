@@ -50,7 +50,8 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  {"filter": s, "enabled_only": b, "separator": s}, self.list_mods),
             Tool("list_plugins", "Right pane (plugins) in load order with flags and providing mod.",
                  {"filter": s, "enabled_only": b}, self.list_plugins),
-            Tool("get_mod", "Details of one mod: version, Nexus id, notes, plugins, optionally its file list.",
+            Tool("get_mod", "Details of one mod: version, Nexus id, notes, plugins, optionally its file list, and a "
+                 "Modmapper link (every cell the mod edits on modmapper.com) when it has a Nexus id.",
                  {"name": s, "list_files": b, "max_files": {"type": "integer"}}, self.get_mod, ["name"]),
             Tool("file_winner", "Every source of a file in the virtual Data folder - loose files in mods, Overwrite, the game's "
                  "Data folder, mod BSAs and the game's own archives - in the order the game uses, winner first. BSAs count by "

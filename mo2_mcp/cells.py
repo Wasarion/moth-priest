@@ -127,6 +127,45 @@ def changed_fields(version: records.Version, master: records.Version | None, sou
     return sorted(t for t in names if not records.same_field(t, master, version, sources))
 
 
+def record_notes(c: Cell, res: Result, sources: list[records.Source]) -> tuple[dict[int, str], set[int]]:
+    """For each plugin that carries the cell: what it does to the cell record, compared with the version just before
+    it in the load order (Bethesda's included) and with the master ('' means the same as both). Also the plugins
+    whose copy is the same as the version of their own masters that loads last: what xEdit's Quick Auto Clean
+    removes as an ITM, if nothing else of the plugin is in the cell."""
+    master = res.masters.get(c.key)
+    chain = sorted(res.earlier.get(c.key, []) + [(t.plugin, res.versions[(t.plugin, c.key)]) for t in c.touches
+                                                 if (t.plugin, c.key) in res.versions], key=lambda x: x[0])
+    touching = {t.plugin for t in c.touches}
+    out: dict[int, str] = {}
+    same_as_masters: set[int] = set()
+    prev: records.Version | None = None
+    for n, (i, v) in enumerate(chain):
+        if i in touching:
+            if master is None:
+                out[i] = "master not loaded"
+            elif v is master:
+                out[i] = "new"
+            else:
+                own = changed_fields(v, prev or master, sources)
+                reverts = [f for f in own if records.same_field(f, master, v, sources)]
+                changed = [f for f in own if f not in reverts]
+                kept = [f for f in changed_fields(v, master, sources) if f not in own]
+                parts = []
+                if changed:
+                    parts.append(f"changed: {', '.join(changed)}")
+                if reverts:
+                    parts.append(f"reverts earlier changes: {', '.join(reverts)}")
+                if kept:
+                    parts.append(f"keeps earlier changes: {', '.join(kept)}")
+                out[i] = "; ".join(parts)
+                own_masters = set(sources[i].masters[:-1])
+                base = next((w for j, w in reversed(chain[:n]) if sources[j].name.lower() in own_masters), master)
+                if not changed_fields(v, base, sources):
+                    same_as_masters.add(i)
+        prev = v
+    return out, same_as_masters
+
+
 def modmapper_cell(x: int, y: int) -> str:
     return f"{MODMAPPER}?cell={quote(f'{x},{y}', safe='')}"
 
@@ -144,6 +183,7 @@ class Result:
     cells_edited: int                       # cells at least one of the scanned plugins touches
     scan: records.Scanner
     left_out: list[str] = field(default_factory=list)  # generated plugins not counted
+    earlier: dict[int, list[tuple[int, records.Version]]] = field(default_factory=dict)  # Bethesda's versions, in order
 
 
 def find_overlaps(sources: list[records.Source], include_official: bool = False, min_plugins: int = 2,
@@ -183,28 +223,34 @@ def find_overlaps(sources: list[records.Source], include_official: bool = False,
     for i, offsets in wanted.items():
         for k, v in scan.versions(i, offsets).items():
             versions[(i, k)] = v
+    # Bethesda's own versions of the shared cells (the master, Update.esm, the DLCs), so each plugin's change can be
+    # told from what it only keeps of an earlier plugin's.
+    shared_keys = {c.key for c in shared}
+    earlier: dict[int, list[tuple[int, records.Version]]] = {}
+    if shared_keys and not include_official:
+        for i, src in enumerate(sources):
+            if not src.official:
+                continue
+            if progress:
+                progress(src.name)
+            offsets = scan.keys(i, shared_keys, only={b"CELL"})
+            for k, v in scan.versions(i, offsets).items():
+                earlier.setdefault(k, []).append((i, v))
     by_name = {s.name.lower(): n for n, s in enumerate(sources)}
     masters: dict[int, records.Version] = {}
-    need: dict[int, set[int]] = {}
     for c in shared:
         owner = by_name.get(scan.owner_names[c.key >> 24])
         if owner is None:
             continue
-        if (owner, c.key) in versions:
-            masters[c.key] = versions[(owner, c.key)]
-        else:
-            need.setdefault(owner, set()).add(c.key)
-    for i, keys in need.items():
-        if progress:
-            progress(sources[i].name)
-        offsets = scan.keys(i, keys, only={b"CELL"})
-        masters.update(scan.versions(i, offsets))
+        v = versions.get((owner, c.key)) or next((v for i, v in earlier.get(c.key, []) if i == owner), None)
+        if v is not None:
+            masters[c.key] = v
 
     world_names: dict[int, str] = {}
     for wk, (i, wpos) in world_pos.items():
         v = scan.versions(i, {wk: wpos}).get(wk)
         world_names[wk] = v.edid if v and v.edid else label(scan, wk)
-    return Result(shared, versions, masters, world_names, len(edited), scan, left_out)
+    return Result(shared, versions, masters, world_names, len(edited), scan, left_out, earlier)
 
 
 def label(scan: records.Scanner, key: int) -> str:
