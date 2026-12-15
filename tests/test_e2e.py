@@ -1858,6 +1858,15 @@ def papyrus_pure():
           and new_[:16] == raw_[:16])
     check("pex anonymize: a script that is already anonymous is left as it is", px_.anonymize(new_) == (new_, False))
     check("pex anonymize: empty names are left alone", px_.anonymize(mk_("E", user="", machine="")) [1] is False)
+    pth_ = mk_("PathTest", states={"": ["OnInit"]}, user="", machine="",
+               source="C:\\Users\\Wasarion\\AppData\\Local\\ModOrganizer\\mods\\Mine\\Source\\Scripts\\PathTest.psc")
+    pn_, pc_ = px_.anonymize(pth_)
+    check("pex anonymize: a full source path is cut to the file name, even when the names are already empty",
+          pc_ and px_.header(pn_).source == "PathTest.psc" and b"Wasarion" not in pn_ and b"AppData" not in pn_
+          and px_.read(pn_).name == px_.read(pth_).name and px_.read(pn_).strings == px_.read(pth_).strings
+          and px_.anonymize(pn_) == (pn_, False))
+    check("pex anonymize: a forward-slash path is cut too",
+          px_.header(px_.anonymize(mk_("Fw", source="D:/mods/x/Fw.psc"))[0]).source == "Fw.psc")
     def perr_(fn_):
         try:
             fn_(); return ""
@@ -5968,7 +5977,7 @@ def client():
             if name_ == "MineBad":
                 return 255, f'Compiling "{name_}"...\n{cmd[1]}(3,6): type mismatch\nNo output generated for {cmd[1]}, compilation failed.\n\nBatch compile of 1 files finished. 0 succeeded, 1 failed.\n'
             with open(os.path.join(out_, name_ + ".pex"), "wb") as f:
-                f.write(make_pex(name_, extra_strings=[str(time.time())], user="RealUser", machine="REAL-PC"))
+                f.write(make_pex(name_, extra_strings=[str(time.time())], user="RealUser", machine="REAL-PC", source=cmd[1]))
             os.utime(os.path.join(out_, name_ + ".pex"), (time.time() + len(pcalls_), time.time() + len(pcalls_)))
             return 0, f'Compiling "{name_}"...\nCompilation succeeded.\n\nBatch compile of 1 files finished. 1 succeeded, 0 failed.\n'
         real_run_ = plug._tools.run_process; plug._tools.run_process = fake_compiler_
@@ -6009,6 +6018,7 @@ def client():
             check("compile_papyrus: the user and machine names are replaced in the compiled script by default, and it says so",
                   not e and by_["MineGood"].get("anonymized") is True and b"RealUser" not in praw_ and b"REAL-PC" not in praw_
                   and pxe_.header(praw_).user == "anonymous" and pxe_.read(praw_).name == "MineGood"
+                  and pxe_.header(praw_).source == "MineGood.psc" and proot_.encode("cp1252", "replace") not in praw_
                   and "anonymous" in r["note"] and "RealUser" not in t and "REAL-PC" not in t and "anonymized" not in by_["MineBad"])
             e2_,t2_ = call("compile_papyrus", {"mod": "WIP Mine", "scripts": ["MineGood"], "anonymize": False}); r2_ = json.loads(t2_) if not e2_ else {}
             with open(pex_, "rb") as f: praw2_ = f.read()
@@ -6021,9 +6031,9 @@ def client():
             plug._tools.run_process = junk_compiler_
             e3_,t3_ = call("compile_papyrus", {"mod": "WIP Mine", "scripts": ["MineGood"]}); r3_ = json.loads(t3_) if not e3_ else {}
             plug._tools.run_process = fake_compiler_
-            check("compile_papyrus: a compiled file whose names can't be replaced still counts, with a warning",
+            check("compile_papyrus: a compiled file whose names and path can't be removed still counts, with a warning",
                   not e3_ and r3_["compiled"] == 1 and r3_["scripts"][0]["anonymized"] is False
-                  and "could not be replaced" in r3_["scripts"][0]["warnings"][0])
+                  and "could not be removed" in r3_["scripts"][0]["warnings"][0])
             imp_ = pcalls_[0][3][3:].split(";")
             check("compile_papyrus: the compiler gets the mod's own sources first and the other mods' source folders",
                   len(pcalls_) == 2 and imp_[0] == os.path.join(proot_, "WIP Mine", "Source", "Scripts")

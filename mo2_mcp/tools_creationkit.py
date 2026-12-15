@@ -41,7 +41,8 @@ def _papyrus_analyzer(setting: str, app_dir: str) -> str:
 
 
 def _anonymize_pex(path: str) -> bool:
-    """Replace the user and machine names in a just-compiled .pex; True once the file holds no real names (it
+    """Replace the user and machine names in a just-compiled .pex and cut its source path to the file name; True
+    once the file holds no real names (it
     is only rewritten if it did). The new file is written beside it and moved in place, so a failure never
     leaves half a script."""
     with open(path, "rb") as f:
@@ -357,7 +358,7 @@ class CreationKitTools(ToolsBase):
                     except (pex.PexError, OSError) as e:
                         row["anonymized"] = False
                         row["warnings"] = row.get("warnings", []) + [
-                            f"The user and machine names could not be replaced in {script}.pex: "
+                            f"The user and machine names and the source path could not be removed from {script}.pex: "
                             f"{e if isinstance(e, pex.PexError) else (e.strerror or type(e).__name__)}"]
             elif not errors:  # failed without a line the tool understands: show what the compiler said
                 row["output"] = [ln for ln in text.splitlines() if ln.strip()][-15:]
@@ -372,9 +373,9 @@ class CreationKitTools(ToolsBase):
             notes.append("The game loads a compiled script only when it starts, and a script already running in a "
                          "save keeps its old code: test on a new game or a save from before the script was used.")
             if anonymize:
-                notes.append(f"The compiler writes the Windows user name and the computer's name into every .pex; "
-                             f"they were replaced with '{pex.ANONYMOUS}' in the scripts marked anonymized "
-                             "(anonymize=false keeps them).")
+                notes.append(f"The compiler writes the Windows user name, the computer's name and the source file's full "
+                             f"path into every .pex; the names were replaced with '{pex.ANONYMOUS}' and the path cut "
+                             "to the file name in the scripts marked anonymized (anonymize=false keeps them).")
         if left_out:
             result["decompiled_left_out"] = left_out
             notes.append(f"{left_out} decompiled source(s) were left out. {DECOMPILED_LEFT_OUT}")

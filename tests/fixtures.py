@@ -137,12 +137,12 @@ def make_dds(width, height, fmt, mips=1, cubemap=False, dx10=None, bits=32, arra
 
 
 def make_pex(name, parent="", props=(), states=None, debug=True, user_flags=False, little_endian=False, extra_strings=(),
-             text_sets=(), user="user", machine="pc"):
+             text_sets=(), user="user", machine="pc", source=None):
     """A compiled Papyrus script (Skyrim, big-endian) with one object. props: (name, kind) with kind "auto",
     "read" (a read function) or "full" (read and write functions). states: state name -> function names.
     extra_strings: more entries for the string table (names the code would use).
     text_sets: (property, text) pairs set in the first state function's code (`Property = "text"`, a propset;
-    a property named "::X_var" is an assign to that variable instead).
+    a property named "::X_var" is an assign to that variable instead). source: the header's source string (default <name>.psc).
     Every function has an assign and a callmethod with two extra arguments (the varargs rule)."""
     e = "<" if little_endian else ">"
     strings: list[str] = []
@@ -197,7 +197,7 @@ def make_pex(name, parent="", props=(), states=None, debug=True, user_flags=Fals
     if debug:
         dbg = b"\x01" + struct.pack(e + "Q", 0) + struct.pack(e + "H", 1) + si(name) + si("") + si("OnInit") + b"\x00" + struct.pack(e + "HHH", 2, 3, 4)
     flags = struct.pack(e + "H", 1) + si("hidden") + b"\x00" if user_flags else struct.pack(e + "H", 0)
-    head = struct.pack(e + "IBBHQ", 0xFA57C0DE, 3, 2, 1, 0) + ws(f"{name}.psc") + ws(user) + ws(machine)
+    head = struct.pack(e + "IBBHQ", 0xFA57C0DE, 3, 2, 1, 0) + ws(source if source is not None else f"{name}.psc") + ws(user) + ws(machine)
     table = struct.pack(e + "H", len(strings)) + b"".join(ws(s) for s in strings)
     return head + table + dbg + flags + struct.pack(e + "H", 1) + obj
 
