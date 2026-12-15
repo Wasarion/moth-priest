@@ -275,11 +275,11 @@ class McpPlugin(mobase.IPlugin):
         return self._tools.check_hotkeys({"game_controls": True})
 
     def _scan_shaders(self) -> dict[str, Any]:
-        """The Shaders tab's check (worker thread): check_community_shaders, run on MO2's GUI thread."""
-        tools = self._tools
-        if tools is None:
+        """The Shaders tab's check (worker thread): check_community_shaders asks MO2 on its GUI thread and counts the
+        shader cache here."""
+        if self._tools is None:
             raise RuntimeError("the Moth Priest server isn't running (see MO2's log)")
-        return tools.invoke(lambda: tools.check_community_shaders({}), 60)
+        return self._tools.check_community_shaders({})
 
     def _waits(self) -> tuple[str, str]:
         """For the light: (what waits for the user, what the AI has running). GUI thread."""

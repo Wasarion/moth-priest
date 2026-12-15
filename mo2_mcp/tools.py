@@ -176,7 +176,7 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  "features) with chosen presets that are missing or need a missing feature as problems, and per-weather "
                  "settings by plugin. problems_only keeps features with problems or "
                  "overridden copies. Reads files only.",
-                 {"problems_only": b}, self.check_community_shaders),
+                 {"problems_only": b}, self.check_community_shaders, main_thread=False),
             Tool("read_crash_log", "Read the newest Crash Logger crash log (or 'file'): the exception, the probable call "
                  "stack with each DLL mapped to the mod that provides it, plugins and meshes/textures named in the "
                  "relevant objects mapped to their mods, a short ranked list of suspect mods, known crash patterns "
