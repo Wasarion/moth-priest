@@ -153,14 +153,16 @@ def header(data: bytes) -> Header:
 
 
 def _file_name(source: bytes) -> bytes:
-    """Only the file name of a source path: the compiler writes the full path it was given (C:\\Users\\<name>\\...)."""
+    """Only the file name of a source path. The official compiler, as compile_papyrus calls it, already writes only the
+    file name; a script compiled another way could carry a full path (C:\\Users\\<name>\\...)."""
     return re.split(rb"[\\/]", source)[-1]
 
 
 def anonymize(data: bytes, mask: str = ANONYMOUS) -> tuple[bytes, bool]:
     """The script with its user and machine names replaced by `mask` and its source path cut to the file name,
-    and whether anything changed. The official compiler writes the Windows user name, the computer's name and the
-    full path of the source file (which often holds the user name too) into every .pex; the game never reads them.
+    and whether anything changed. The official compiler writes the Windows user name and the computer's name into
+    every .pex, and the source line could hold a full path (which often has the user name too); the game reads none
+    of them.
     The strings are length-prefixed and nothing else in the file points at a position, so a string of another
     length is fine. Empty names and names that already are the mask are left alone."""
     (sa, sb), (ua, ub), (ma, mb) = _header_fields(data)
