@@ -216,8 +216,9 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  "only compiled when named). Other scripts' sources are found in the enabled mods "
                  "by priority, Overwrite and the game's Data folder, as in MO2's virtual folder. A mod installed from a "
                  "download is refused unless allow_downloaded=true. optimize: the compiler's -op. The compiler writes the "
-                 "Windows user name and the computer's name into every .pex: they are replaced with 'anonymous' in the "
-                 "scripts this call compiled, unless anonymize=false.",
+                 "Windows user name, the computer's name and the source's full path into every .pex: the names are replaced "
+                 "with 'anonymous' and the path cut to the file name in the scripts this call compiled, unless "
+                 "anonymize=false.",
                  {"mod": s, "scripts": names, "all": b, "optimize": b, "allow_downloaded": b, "anonymize": b,
                   "timeout_seconds": {"type": "integer"}},
                  self.compile_papyrus, ["mod"], writes=True, main_thread=False, timeout=MAX_WAIT + 200,

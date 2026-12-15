@@ -7,6 +7,7 @@ live Step build. Only names are kept; code is stepped over. No MO2 import.
 
 from __future__ import annotations
 
+import re
 import struct
 from dataclasses import dataclass, field
 
@@ -121,7 +122,7 @@ ANONYMOUS = "anonymous"  # what anonymize() writes in place of the user and mach
 
 @dataclass
 class Header:
-    source: str    # the source file's name, e.g. MyScript.psc
+    source: str    # the source file as the compiler was given it: MyScript.psc, or a full path
     user: str      # the Windows user name of whoever compiled it
     machine: str   # and their computer's name
 
@@ -151,19 +152,27 @@ def header(data: bytes) -> Header:
     return Header(src, user, machine)
 
 
+def _file_name(source: bytes) -> bytes:
+    """Only the file name of a source path: the compiler writes the full path it was given (C:\\Users\\<name>\\...)."""
+    return re.split(rb"[\\/]", source)[-1]
+
+
 def anonymize(data: bytes, mask: str = ANONYMOUS) -> tuple[bytes, bool]:
-    """The script with its user and machine names replaced by `mask`, and whether anything changed. The official
-    compiler writes the Windows user name and the computer's name into every .pex; the game never reads them.
-    The strings are length-prefixed and nothing else in the file points at a position, so a name of another
+    """The script with its user and machine names replaced by `mask` and its source path cut to the file name,
+    and whether anything changed. The official compiler writes the Windows user name, the computer's name and the
+    full path of the source file (which often holds the user name too) into every .pex; the game never reads them.
+    The strings are length-prefixed and nothing else in the file points at a position, so a string of another
     length is fine. Empty names and names that already are the mask are left alone."""
-    _, (ua, ub), (ma, mb) = _header_fields(data)
+    (sa, sb), (ua, ub), (ma, mb) = _header_fields(data)
     new = mask.encode("ascii")
     keep = (b"", new)
-    if data[ua:ub] in keep and data[ma:mb] in keep:
+    source = _file_name(data[sa:sb])
+    if data[ua:ub] in keep and data[ma:mb] in keep and source == data[sa:sb]:
         return data, False
     user = data[ua:ub] if data[ua:ub] == b"" else new
     machine = data[ma:mb] if data[ma:mb] == b"" else new
-    out = (data[:ua - 2] + struct.pack(">H", len(user)) + user + struct.pack(">H", len(machine)) + machine + data[mb:])
+    out = (data[:sa - 2] + struct.pack(">H", len(source)) + source + struct.pack(">H", len(user)) + user
+           + struct.pack(">H", len(machine)) + machine + data[mb:])
     return out, True
 
 
