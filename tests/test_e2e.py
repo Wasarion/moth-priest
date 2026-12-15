@@ -4753,6 +4753,10 @@ def client():
               and r["summary"]=={"features":6,"loaded_last_start":2,"problems":2}
               and r["log_warnings"][0].startswith("[W] 5 old-format override"))
         check("CS shader cache found in Overwrite", r["shader_cache"][0]["mod"]=="(Overwrite)" and r["shader_cache"][0]["files"]==1)
+        keys_ = list(r)
+        check("CS shader cache: counted off MO2's GUI thread, kept before the settings, no internal key left in the answer",
+              "_cache_todo" not in r and keys_.index("shader_cache") < keys_.index("settings")
+              and {t_.name: t_ for t_ in plug._tools.tools()}["check_community_shaders"].main_thread is False)
         e,t = call("check_community_shaders", {"problems_only":True})
         check("CS problems_only", sorted(x["feature"] for x in json.loads(t)["features"])==["Beta","Zed"])
         # -- CS settings, presets and per-weather files (t37) --

@@ -26,6 +26,38 @@ from .tools_base import OFFICIAL, ToolsBase, _child_dir, _flag, _unreadable_arch
 MENU_STATE = "mo2mcp_menus.json"  # in the profile folder: the menus check_menus saw last time
 
 
+
+def _count_shader_caches(cache_sources: list[tuple[str, str]], core_dll_time: float) -> list[dict[str, Any]]:
+    """Each source's ShaderCache folder: how many files and the newest. Plain file reads, any thread."""
+    caches: list[dict[str, Any]] = []
+    for name, folder in cache_sources:
+        cache_dir = _child_dir(folder, "ShaderCache")
+        if cache_dir is None:
+            continue
+        count, newest = 0, 0.0
+        stack = [cache_dir]
+        while stack:
+            try:
+                with os.scandir(stack.pop()) as it:
+                    for entry in it:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.is_file():
+                                count += 1
+                                newest = max(newest, entry.stat().st_mtime)
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+        cache: dict[str, Any] = {"mod": name, "files": count}
+        if count:
+            cache["newest"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(newest))
+            if core_dll_time and newest < core_dll_time:
+                cache["note"] = "older than the installed CommunityShaders.dll"
+        caches.append(cache)
+    return caches
+
 class ChecksTools(ToolsBase):
     """Tools that look for problems in the build. They change nothing in MO2."""
 
@@ -1304,6 +1336,23 @@ class ChecksTools(ToolsBase):
         return out
 
     def check_community_shaders(self, args: dict[str, Any]) -> Any:
+        """The tool (worker thread): what MO2 knows is read on its GUI thread, then the shader cache, thousands of
+        small files, is counted here so MO2 doesn't pause for it."""
+        result = self.invoke(lambda: self._cs_check(args | {"_cache_later": True}), 60)
+        cache_sources, core_dll_time = result.pop("_cache_todo", ([], 0.0))
+        caches = _count_shader_caches(cache_sources, core_dll_time)
+        if caches:  # in its old place, before the settings
+            ordered: dict[str, Any] = {}
+            for key, value in result.items():
+                if key == "settings":
+                    ordered["shader_cache"] = caches
+                ordered[key] = value
+            result = ordered if "shader_cache" in ordered else result | {"shader_cache": caches}
+        return result
+
+    def _cs_check(self, args: dict[str, Any]) -> Any:
+        """check_community_shaders on MO2's GUI thread. With _cache_later the shader cache is not counted: the
+        folders to count go back as _cache_todo. With _skip_cache (the Moth Report) it is left out."""
         ml = self.org.modList()
         game = self.org.managedGame()
         log_path = os.path.join(game.documentsDirectory().absolutePath(), "SKSE", "CommunityShaders.log")
@@ -1425,25 +1474,10 @@ class ChecksTools(ToolsBase):
         problems += [f"{r['feature']}: {r['problem']}" for r in rows if r.get("problem")]
 
         # -- shader cache: compiled shaders kept between starts
-        caches = []
         cache_sources = [(n, f) for n, f, on in sources if on] + [("(Overwrite)", self.org.overwritePath())]
-        if args.get("_skip_cache"):  # the Moth Report: thousands of cache files aren't worth a pause on MO2's GUI thread
+        if args.get("_skip_cache"):  # the Moth Report: thousands of cache files aren't worth the time
             cache_sources = []
-        for name, folder in cache_sources:
-            cache_dir = _child_dir(folder, "ShaderCache")
-            if cache_dir is None:
-                continue
-            count, newest = 0, 0.0
-            for dirpath, _, files in os.walk(cache_dir):
-                for f in files:
-                    count += 1
-                    newest = max(newest, os.path.getmtime(os.path.join(dirpath, f)))
-            cache: dict[str, Any] = {"mod": name, "files": count}
-            if count:
-                cache["newest"] = fmt(newest)
-                if core_dll_time and newest < core_dll_time:
-                    cache["note"] = "older than the installed CommunityShaders.dll"
-            caches.append(cache)
+        caches = [] if args.get("_cache_later") else _count_shader_caches(cache_sources, core_dll_time)
 
         # -- the user's settings, presets and per-weather files (SKSE/Plugins/CommunityShaders/...)
         folders = {name: folder for name, folder, _ in sources}
@@ -1555,6 +1589,8 @@ class ChecksTools(ToolsBase):
             result["log_warnings"] = log.warnings[:40]
         if caches:
             result["shader_cache"] = caches
+        if args.get("_cache_later"):
+            result["_cache_todo"] = (cache_sources, core_dll_time)
         result["settings"] = settings
         result["presets"] = presets
         result["weathers"] = weathers

@@ -168,7 +168,7 @@ class ReportTools(LookTools, BackupTools, LogsTools):
     def _shaders_facts(self) -> dict[str, Any] | None:
         """Community Shaders in one line for the report (check_community_shaders, on MO2's GUI thread); None without CS."""
         try:
-            cs = self.invoke(lambda: self.check_community_shaders({"_skip_cache": True}), 60)
+            cs = self.invoke(lambda: self._cs_check({"_skip_cache": True}), 60)
         except Exception as e:  # noqa: BLE001 — the report goes on without the line
             log.warning(f"moth_report: Community Shaders not checked: {e}")
             return None
