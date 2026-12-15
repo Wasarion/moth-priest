@@ -4652,7 +4652,19 @@ def client():
                   "1 mod switched off: Address Library" in r["text"] and "Nothing has changed." in r2["text"] and r2["first_report"] is False)
             # the window
             from mo2_mcp import reportui as RU_
-            from PyQt6.QtWidgets import QToolBar, QPushButton as QPB_, QPlainTextEdit as QPT_
+            from PyQt6.QtWidgets import QToolBar, QPushButton as QPB_
+            QPT_ = RU_.ReportView
+            sample_ = ("THE MOTH REPORT — Step <Guide> — 2026-12-05 13:04\n\n🟡 Play, but read this first.\n\nWhat needs you\n"
+                       "  🟡 A & B\n\nWhat has changed since your last report (2026-12-03 17:59)\n  • 1 mod moved\n\n"
+                       "The build\n  4 of 6 mods on · game 1.7.104\n\nShall the moths look deeper? Ask for The Full Moth Report (it takes a few minutes).\n")
+            dark_, light_ = RU_.report_html(sample_, dark=True), RU_.report_html(sample_, dark=False)
+            check("Moth Report window: the report is drawn with a coloured verdict band, gold headings, the time apart and "
+                  "the offer muted; text is escaped; a light theme gets its own colours; other text is shown as it is",
+                  "Step &lt;Guide&gt; · 2026-12-05 13:04" in dark_ and RU_.COLOURS["amber"][0] in dark_
+                  and RU_.COLOURS["heading"][0] in dark_ and ">What needs you<" in dark_ and ">What has changed since your last report " in dark_
+                  and "(2026-12-03 17:59)</span>" in dark_ and "A &amp; B" in dark_ and "<li" in dark_ and "font-style:italic" in dark_
+                  and RU_.COLOURS["amber"][1] in light_ and RU_.COLOURS["amber"][0] not in light_
+                  and "THE MOTH REPORT" not in dark_ and "The moths are reading" in RU_.report_html(RU_.READING))
             def wait_text_(want, secs=120):
                 end_ = time.time() + secs
                 while time.time() < end_:
