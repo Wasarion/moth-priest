@@ -75,7 +75,7 @@ Click it to show or hide the **Moth Priest** tab next to MO2's Log tab: one line
 
 ### The Moth Report
 
-One click on the moth in MO2's toolbar (or **Tools → Moth Report**) opens a short report in plain text:
+One click on the moth in MO2's toolbar (or **Tools → Moth Report**) opens a short report: the verdict in a coloured band, then what needs you, what has changed and the build under their own headings. **Copy** gives it as plain text, ready for a forum post:
 
 ![The Moth Report window in the Moth Priest theme on a Step SkyrimSE build: green, your game is safe to play; what changed since the last report (six mods added, three updated, two plugins added), and the build with its plugin slots, the newest save and Community Shaders](docs/img/moth-report.png)
 
