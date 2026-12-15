@@ -373,9 +373,9 @@ class CreationKitTools(ToolsBase):
             notes.append("The game loads a compiled script only when it starts, and a script already running in a "
                          "save keeps its old code: test on a new game or a save from before the script was used.")
             if anonymize:
-                notes.append(f"The compiler writes the Windows user name, the computer's name and the source file's full "
-                             f"path into every .pex; the names were replaced with '{pex.ANONYMOUS}' and the path cut "
-                             "to the file name in the scripts marked anonymized (anonymize=false keeps them).")
+                notes.append(f"The compiler writes the Windows user name and the computer's name into every .pex; they "
+                             f"were replaced with '{pex.ANONYMOUS}' (and any folder path in the source line cut to "
+                             "the file name) in the scripts marked anonymized (anonymize=false keeps them).")
         if left_out:
             result["decompiled_left_out"] = left_out
             notes.append(f"{left_out} decompiled source(s) were left out. {DECOMPILED_LEFT_OUT}")
