@@ -1740,7 +1740,7 @@ class ChecksTools(ToolsBase):
         names = args.get("names")
         max_mods = max(1, int(args.get("max_mods", 15)))
 
-        def collect() -> tuple[list[tuple[str, str, bool]], list[str] | None, list[str], str]:
+        def collect() -> tuple[list[tuple[str, str, bool]], list[str] | None, list[str], str, dict[str, str]]:
             ml = self.org.modList()
             pl = self.org.pluginList()
             mods = []
@@ -1750,12 +1750,15 @@ class ChecksTools(ToolsBase):
                     mods.append((name, mod.absolutePath(), _flag(ml.state(name), mobase.ModState.ACTIVE)))
             chosen = [self._mod_name(n) for n in names] if names else None
             enabled = sorted((p for p in pl.pluginNames() if pl.state(p) == mobase.PluginState.ACTIVE), key=pl.priority)
-            return mods, chosen, enabled, self.org.profilePath()
+            origins = {p.lower(): pl.origin(p) for p in pl.pluginNames()  # which mod's copy of LOD plugins is used
+                       if p.lower().startswith("dyndolod") or p.lower() in outputs.GENERATED}
+            return mods, chosen, enabled, self.org.profilePath(), origins
 
-        mods, chosen, enabled_plugins, profile_dir = self.invoke(collect, 60)
-        kinds = {n: outputs.detect_kind(path) for n, path, _ in mods if "output" in n.lower()}
+        mods, chosen, enabled_plugins, profile_dir, origins = self.invoke(collect, 60)
+        kinds = {n: outputs.detect_kind(path, n) for n, path, _ in mods
+                 if "output" in n.lower() or outputs.named_kind(n) is not None}
         if chosen is not None:
-            kinds |= {n: outputs.detect_kind(path) for n, path, _ in mods if n in chosen}
+            kinds |= {n: outputs.detect_kind(path, n) for n, path, _ in mods if n in chosen}
         targets = chosen if chosen is not None else list(kinds)
 
         def fmt(t: float) -> str:
@@ -1770,12 +1773,13 @@ class ChecksTools(ToolsBase):
             t = outputs.made_time(paths[name][0])
             if kind is None or t is None:
                 not_checked.append({"mod": name, "why": "empty" if t is None else
-                                    "not recognized as Pandora, PGPatcher, xLODGen, TexGen or DynDOLOD output"})
+                                    "not recognized as Pandora, PGPatcher, xLODGen, TexGen, DynDOLOD, lodlite, "
+                                    "PenguLOD or AnvilLOD output"})
                 continue
             made[name] = (kind, t)
 
         # One pass over every enabled mod, keeping only files newer than the oldest output.
-        oldest = min((t for _, t in made.values()), default=None)
+        oldest = min((t for k, t in made.values() if k not in outputs.SELF_UPDATING), default=None)
         newer: dict[str, list[tuple[str, float]]] = {}
         if oldest is not None:
             for name, path, on in mods:
@@ -1808,7 +1812,7 @@ class ChecksTools(ToolsBase):
             if not enabled:
                 row["mod_enabled"] = False
             changed = []
-            for other, files in newer.items():
+            for other, files in (newer.items() if kind not in outputs.SELF_UPDATING else ()):
                 other_kind = kinds.get(other)
                 if other == name or (other_kind is not None and outputs.STAGE[other_kind] >= outputs.STAGE[kind]):
                     continue
@@ -1827,7 +1831,8 @@ class ChecksTools(ToolsBase):
                     row["more_changed_mods"] = len(changed) - max_mods
 
             watch_files = ["modlist.txt"] + (["plugins.txt", "loadorder.txt"] if kind != "pandora" else [])
-            saved = [f for f in watch_files if profile_times.get(f, 0) > since + outputs.GRACE]
+            saved = [f for f in watch_files if profile_times.get(f, 0) > since + outputs.GRACE
+                     and kind not in outputs.SELF_UPDATING]
             if saved:
                 row["profile_saved_after"] = saved
                 hints.append("the profile's " + " and ".join(saved) + (" were" if len(saved) > 1 else " was")
@@ -1848,12 +1853,20 @@ class ChecksTools(ToolsBase):
                 if missing:
                     prow["missing_masters"] = missing
                     reasons.append(f"{entry} needs master(s) that are not enabled: {', '.join(missing)}")
+                lod_plugin = entry.lower().startswith("dyndolod") or entry.lower() in outputs.GENERATED
                 if entry.lower() in position:
                     after = enabled_plugins[position[entry.lower()] + 1:]
                     if after and entry.lower() == "dyndolod.esp":  # it should load after what it covers
                         prow["plugins_loading_after"] = after
+                    used = origins.get(entry.lower())
+                    if enabled and lod_plugin and used and used != name:
+                        prow["copy_in_use_from"] = used
+                        reasons.append(f"the game uses {entry} from {used}, not this output's own copy: the LOD files "
+                                       "and the plugin come from different runs (switch the older output off)")
                 else:
                     prow["enabled"] = False
+                    if enabled and lod_plugin and entry.lower() != "occlusion.esp":
+                        reasons.append(f"{entry} is switched off in the plugin list, but this output's LOD needs it")
                 if len(prow) > 1:  # only plugins with something to say
                     row.setdefault("plugins", []).append(prow)
 
@@ -1876,7 +1889,9 @@ class ChecksTools(ToolsBase):
                         hints.append("some installed patches were not ticked in the last run (fine if you left them off "
                                      "on purpose)")
 
-            if reasons:
+            if kind in outputs.SELF_UPDATING and not reasons:
+                row["verdict"] = "rebuilds itself before each game start"
+            elif reasons:
                 row["verdict"] = "out of date: rerun " + outputs.LABEL[kind].split(" ")[0]
             elif hints:
                 row["verdict"] = "no newer files found (see hints)"
@@ -1890,8 +1905,14 @@ class ChecksTools(ToolsBase):
 
         report.sort(key=lambda x: x[0])
         result: dict[str, Any] = {"outputs": [row for _, row in report]}
+        priority = {n: i for i, (n, _, _) in enumerate(mods)}
+        setup = outputs.lod_setup([(n, k, priority[n], paths[n][0]) for n, (k, _) in made.items() if paths[n][1]])
+        if setup:
+            result["lod_setup"] = setup
         if not_checked:
             result["not_checked"] = not_checked
         result["note"] = ("Compares file times only: a newer file means 'look again', not that the output is wrong. "
-                          "Disabled mods are ignored. It never reruns anything.")
+                          "Disabled mods are ignored. lod_setup checks how the enabled LOD outputs fit together: one "
+                          "LOD system, and each output winning the files of the ones it is made from. It never reruns "
+                          "anything.")
         return result
