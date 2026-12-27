@@ -4587,6 +4587,13 @@ def client():
                                              "is made from TexGen's files and should win them.",
                                       "shared_lod_files": 1, "wins_them": "Step - TexGen_Output", "examples": ["textures/lod/rock.dds"]}])
         org.ml.order.remove("Step - TexGen_Output"); org.ml.order.insert(org.ml.order.index("Step - DynDOLOD_Output"), "Step - TexGen_Output")
+        add_mod("ck_output", {"Scripts/QF_Test_01000D62.pex": ("p", 0), "DialogueViews/01000D67.xml": ("<x/>", 0)})
+        os.makedirs(os.path.join(org.modsPath(), "ck_output", "textures", "terrain", "Tamriel", "Trees"))  # the CK leaves these empty
+        r = json.loads(call("check_outputs")[1])
+        check("check_outputs: empty LOD folders (the Creation Kit leaves textures/terrain/Tamriel/Trees behind) don't make a mod a TexGen output",
+              "ck_output" not in [x["mod"] for x in r["outputs"]] and {"mod": "ck_output", "why": "not recognized as Pandora, PGPatcher, xLODGen, "
+              "TexGen, DynDOLOD, lodlite, PenguLOD or AnvilLOD output"} in r["not_checked"])
+        org.ml.order.remove("ck_output"); org.ml.active.discard("ck_output")
         add_mod("lodlite - Output", {"lodlite/Tamriel.ring": ("r", 0), "meshes/terrain/tamriel/objects/tamriel.4.0.0.bto": ("o", 0)})
         add_mod("PenguLOD - Terrain", {"meshes/terrain/tamriel/tamriel.4.0.0.btr": ("t", 0)}, active=False)
         r = json.loads(call("check_outputs")[1]); by = {x["mod"]: x for x in r["outputs"]}

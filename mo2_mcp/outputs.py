@@ -55,8 +55,11 @@ GENERATED = {"occlusion.esp"}  # made by xLODGen/DynDOLOD from the load order it
 
 
 def _has_dir(root: str, *names: str) -> bool:
+    """The folder exists and holds at least one file (the Creation Kit leaves empty textures/terrain folders)."""
     path = _find(root, *names)
-    return path is not None and os.path.isdir(path)
+    if path is None or not os.path.isdir(path):
+        return False
+    return any(files for _, _, files in os.walk(path))
 
 
 def named_kind(name: str) -> str | None:
