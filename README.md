@@ -107,6 +107,16 @@ Shall the moths look deeper? Ask for The Full Moth Report (it takes a few minute
 
 - **Copy** puts the report on the clipboard. The last report is kept in the profile folder as `Moth Report.txt`. The report changes nothing in your build. Your AI app gets the same report with `moth_report`.
 
+### Launch check
+
+When you start the game, TexGen or DynDOLOD from MO2, the moths look over the build first and ask only when something would spoil the run: **"Start the game anyway?"**, with what they found. No is the default.
+
+- **The game** (`skse64_loader.exe` or `SkyrimSE.exe`): the Moth Report's red items: a master that is off or missing, more plugins than the game can load, a newest save that needs plugins that aren't on, SKSE or an SKSE plugin that doesn't fit the game, a program from MO2 still running.
+- **TexGen:** an earlier TexGen output that is still on (TexGen would find its own old textures and warn).
+- **DynDOLOD:** a TexGen output that is out of date (newer textures since it was made), and LOD outputs that don't fit together (as `check_outputs` reports them).
+
+When all is well nothing is shown. A check that takes more than a moment shows a small window with **Skip the check**. The check never stops a start by itself: an error, or a check that runs past its time (8 s for the game, 15 s for TexGen, 2 minutes for DynDOLOD), lets the program start and writes a line to MO2's log. "Don't check again" in the question skips that program's check until MO2 restarts. Programs your AI app starts with `run_executable` are not checked. Switch it off with the setting `launch_check`. Nothing is written. The idea comes from [lodlite (EasyLod)](https://github.com/YoucefNabil/lodlite) by Mentally0Unstable, whose MO2 plugin checks its setup before each game start; no code was copied.
+
 ### Menus tab
 
 A **Menus** tab sits in MO2's right-hand tab row, after Downloads (or, if that row isn't found, next to the Moth Priest tab): every settings menu in your build (`check_menus`), grouped by how it keeps its settings:
@@ -307,6 +317,7 @@ The panel says each setting in plain words. The same settings are also listed, b
 | Load Order Library token | *(none)* | Your [Load Order Library](https://loadorderlibrary.com) API token (create one under your profile → API on the site) for `share_load_order`. None: uploads are anonymous and expire. Set it in the panel only: it is kept in your Windows profile (`%LOCALAPPDATA%\Moth Priest`), not in MO2's settings, and the panel never shows a saved token again. The plugin never logs or returns it. A token typed into MO2's own `lol_token` setting is moved there when MO2 starts. |
 | `read_only` | off | Only let the AI look. Every tool that changes, downloads or uploads something, or starts a program the AI names, is refused; reading tools and dry runs keep working. |
 | `ask_before_downloads` | on | MO2 asks you before the AI downloads a file from Nexus. The question has a "don't ask again until MO2 restarts" tick box. |
+| `launch_check` | on | Before you start the game, TexGen or DynDOLOD from MO2, check the build and ask only when something would spoil the run (see [Launch check](#launch-check)). |
 | `ask_before_programs` | on | MO2 asks you before the AI starts a program from MO2's list, and shows the command. In the Moth Priest window this is the box **Let the Moth loose** (ticked = this setting off). "Don't ask again" covers that exact command until MO2 restarts. Off: programs start unasked with the arguments set in MO2; a start with arguments or a working folder chosen by the AI is still asked about. |
 
 ### Sharing on Load Order Library

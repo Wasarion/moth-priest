@@ -124,10 +124,14 @@ class Org:
     read_only = False; ask_downloads = True; ask_programs = True
     port_setting = 52599; extra = "Follow the Step guide."
     def setPluginSetting(s,p,k,v): setattr(s, {"lol_token": "lol_token", "papyrus_analyzer": "papyrus_analyzer", "read_only": "read_only", "ask_before_downloads": "ask_downloads",
-                                                "ask_before_programs": "ask_programs", "port": "port_setting", "extra_instructions": "extra"}[k], v)
+                                                "ask_before_programs": "ask_programs", "port": "port_setting", "extra_instructions": "extra",
+                                                "launch_check": "ask_launch"}[k], v)
     def pluginSetting(s,p,k): return {"port": s.port_setting, "extra_instructions": s.extra, "lol_token": s.lol_token, "papyrus_analyzer": s.papyrus_analyzer,
-                                      "read_only": s.read_only, "ask_before_downloads": s.ask_downloads, "ask_before_programs": s.ask_programs}[k]
+                                      "read_only": s.read_only, "ask_before_downloads": s.ask_downloads, "ask_before_programs": s.ask_programs,
+                                      "launch_check": s.ask_launch}[k]
     def onUserInterfaceInitialized(s,cb): return True
+    about_to_run = []; launch_binary = None; ask_launch = True
+    def onAboutToRun(s,cb): s.about_to_run.append(cb); return True
     profile_hooks = []
     def onProfileChanged(s,cb): s.profile_hooks.append(cb); return True
     def getFileOrigins(s,p):
@@ -145,7 +149,10 @@ class Org:
     def onNextRefresh(s,cb,immediate=True): s.on_refresh.append(cb); return True
     def createMod(s,name):
         p=os.path.join(s.modsPath(),str(name)); os.makedirs(p); s.pending.append(str(name)); return Mod(str(name),p,str(name).endswith("_separator"))
-    def startApplication(s,exe,args=[],cwd=""): s.started.append(exe); return 1234
+    def startApplication(s,exe,args=[],cwd=""):
+        # Like MO2: the about-to-run hooks are asked first (with the program file the title stands for).
+        if s.launch_binary and not all(cb(s.launch_binary, None, "") for cb in s.about_to_run): return 0
+        s.started.append(exe); return 1234
     fomod_pages = None; fomod_chosen = None
     def installMod(s,path,name=""):
         base_ = os.path.basename(path)
@@ -7083,9 +7090,14 @@ def client():
             p_.port.setValue(52599); p_.save(); p_.save(); nothing_ = p_.saved.text()
             p_.let_loose.setChecked(True); loose_ch_ = p_.changes(); p_.save(); loose_ = (loose_ch_, org.ask_programs)
             p_.refresh(); loose_shown_ = p_.let_loose.isChecked(); p_.let_loose.setChecked(False); p_.save(); loose_back_ = org.ask_programs
+            lc_first_ = p_.launch_check.isChecked(); p_.launch_check.setChecked(False); lc_ch_ = p_.changes(); p_.save(); lc_off_ = org.ask_launch
+            p_.refresh(); lc_shown_ = p_.launch_check.isChecked(); p_.launch_check.setChecked(True); p_.save(); lc_back_ = org.ask_launch
+            launch_box_ = (lc_first_, lc_ch_, lc_off_, lc_shown_, lc_back_)
             p_.copy.click(); clip_ = QApp_.clipboard().text(); plug.show_panel(); same_ = plug._panel is p_ and p_.isVisible()
-            p_.close(); return first_, after_, gone_, port_, nothing_, clip_, same_, (loose_, loose_shown_, loose_back_)
-        pf_, pa_, pg_, pp_, pn_, pc_, ps_, pl_ = plug._invoker.invoke(panel_, 30)
+            p_.close(); return first_, after_, gone_, port_, nothing_, clip_, same_, (loose_, loose_shown_, loose_back_), launch_box_
+        pf_, pa_, pg_, pp_, pn_, pc_, ps_, pl_, launch_box_ = plug._invoker.invoke(panel_, 30)
+        check("the panel: the launch check is on at first; unticking it saves launch_check off (shown unticked after a refresh), ticking turns it back on",
+              launch_box_ == (True, {"launch_check": False}, False, False, True))
         check("the panel: ticking Let the Moth loose turns ask_before_programs off (shown ticked again after a refresh); unticking turns asking back on",
               pl_[0] == ({"ask_before_programs": False}, False) and pl_[1] is True and pl_[2] is True)
         check("the panel: a window of its own that is not modal (the AI can work while it is open), with a Connect page and a Settings page, and the server's state at the top",
@@ -7222,6 +7234,112 @@ def client():
               asked_t_ and asked_t_[0].headline == "Remove old Moth Priest entries from the Claude app?" and any(gone_ in v_ for _, v_ in asked_t_[0].rows)
               and "moth-priest" in kept_t_["mcpServers"] and "Nothing was changed" in tidy_no_
               and list(after_t_["mcpServers"]) == ["mo2"] and "quit the Claude app" in tidy_yes_)
+        # -- the launch check: before the game or a LOD tool starts from MO2 --
+        from mo2_mcp import launchcheck as LC_, launchui as LU_
+        from mo2_mcp.mothreport import Item as LI_
+        check("launch check: knows the game and the LOD tools by their program file, and leaves every other program alone",
+              [LC_.program_kind(p_) for p_ in ("H:\\Steam\\Skyrim Special Edition\\skse64_loader.exe", "C:/Game/SkyrimSE.exe",
+                                               "H:/Tools/DynDOLOD/TexGenx64.exe", "H:/Tools/DynDOLOD/DynDOLODx64.exe",
+                                               "H:/Tools/SSEEdit/SSEEdit.exe", "H:/Tools/LOOT/LOOT.exe", "")]
+              == ["game", "game", "texgen", "dyndolod", None, None, None])
+        check("launch check: before the game only what stops a good start counts (red), not what is only worth a look",
+              [i_.text for i_ in LC_.game_findings([LI_("amber", "a"), LI_("red", "b"), LI_("green", "c")])] == ["b"])
+        tf_ = LC_.texgen_findings([("TexGen Output", "texgen", True), ("Old TexGen", "texgen", False), ("DynDOLOD Output", "dyndolod", True)])
+        check("launch check: before TexGen, an earlier TexGen output that is still on is named (TexGen would find its own old textures)",
+              len(tf_) == 1 and tf_[0].level == "amber" and tf_[0].text.startswith("TexGen Output (an earlier TexGen output) is on"))
+        df_ = LC_.dyndolod_findings({"outputs": [{"mod": "TexGen Output", "made_by": "TexGen", "verdict": "out of date: rerun TexGen",
+                                                  "reasons": ["2 enabled mod(s) have relevant files newer than the output"]},
+                                                 {"mod": "DynDOLOD Output", "made_by": "DynDOLOD", "verdict": "out of date: rerun DynDOLOD"},
+                                                 {"mod": "T2", "made_by": "TexGen", "verdict": "up to date"},
+                                                 {"mod": "Old TexGen", "made_by": "TexGen", "mod_enabled": False, "verdict": "out of date: rerun TexGen",
+                                                  "reasons": ["old"]}],
+                                     "lod_setup": [{"problem": "two LOD systems are on", "fix": "switch one off"}]})
+        check("launch check: before DynDOLOD, an out-of-date TexGen output (with its reasons) and LOD outputs that don't fit together; DynDOLOD's own old output and a switched-off TexGen output don't count",
+              [i_.text for i_ in df_] == ["TexGen Output is out of date (2 enabled mod(s) have relevant files newer than the output). DynDOLOD would build "
+                                          "LOD from old TexGen textures: run TexGen first.", "LOD: two LOD systems are on. switch one off"])
+        # The waiting: the checks run off MO2's thread, MO2 stays usable, and the program is never kept back by the check itself.
+        ran_ = plug._invoker.invoke(lambda: LU_.run_checks(None, "game", lambda: plug._invoker.invoke(lambda: [LI_("red", "x")])), 20)
+        check("launch check: the checks may ask MO2 for its lists while the start waits (no lock-up), and their findings come back",
+              [i_.text for i_ in ran_] == ["x"])
+        def boom_(): raise RuntimeError("broken")
+        t0_ = time.monotonic()
+        slow_ = plug._invoker.invoke(lambda: LU_.run_checks(None, "game", lambda: (time.sleep(3), [LI_("red", "late")])[1], budget=0.5), 20)
+        slow_t_ = time.monotonic() - t0_
+        broke_ = plug._invoker.invoke(lambda: LU_.run_checks(None, "game", boom_), 20)
+        check("launch check: a check that fails, or takes longer than its time, lets the program start (nothing found, no question)",
+              slow_ is None and slow_t_ < 2.5 and broke_ is None)
+        def skip_():
+            QTimer.singleShot(700, lambda: [w_.cancel() for w_ in QApplication.topLevelWidgets() if w_.objectName() == "mothLaunchWait" and w_.isVisible()])
+            seen_ = []
+            QTimer.singleShot(600, lambda: seen_.extend((w_.labelText(), w_.windowModality() == Qt.WindowModality.ApplicationModal, plug._waits()[0])
+                                                        for w_ in QApplication.topLevelWidgets() if w_.objectName() == "mothLaunchWait" and w_.isVisible()))
+            return LU_.run_checks(None, "dyndolod", lambda: (time.sleep(3), [LI_("red", "late")])[1]), seen_
+        sk_, seen_w_ = plug._invoker.invoke(skip_, 20)
+        check("launch check: a check that takes a moment shows a small window saying what it waits for (MO2 can't be used meanwhile; the status light doesn't call it a question), and Skip lets the program start at once",
+              sk_ is None and seen_w_ and "before DynDOLOD starts" in seen_w_[0][0] and seen_w_[0][1] is True and seen_w_[0][2] == "")
+        # The hook in MO2: onAboutToRun.
+        check("launch check: the plugin asks MO2 to tell it before each program starts", plug._about_to_run in org.about_to_run)
+        found_ = {"items": [LI_("red", "Skyrim.esm is missing")], "calls": []}
+        real_lf_ = plug._tools.launch_findings
+        plug._tools.launch_findings = lambda kind_: (found_["calls"].append(kind_), found_["items"])[1]
+        try:
+            def run_(path_, answer_):
+                asked_q.clear(); answer_q["next"] = answer_
+                return plug._invoker.invoke(lambda: plug._about_to_run(path_, None, ""), 20), list(asked_q)
+            game_ = "H:/Steam/Skyrim Special Edition/skse64_loader.exe"
+            other_, q_other_ = run_("H:/Tools/LOOT/LOOT.exe", "no")
+            no_, q_no_ = run_(game_, "no")
+            yes_, q_yes_ = run_(game_, "yes")
+            check("launch check: another program starts without a check; the game with a problem asks 'Start the game anyway?' (naming the problem), and No stops it, Yes starts it",
+                  other_ is True and not q_other_ and no_ is False and yes_ is True and q_no_ and q_no_[0][0] == "Moth Priest – before it starts"
+                  and "Start the game anyway?" in q_no_[0][1] and "Skyrim.esm is missing" in q_no_[0][1] and found_["calls"] == ["game", "game"])
+            found_["items"] = []
+            clean_, q_clean_ = run_(game_, "no")
+            check("launch check: nothing found, nothing asked, and the game starts", clean_ is True and not q_clean_)
+            found_["items"] = [LI_("amber", "TexGen Output is on")]
+            org.ask_launch = False
+            off_, q_off_ = run_("H:/Tools/DynDOLOD/TexGenx64.exe", "no"); calls_off_ = list(found_["calls"])
+            org.ask_launch = True
+            check("launch check: switched off in the settings (launch_check), nothing is checked or asked",
+                  off_ is True and not q_off_ and calls_off_ == ["game", "game", "game"])
+            again_, q_again_ = run_("H:/Tools/DynDOLOD/TexGenx64.exe", "again")
+            then_, q_then_ = run_("H:/Tools/DynDOLOD/TexGenx64.exe", "no")
+            game_still_, q_game_still_ = run_(game_, "no")
+            check("launch check: 'don't check again' (ticked with Yes) starts it and skips that program's check until MO2 restarts, but not the others'",
+                  again_ is True and q_again_ and q_again_[0][2] == "Don't check before TexGen again until MO2 restarts"
+                  and then_ is True and not q_then_ and game_still_ is False and q_game_still_)
+            def slow_lf_(kind_): time.sleep(1.5); return []
+            plug._tools.launch_findings = slow_lf_
+            second_ = []
+            def twice_():
+                QTimer.singleShot(200, lambda: second_.append(plug._about_to_run(game_, None, "")))
+                return plug._about_to_run(game_, None, "")
+            first_run_ = plug._invoker.invoke(twice_, 20)
+            check("launch check: a second start while a check runs is held back (nothing starts twice); the first one goes on",
+                  second_ == [False] and first_run_ is True and not plug._launch_running)
+            plug._tools.launch_findings = lambda kind_: boom_()
+            err_, q_err_ = run_(game_, "no")
+            check("launch check: any error in the check lets the program start", err_ is True and not q_err_)
+            plug._tools.launch_findings = lambda kind_: (found_["calls"].append(kind_), [LI_("red", "x")])[1]
+            found_["calls"].clear(); asked_q.clear(); answer_q["next"] = "yes"
+            org.launch_binary = game_
+            try:
+                e_ai_, t_ai_ = call("run_executable", {"executable": "SSEEdit"})
+            finally:
+                org.launch_binary = None
+            check("launch check: a program the AI starts (it was asked about already) is not checked again",
+                  not e_ai_ and found_["calls"] == [] and len(asked_q) == 1 and not plug._tools.starting_from_ai)
+        finally:
+            plug._tools.launch_findings = real_lf_
+        # The real checks, on the test build.
+        opened0_ = problems_seen["opened"]; asked_q.clear(); answer_q["next"] = "yes"
+        real_run_ = plug._invoker.invoke(lambda: plug._about_to_run("H:/Steam/Skyrim Special Edition/skse64_loader.exe", None, ""), 60)
+        check("launch check: the real check before the game lets it start on a yes and never opens MO2's notifications window (only what can stop a start is looked at)",
+              real_run_ is True and problems_seen["opened"] == opened0_)
+        g_ = real_lf_("game"); tx_ = real_lf_("texgen"); dd_ = real_lf_("dyndolod")
+        check("launch check: on a build, before the game only red items come back, before TexGen the TexGen output that is on, and before DynDOLOD a list",
+              all(i_.level == "red" for i_ in g_) and any(i_.text.startswith("TexGen Output (an earlier TexGen output) is on") for i_ in tx_)
+              and isinstance(dd_, list))
         # -- the release zip (tools/build_release.py) --
         import hashlib as rh_, importlib.util as iu_, subprocess as sp_, zipfile as zf_
         repo_ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

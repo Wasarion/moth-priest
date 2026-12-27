@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import QMainWindow, QWidget
 
 from .activity import Activity
 from .invoker import MainThreadInvoker
-from . import dialogs, fomod, keep, menusui, panelui, questionui, reportui, statusui, theme
+from . import dialogs, fomod, keep, launchcheck, launchui, menusui, panelui, questionui, reportui, statusui, theme
 from .mcp import Ask, Declined, McpServer, Tool, ToolError
 from .procs import RunTracker
 from .repeats import Repeats
@@ -99,6 +99,8 @@ class McpPlugin(mobase.IPlugin):
         self._open_question: questionui.QuestionDialog | None = None  # the question window that is up now, if any
         self._panel: panelui.Panel | None = None
         self._report_window: reportui.ReportWindow | None = None
+        self._launch_trusted: set[str] = set()  # launch checks the user skipped until MO2 restarts ("game", "texgen", ...)
+        self._launch_running = False  # a launch check is under way (GUI thread)
 
     # -- IPlugin -----------------------------------------------------------------
     def name(self) -> str:
@@ -123,12 +125,14 @@ class McpPlugin(mobase.IPlugin):
             mobase.PluginSetting("read_only", "Only let the AI look: every tool that changes, starts, downloads or uploads something is refused", False),
             mobase.PluginSetting("ask_before_downloads", "Ask here in MO2 before the AI downloads a file from Nexus", True),
             mobase.PluginSetting("ask_before_programs", "Ask here in MO2 before the AI starts a program from MO2's list of executables (off: Let the Moth loose)", True),
+            mobase.PluginSetting("launch_check", "Before you start the game, TexGen or DynDOLOD from MO2, check the build and ask only when something would spoil the run", True),
         ]
 
     def init(self, organizer: mobase.IOrganizer) -> bool:
         self._organizer = organizer
         self._invoker = MainThreadInvoker()
         organizer.onUserInterfaceInitialized(self._on_ui)
+        organizer.onAboutToRun(self._about_to_run)
         app = QCoreApplication.instance()
         if app is not None:
             app.aboutToQuit.connect(self.stop)
@@ -157,6 +161,39 @@ class McpPlugin(mobase.IPlugin):
         except Exception as e:  # noqa: BLE001 — never keep the plugin from starting
             log.error(f"Moth Priest: the Load Order Library token could not be moved out of MO2's settings: {type(e).__name__}")
 
+    # -- the launch check (launchcheck.py) ----------------------------------------
+    def _about_to_run(self, binary: str, *rest: Any) -> bool:
+        """MO2 asks before each program starts (GUI thread). False stops it: only when the user says No to a launch
+        check that found something. Every error lets the program start."""
+        try:
+            kind = launchcheck.program_kind(str(binary))
+            tools = self._tools
+            if kind is None or tools is None or tools.starting_from_ai or kind in self._launch_trusted:
+                return True
+            if not tools._on("launch_check", True):
+                return True
+            if self._launch_running:  # a second start while the first is checked: held back, so nothing starts twice
+                log.info(f"Moth Priest: {launchcheck.TITLES[kind]} not started: a launch check is still running")
+                return False
+        except Exception as e:  # noqa: BLE001 — the check must never keep a program from starting by mistake
+            log.error(f"Moth Priest: launch check failed: {e}")
+            return True
+        self._launch_running = True
+        try:
+            items = launchui.run_checks(self._main_window, kind, lambda: tools.launch_findings(kind))
+            if not items:
+                return True
+            question = launchui.question(kind, items, lambda: self._launch_trusted.add(kind))
+            answer = self._question(question)
+            if answer == "again" and question.remember is not None:
+                question.remember()
+            return answer != "no"
+        except Exception as e:  # noqa: BLE001
+            log.error(f"Moth Priest: launch check failed: {e}")
+            return True
+        finally:
+            self._launch_running = False
+
     # -- the panel (Tools > Moth Priest) -----------------------------------------
     def _panel_values(self) -> panelui.Values:
         assert self._organizer is not None and self._tools is not None
@@ -164,7 +201,8 @@ class McpPlugin(mobase.IPlugin):
         token = keep.get("lol_token") or str(get("lol_token") or "").strip()
         return panelui.Values(self._tools._on("read_only", False), self._tools._on("ask_before_downloads", True),
                               self._tools._on("ask_before_programs", True), self._port(),
-                              str(get("extra_instructions") or ""), str(get("papyrus_analyzer") or ""), bool(token))
+                              str(get("extra_instructions") or ""), str(get("papyrus_analyzer") or ""), bool(token),
+                              self._tools._on("launch_check", True))
 
     def _panel_status(self) -> str:
         if self._activity.server_error:
@@ -177,8 +215,8 @@ class McpPlugin(mobase.IPlugin):
         """Save what the panel changed (GUI thread). Returns "" or why it could not."""
         assert self._organizer is not None
         try:
-            for key in ("read_only", "ask_before_downloads", "ask_before_programs", "port", "extra_instructions",
-                        "papyrus_analyzer"):
+            for key in ("read_only", "ask_before_downloads", "ask_before_programs", "launch_check", "port",
+                        "extra_instructions", "papyrus_analyzer"):
                 if key in changed:
                     self._organizer.setPluginSetting(self.name(), key, changed[key])
             if "lol_token" in changed:
@@ -286,6 +324,8 @@ class McpPlugin(mobase.IPlugin):
         busy = self._runs.active()
         running = busy[0].title if busy else ""
         title = dialogs.open_dialog()
+        if title == launchui.WAIT_TITLE:  # the launch check runs: nothing to answer yet
+            return "", running
         if title == CONFIRM_TITLE:
             return "install question", running
         if title.startswith(QUESTION_TITLES):  # a download, an upload or a program (the tools' ask functions)
