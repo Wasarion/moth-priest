@@ -62,7 +62,7 @@ GENERIC_NAMES = {"admin", "administrator", "computer", "default", "desktop", "ga
 
 
 def _personal_name(word: str) -> bool:
-    return len(word.strip()) >= 3 and word.strip().lower() not in GENERIC_NAMES
+    return bool(word.strip()) and word.strip().lower() not in GENERIC_NAMES
 
 
 def personal_kinds(line: str, username: str, computer: str = "") -> list[str]:

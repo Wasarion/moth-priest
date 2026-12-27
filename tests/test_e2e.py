@@ -1059,9 +1059,9 @@ def pure_tests():
     check("lol.personal_hits: Users path, OneDrive, email, the whole-word username; not a longer word",
           hits_ == ["p1.txt line 2: \\Users\\ path", "p1.txt line 3: OneDrive", "p1.txt line 4: email address",
                     "p1.txt line 6: Windows username"] and lol.personal_hits(lol.pick(ld_, True), "jdoe") == [])
-    check("lol: a generic username or computer name (User, PC, Gaming, two letters) isn't looked for: it would refuse every upload",
+    check("lol: a generic username or computer name (User, PC, Gaming) isn't looked for: it would refuse every upload; a short real one still is",
           lol.personal_kinds("[General]\nsName=User Gaming PC skyrim", "User", "PC") == []
-          and lol.personal_kinds("x by gaming here", "jdoe", "GAMING") == [] and lol.personal_kinds("ab cd", "ab", "") == []
+          and lol.personal_kinds("x by gaming here", "jdoe", "GAMING") == [] and lol.personal_kinds("by Bo here", "Bo", "") == ["Windows username"]
           and lol.personal_kinds("by DESKTOP-RI9X here", "jdoe", "DESKTOP-RI9X") == ["computer name"])
     check("lol: a version string like Mod@1.0 is no email address; real ones are",
           lol.personal_kinds("Mod@1.0 and v@2.3.4", "jdoe") == []
@@ -1952,8 +1952,8 @@ def papyrus_pure():
           len(cmds_) > 1 and all(sum(len(a_) + 3 for a_ in c_) <= pp.MAX_COMMAND and c_[:2] == ["pa.exe", "lint"] for c_ in cmds_)
           and [a_ for c_ in cmds_ for a_ in c_[2:]] == many_ and pp.lint_commands("pa.exe", ["a"], True) == [["pa.exe", "lint", "-W", "pedantic", "a"]])
     check("linter: the command line never asks for fixes; pedantic is a warning group",
-          pp.lint_command("C:\\T\\pa.exe", ["C:\\M\\Source\\Scripts"], False) == ["C:\\T\\pa.exe", "lint", "C:\\M\\Source\\Scripts"]
-          and pp.lint_command("pa.exe", ["a", "b"], True) == ["pa.exe", "lint", "-W", "pedantic", "a", "b"])
+          pp.lint_commands("C:\\T\\pa.exe", ["C:\\M\\Source\\Scripts"], False) == [["C:\\T\\pa.exe", "lint", "C:\\M\\Source\\Scripts"]]
+          and pp.lint_commands("pa.exe", ["a", "b"], True) == [["pa.exe", "lint", "-W", "pedantic", "a", "b"]])
     lout_ = ("C:\\M\\Source\\Scripts\\My Quest(2).psc(7,6): warning[unused-local]: `unused` is never read\n"
              "C:\\M\\Source\\Scripts\\Other.psc(11,12): error[index-out-of-bounds]: index 5 of an array of 3 (see x(1,2): y)\n"
              "C:\\tmp\\papyrus.toml: unknown key `bild`\n\n0 errors, 2 warnings in 7 scripts\n")
@@ -2234,7 +2234,8 @@ def activity_pure():
     check("result: list counted, long dict short", summarize_result([1, 2, 3]) == "3 items"
           and len(summarize_result({"a": "z" * 200, "b": 1, "c": 2, "d": 3})) <= 80)
     check("result: an empty value (None) is shown as none, not as {…}",
-          summarize_result({"error": None, "mods": [1]}) == "error: none" and summarize_result({"x": None}) == "x: none")
+          summarize_result({"error": None, "mods": [1]}) == "error: none, mods: 1 items" and summarize_result({"x": None}) == "x: none"
+          and summarize_result({"ok": True, "error": None}) == "ok: True")
     check("result: a dict of only lists and dicts still says something",
           summarize_result({"mods": [1, 2], "x": {}}) == "mods: 2 items, x: {…}")
     import errno as _errno
@@ -6665,7 +6666,7 @@ def client():
         cmp_mp(cw_("Cmp Old", "CmpOld.esp"), ["CmpBase.esm"], [
             ("STAT", 0x000800, [("EDID", cz_("Rock")), ("DATA", b"\x10\x11")], 0),
             ("MISC", 0x01000803, [("EDID", cz_("OwnMove")), ("DATA", b"mm")], 0)])
-        cmp_bsa(os.path.join(croot_, "Cmp Old", "CmpOld.bsa"), {"textures\\cmp\\inbsa.dds": b"12345"})
+        cmp_bsa(os.path.join(croot_, "Cmp Old", "CmpOld.bsa"), {"textures\\cmp\\inbsa.dds": b"12345", "meshes\\lod\\cmpbsa_lod_0.nif": b"bsa"})
         cw_("Cmp Old", "scripts/cmp_a.pex", cmp_pex("Cmp_A", "Quest", props=(("Count", "auto"), ("Gone", "auto"))))
         cmp_dll(cw_("Cmp Old", "skse/plugins/CmpThing.dll"), version_data={"compatible": [cmp_si.pack_version("1.6.1170")]})
         cmp_mp(cw_("Cmp New", "CmpNew.esp"), ["CmpBase.esm"], [
@@ -6678,9 +6679,12 @@ def client():
         cw_("Cmp Third", "textures/cmp/shared.dds", b"third")
         cw_("Cmp Old", "meshes/lod/cmpwon_lod_0.nif", b"old"); cw_("Cmp Third", "meshes/lod/cmpwon_lod_0.nif", b"third")
         cw_("Cmp Old", "meshes/lod/cmpgone_lod_0.nif", b"old")
+        cmp_dll(cw_("Cmp New", "skse/plugins/sub/CmpInner.dll"))
         cw_("Cmp New", "textures/cmp/vanilla.dds", b"replacer")
         gv_ = os.path.join(tmp, "gamedata", "textures", "cmp"); os.makedirs(gv_, exist_ok=True)
         with open(os.path.join(gv_, "vanilla.dds"), "wb") as f: f.write(b"vanilla")
+        os.makedirs(os.path.join(tmp, "gamedata", "meshes", "lod"), exist_ok=True)
+        with open(os.path.join(tmp, "gamedata", "meshes", "lod", "cmpbsa_lod_0.nif"), "wb") as f: f.write(b"loose in Data")
         cmp_mp(cw_("Cmp Third", "CmpPatch.esp"), ["CmpBase.esm", "CmpOld.esp"],
                [("MISC", 0x01000803, [("EDID", cz_("OwnMove")), ("DATA", b"pp")], 0)])
         for n_ in ("Cmp Old", "Cmp New", "Cmp Third"):
@@ -6708,9 +6712,11 @@ def client():
                   and r["dependents"][0]["plugin"] == "CmpPatch.esp" and r["dependents"][0]["missing_masters"] == ["cmpold.esp"]
                   and r["plugins"]["plugins"]["renamed"] == ["CmpOld.esp → CmpNew.esp"])
             why_all_ = " ".join(w for v in r["reruns"].values() for w in v["why"])
-            check("compare_mods: a removed file the old mod's copy gave is a rerun reason; one a higher mod still gives (the old copy never won) is not",
-                  "file: meshes/lod/cmpgone_lod_0.nif" in why_all_ and "cmpwon_lod_0.nif" not in why_all_
-                  and "meshes/lod/cmpwon_lod_0.nif" in r["files"]["removed"])
+            check("compare_mods: a removed file the old mod's copy gave is a rerun reason; one a higher mod still gives, or a loose copy beat the old mod's BSA for, is not",
+                  "file: meshes/lod/cmpgone_lod_0.nif" in why_all_ and "cmpwon_lod_0.nif" not in why_all_ and "cmpbsa_lod_0.nif" not in why_all_
+                  and "meshes/lod/cmpwon_lod_0.nif" in r["files"]["removed"] and "meshes/lod/cmpbsa_lod_0.nif" in r["files"]["removed"])
+            check("compare_mods: a DLL in a subfolder of SKSE/Plugins isn't listed as an SKSE plugin (SKSE doesn't load it)",
+                  "CmpInner.dll" not in r["skse"]["added"] and all(x["dll"] != "CmpInner.dll" for x in r["skse"]["new"]))
             check("compare_mods: plugin files are no rerun reason themselves (their record types decide)",
                   not any("file: cmpnew.esp" in w or "file: cmpold.esp" in w for v in r["reruns"].values() for w in v["why"])
                   and "records: STAT" in r["reruns"]["dyndolod"]["why"])

@@ -9,14 +9,14 @@
 - **Only the steps still owed.** `build_patch` with `verify` now ends with `next_steps` naming only what MO2 still needs: saving the patch where MO2 sees it, switching it on, or moving it below a plugin it should beat, and nothing when the patch is right. `create_mod_from_overwrite`, when MO2 is still refreshing, names only the steps the call couldn't finish (placing, enabling), not ones already true. Idea from houseCARL (no code taken).
 - **Empty folders are no TexGen output.** `check_outputs` took a mod for TexGen output when it only had an empty `textures/terrain` or `textures/lod` folder, which the Creation Kit leaves behind (seen on the PC: `ck_output`, with the CK's scripts and dialogue views, was called an out-of-date TexGen output). Those folders now count only when they hold files.
 - **Small fixes from the code reviews.**
-  - `share_load_order` no longer looks for a generic Windows username or computer name (User, PC, Gaming, or one of two letters): with such a name every upload was refused.
+  - `share_load_order` no longer looks for a generic Windows username or computer name (such as User, PC or Gaming): with such a name every upload was refused.
   - Two backups made in the same second by two calls no longer make the second one fail: it takes the next name, "(2)".
   - The list of recent tool calls (the status light) shows an empty value in a result as "none" instead of `{…}`.
   - New mods and separators can't be named CON, NUL, COM1, LPT1 and the other names Windows keeps for devices; MO2 would have failed on them.
   - An empty JSON-RPC batch gets an "Invalid request" error, as the JSON-RPC rules ask.
   - `compare_mods`:
-    - files that moved between loose and the mod's own BSA are listed as `repacked` instead of all showing as changed;
-    - a removed file counts as a rerun reason only where the old mod's copy won;
+    - files that moved between loose and the mod's own BSA are listed as `repacked` instead of all showing as changed (their contents aren't compared, so they still count as reasons to rerun tools);
+    - a removed file counts as a rerun reason only where the old mod's copy won (a higher mod's copy, or any loose copy over the old mod's BSA, means nothing changes in game);
     - only DLLs right in SKSE/Plugins count as SKSE plugins;
     - placed objects ask for a DynDOLOD rerun only when one in a worldspace changed, not in interiors.
   - `decompile_papyrus` indexes only the Scripts folder instead of the whole virtual Data folder (it took about 3 s per call).

@@ -110,7 +110,7 @@ def walk(scan: records.Scanner, i: int, large: set[int] | None) -> Plugin:
             label, gtype = struct.unpack_from("<Ii", data, pos + 8)
             top_other = gtype == 0 and bytes(data[pos + 8:pos + 12]) != b"WRLD"
             if top_other or (large is None and gtype == WORLD_CHILDREN):
-                pos += size  # nothing for us in there
+                pos += max(size, 24)  # nothing for us in there (a damaged size of 0 still moves on)
                 continue
             stack.append((pos + size, gtype, label))
             pos += 24

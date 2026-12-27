@@ -149,7 +149,7 @@ class Scanner:
             if data[pos:pos + 4] == b"GRUP":
                 (gtype,) = struct.unpack_from("<i", data, pos + 12)
                 if gtype == 0 and data[pos + 8:pos + 12] != b"WRLD":
-                    pos += size  # another top group: nothing in a worldspace there
+                    pos += max(size, 24)  # another top group: nothing in a worldspace there (a damaged size of 0 still moves on)
                     continue
                 ends.append((pos + size, gtype))
                 pos += 24
