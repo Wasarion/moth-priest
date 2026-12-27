@@ -332,8 +332,18 @@ class FilesTools(ToolsBase):
             others_ = [x.owner for x in sources if x not in mine and x not in game]
             return bool(sources) and sources[0] in mine, others_, bool(game)
 
-        conflicts, seen_in_game, game_files = [], list(diff_files["removed"]), 0
-        for rel in diff_files["added"] + diff_files["changed"]:
+        # A removed file matters to the game only where the old mod's copy won: a higher mod still giving the file
+        # after the swap means nothing changes in game for it.
+        old_place = priority.get(st["old"], -1)
+
+        def old_won(rel: str) -> bool:
+            sources = index.files.get(vfs.norm(rel), [])
+            top = sources[0] if sources else None
+            return not (top is not None and top.kind in ("mod", "overwrite")
+                        and (top.kind == "overwrite" or priority.get(top.owner, -1) > old_place))
+        conflicts, game_files = [], 0
+        seen_in_game = [rel for rel in diff_files["removed"] if old_won(rel)]
+        for rel in diff_files["added"] + diff_files["changed"] + diff_files["repacked"]:
             wins, also, in_game = new_wins(rel)
             game_files += in_game
             if wins:

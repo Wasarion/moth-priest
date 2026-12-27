@@ -485,6 +485,11 @@ def pure_tests():
     check("vfs bsa by plugin order", w("textures\\t.dds")[0] == ("bsa", "D.esp"))
     check("vfs bsa by plugin order reversed", vfs.build(inp(plugins=("Skyrim.esm", "D.esp", "B.esp"))).files["textures\\t.dds"][0].owner == "B.esp")
     check("vfs disabled plugin bsa ignored", "meshes\\fromdisabled.nif" not in v.files)
+    put("A", "scripts", "s.pex"); make_bsa(os.path.join(root, "C", "C.bsa"), {"scripts\\fromc.pex": b"c", "meshes\\c.nif": b"c"})
+    vs_ = vfs.build(inp(plugins=("Skyrim.esm", "B.esp", "C.esp", "D.esp")), only=("scripts\\",))
+    check("vfs: an index of one folder (scripts) has only its files, loose and in archives, and nothing else",
+          set(vs_.files) == {"scripts\\s.pex", "scripts\\fromc.pex"})
+    os.remove(os.path.join(root, "A", "scripts", "s.pex")); os.remove(os.path.join(root, "C", "C.bsa"))
     check("vfs mohidden and meta.ini skipped", "meshes\\a.nif" not in v.files and "meshes\\a.nif.mohidden" not in v.files and "meta.ini" not in v.files)
     check("vfs bad bsa listed", any(u["archive"].endswith("F.bsa") for u in v.unreadable) and "meshes\\onlyb.nif" in v.files)
     check("vfs game data loose over game archive", w("meshes\\loose.nif") == [("data", "data"), ("bsa", "Skyrim - Misc.bsa")])
@@ -959,7 +964,7 @@ def pure_tests():
     bkr2_ = os.path.join(bk_, "race"); os.makedirs(bkr2_)
     base2_ = time.strftime('%Y-%m-%d %H%M%S', time.localtime(1795000000.0)) + " set_mods_enabled"
     os.makedirs(os.path.join(bkr2_, base2_ + ".partial"))  # made by another call after this one looked
-    with mock_.patch.object(bk.os.path, "exists", lambda p_: False):
+    with mock_.patch.object(bk, "_exists", lambda p_: False):  # only backups.py's own looks, not the whole process
         try:
             n5_, _ = bk.make(bkr2_, src_, "set_mods_enabled", "Test", 1795000000.0); race_err_ = ""
         except OSError as ex_:
@@ -967,7 +972,7 @@ def pure_tests():
     check("backups.make: a folder name taken between looking and making gets the next (n)", n5_ == base2_ + " (2)")
     bkr3_ = os.path.join(bk_, "boom")
     def boom_(*a_, **k_): raise ValueError("boom")
-    with mock_.patch.object(bk.shutil, "copy2", boom_):
+    with mock_.patch.object(bk, "_copy", boom_):
         try:
             bk.make(bkr3_, src_, "set_mods_enabled", "Test", 1795000000.0)
         except ValueError:
@@ -1008,16 +1013,30 @@ def pure_tests():
     check("backups: a tampered backup.json is skipped, never blocks listing or new backups",
           not raises(Exception, bk.listing, bkr_) and all(x["name"] != "2031-01-01 000000 tampered" for x in bk.listing(bkr_))
           and not raises(Exception, bk.make, bkr_, src_, "after_tamper", "Test", 1795000600.0))
-    real_copy_ = bk.shutil.copy2
+    real_copy_ = bk._copy
     def racing_copy_(a_, b_):
         if os.path.basename(a_) == "plugins.txt":
             bkw_(a_, "# saved by MO2 just now\n*Skyrim.esm\n")
         return real_copy_(a_, b_)
-    bk.shutil.copy2 = racing_copy_
-    try:
+    with mock_.patch.object(bk, "_copy", racing_copy_):  # only backups.py's copies
         nr_, _ = bk.make(bkr_, src_, "racing", "Test", 1795000700.0)
-    finally:
-        bk.shutil.copy2 = real_copy_
+    bkw_(os.path.join(bkp_, "plugins.txt"), "# header\n*Skyrim.esm\n*A.esp\n*Raced.esp\n")
+    real_rename_ = bk._rename
+    taken_once_ = []
+    def taken_rename_(a_, b_):  # another call finishes the same name in the same second, just before this one
+        if not taken_once_:
+            taken_once_.append(b_)
+            os.makedirs(b_); open(os.path.join(b_, "other.txt"), "w").close()
+        return real_rename_(a_, b_)
+    base6_ = time.strftime('%Y-%m-%d %H%M%S', time.localtime(1795000800.0)) + " same_second"
+    with mock_.patch.object(bk, "_rename", taken_rename_):
+        try:
+            n6_, _ = bk.make(bkr_, src_, "same_second", "Test", 1795000800.0); err6_ = ""
+        except OSError as ex_:
+            n6_, err6_ = "", str(ex_)
+    check("backups.make: another call finishing the same name in the same second gets that name; this backup takes the next (n), and nothing is lost",
+          n6_ == base6_ + " (2)" and os.path.isfile(os.path.join(bkr_, base6_, "other.txt"))
+          and os.path.isfile(os.path.join(bkr_, n6_, "plugins.txt")) and not any(x.startswith(base6_) and x.endswith(".partial") for x in os.listdir(bkr_)))
     mr_ = json.load(open(os.path.join(bkr_, nr_, "backup.json"), encoding="utf-8"))
     check("backups.make: backup.json describes the copied files, even when one changed while copying",
           all(f["sha256"] == bk._sha(os.path.join(bkr_, nr_, f["name"])) and f["bytes"] == os.path.getsize(os.path.join(bkr_, nr_, f["name"]))
@@ -1040,6 +1059,10 @@ def pure_tests():
     check("lol.personal_hits: Users path, OneDrive, email, the whole-word username; not a longer word",
           hits_ == ["p1.txt line 2: \\Users\\ path", "p1.txt line 3: OneDrive", "p1.txt line 4: email address",
                     "p1.txt line 6: Windows username"] and lol.personal_hits(lol.pick(ld_, True), "jdoe") == [])
+    check("lol: a generic username or computer name (User, PC, Gaming, two letters) isn't looked for: it would refuse every upload",
+          lol.personal_kinds("[General]\nsName=User Gaming PC skyrim", "User", "PC") == []
+          and lol.personal_kinds("x by gaming here", "jdoe", "GAMING") == [] and lol.personal_kinds("ab cd", "ab", "") == []
+          and lol.personal_kinds("by DESKTOP-RI9X here", "jdoe", "DESKTOP-RI9X") == ["computer name"])
     check("lol: a version string like Mod@1.0 is no email address; real ones are",
           lol.personal_kinds("Mod@1.0 and v@2.3.4", "jdoe") == []
           and lol.personal_kinds("mail a.b+c@sub.example.co.uk", "jdoe") == ["email address"]
@@ -1631,11 +1654,15 @@ def modcompare_files_pure():
     check("modcompare: added, removed and changed (hash for same size, stored size in BSAs)",
           "textures/a/new.dds" in d_["added"] and "meshes/old/gone.nif" in d_["removed"]
           and "textures/a/hash.dds" in d_["changed"] and "textures/a/same.dds" not in d_["changed"]
-          and "meshes/b/inbsa.nif" in d_["changed"] and "meshes/b/shadow.nif" in d_["changed"])
+          and "meshes/b/inbsa.nif" in d_["changed"] and "meshes/b/shadow.nif" not in d_["changed"])
+    check("modcompare: a file that moved between a loose file and the mod's BSA is 'repacked', not changed (the BSA copy's contents aren't compared)",
+          d_["repacked"] == ["meshes/b/shadow.nif"])
     ok_ = mc.content_kinds(of_); nk_ = mc.content_kinds(nf_)
     check("modcompare: content kinds count BSA contents; new kinds found",
           {"mesh", "texture", "bsa"} <= ok_ and {"skse", "animation"} <= nk_ - ok_)
     w_(root_, "mcm/scripts/my_mcm.pex", make_pex("my_MCM", parent="SKI_ConfigBase"))
+    check("modcompare: only DLLs right in SKSE/Plugins count as SKSE plugins (SKSE doesn't load ones in subfolders)",
+          "skse" in mc.content_kinds(["skse/plugins/a.dll"]) and "skse" not in mc.content_kinds(["skse/plugins/sub/b.dll"]))
     check("modcompare: an MCM is found by MCM Helper config or a SkyUI menu script",
           "menu" in mc.content_kinds(["mcm/config/mymod/config.json"]) and "menu" not in mc.content_kinds(["textures/x.dds"])
           and "menu" in mc.content_kinds(["scripts/my_mcm.pex"], menu_scripts=True))
@@ -1695,9 +1722,28 @@ def modcompare_records_pure():
     check("records: a renamed plugin with the same content shows no changes",
           rs.plugins["renamed"] == ["Old.esp → Same2.esp"] and not rs.renumbered and not rs.own_removed
           and all(v == {"added": 0, "removed": 0, "changed": 0} for v in rs.by_type.values()))
-    lr_ = mc.RecordDiff({}, [], {}, {}, [], [], {}, {"REFR", "LAND"}, 0)
-    check("records: moved placed objects ask for DynDOLOD, terrain for xLODGen",
-          "REFR" in mc.record_reruns(lr_).get("dyndolod", []) and "LAND" in mc.record_reruns(lr_).get("xlodgen", []))
+    lr_ = mc.RecordDiff({}, [], {}, {}, [], [], {}, {"REFR", "LAND"}, 0, exterior_refs=True)
+    li_ = mc.RecordDiff({}, [], {}, {}, [], [], {}, {"REFR"}, 0)
+    check("records: moved placed objects outside ask for DynDOLOD, terrain for xLODGen; placed objects only in interiors don't",
+          "REFR" in mc.record_reruns(lr_).get("dyndolod", []) and "LAND" in mc.record_reruns(lr_).get("xlodgen", [])
+          and "dyndolod" not in mc.record_reruns(li_))
+    def g_(label, gtype, body):
+        lab_ = label if isinstance(label, bytes) else struct.pack("<I", label)
+        return b"GRUP" + struct.pack("<I4siHHHH", 24 + len(body), lab_, gtype, 0, 0, 0, 0) + body
+    def r_(sig, fid, data=b"\x00"):
+        sub_ = b"DATA" + struct.pack("<H", len(data)) + data
+        return sig + struct.pack("<IIIIHH", len(sub_), 0, fid, 0, 44, 0) + sub_
+    def gp_(path, top):
+        hdr_ = b"HEDR" + struct.pack("<HfII", 12, 1.71, 1, 0x800) + b"MAST" + struct.pack("<H", 9) + b"Base.esm\0" + b"DATA" + struct.pack("<H", 8) + b"\0" * 8
+        open(path, "wb").write(b"TES4" + struct.pack("<IIIIHH", len(hdr_), 0, 0, 0, 44, 0) + hdr_ + b"".join(top))
+    def inside_(fid, data): return g_(b"CELL", 0, g_(0, 2, g_(0, 3, r_(b"CELL", 0x01000A00) + g_(0x01000A00, 6, g_(0x01000A00, 9, r_(b"REFR", fid, data))))))
+    def outside_(fid, data): return g_(b"WRLD", 0, r_(b"WRLD", 0x01000B00) + g_(0x01000B00, 1, g_(0, 4, g_(0, 5, r_(b"CELL", 0x01000C00) + g_(0x01000C00, 6, g_(0x01000C00, 9, r_(b"REFR", fid, data)))))))
+    gp_(P_("In1.esp"), [inside_(0x01000801, b"a")]); gp_(P_("In2.esp"), [inside_(0x01000801, b"b")])
+    gp_(P_("Out1.esp"), [outside_(0x01000801, b"a")]); gp_(P_("Out2.esp"), [outside_(0x01000801, b"b")])
+    rin_ = mc.compare_records([src("In1.esp")], [src("In2.esp")]); rout_ = mc.compare_records([src("Out1.esp")], [src("Out2.esp")])
+    check("records: a placed object changed in an interior cell asks for no DynDOLOD rerun; the same change in a worldspace does",
+          "REFR" in rin_.changed_types and "dyndolod" not in mc.record_reruns(rin_)
+          and mc.record_reruns(rout_).get("dyndolod") == ["REFR"])
     fid_ = lambda master_index, obj: struct.pack("<I", master_index << 24 | obj)
     mp(P_("SA.esp"), ["Base.esm"], [("REFR", 0x01000801, [("NAME", fid_(1, 0x802))], 0), ("MISC", 0x01000802, [("EDID", z("Target")), ("DATA", b"tt")], 0)])
     mp(P_("SB.esp"), ["Base.esm"], [("REFR", 0x01000801, [("NAME", fid_(0, 0x800))], 0)])
@@ -1900,6 +1946,11 @@ def papyrus_pure():
           and mt_["build"]["imports"] == ['C:/Mods/A "quoted" one/Scripts/Source', "D:/Data/Source/Scripts"]
           and mt_["build"]["flags"] == "D:/Data/Source/Scripts/TESV_Papyrus_Flags.flg" and mt_["package"]["name"])
     check("linter: without a flags file the papyrus.toml has none", "flags" not in tl_.loads(pp.lint_manifest(["a"], [], None))["build"])
+    many_ = [f"C:\\Mods\\A long mod name\\Source\\Scripts\\Script_{i_:04d}.psc" for i_ in range(900)]
+    cmds_ = pp.lint_commands("pa.exe", many_, False)
+    check("linter: several hundred named scripts are split over several command lines, each short enough for Windows, none left out",
+          len(cmds_) > 1 and all(sum(len(a_) + 3 for a_ in c_) <= pp.MAX_COMMAND and c_[:2] == ["pa.exe", "lint"] for c_ in cmds_)
+          and [a_ for c_ in cmds_ for a_ in c_[2:]] == many_ and pp.lint_commands("pa.exe", ["a"], True) == [["pa.exe", "lint", "-W", "pedantic", "a"]])
     check("linter: the command line never asks for fixes; pedantic is a warning group",
           pp.lint_command("C:\\T\\pa.exe", ["C:\\M\\Source\\Scripts"], False) == ["C:\\T\\pa.exe", "lint", "C:\\M\\Source\\Scripts"]
           and pp.lint_command("pa.exe", ["a", "b"], True) == ["pa.exe", "lint", "-W", "pedantic", "a", "b"])
@@ -2182,6 +2233,8 @@ def activity_pure():
     check("result: first line of a string", summarize_result("line1\nline2") == "line1")
     check("result: list counted, long dict short", summarize_result([1, 2, 3]) == "3 items"
           and len(summarize_result({"a": "z" * 200, "b": 1, "c": 2, "d": 3})) <= 80)
+    check("result: an empty value (None) is shown as none, not as {…}",
+          summarize_result({"error": None, "mods": [1]}) == "error: none" and summarize_result({"x": None}) == "x: none")
     check("result: a dict of only lists and dicts still says something",
           summarize_result({"mods": [1, 2], "x": {}}) == "mods: 2 items, x: {…}")
     import errno as _errno
@@ -2708,6 +2761,8 @@ def fileerrors_pure():
     rep_ = json.loads(srv_.handle_payload(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                                       "params": {"name": "held", "arguments": {}}}).encode()))
     txt_ = rep_["result"]["content"][0]["text"]
+    eb_ = json.loads(srv_.handle_payload(b"[]"))
+    check("mcp: an empty batch gets an Invalid request error, as JSON-RPC asks", eb_.get("error", {}).get("code") == -32600 and eb_.get("id") is None)
     check("mcp: a file error no tool caught names the file, says another program holds it and what to do, "
           "and shows no folder path", rep_["result"]["isError"] and "Big.bsa" in txt_
           and "another program has it open" in txt_ and "Bob" not in txt_ and "PermissionError" not in txt_)
@@ -3304,6 +3359,11 @@ def client():
         check("create separator placed after mod", not e and org.ml.order[3]=="Testing Area_separator" and org.ml.mods["Testing Area_separator"].isSeparator())
         e,t = call("create_separator", {"name":"Testing Area"}); check("duplicate separator refused", e and "already exists" in t)
         e,t = call("create_separator", {"name":"bad/name"}); check("bad separator name refused", e and "Invalid name" in t)
+        res_ = [call("create_separator", {"name": n_}) for n_ in ("CON", "nul", "Com1", "LPT9.txt")]
+        from mo2_mcp import tools_change as TCN_
+        check("names Windows keeps for devices (CON, NUL, COM1, LPT9, also with an extension) are refused; a name that only starts like one is fine",
+              all(e_ and "Windows" in t_ for e_, t_ in res_) and TCN_._check_name("Console Tweaks") == "Console Tweaks"
+              and TCN_._check_name("COM10") == "COM10")
         e,t = call("rename_mod", {"name":"Testing Area","new_name":"Test Zone"}); r=json.loads(t)
         check("rename separator keeps suffix", not e and r["new"]=="Test Zone_separator" and org.ml.order[3]=="Test Zone_separator")
         e,t = call("rename_mod", {"name":"Unused","new_name":"SKSE"}); check("rename onto existing name refused", e and "already exists" in t)
@@ -6616,6 +6676,8 @@ def client():
         cw_("Cmp New", "meshes/lod/cmprock_lod_0.nif"); cw_("Cmp New", "textures/cmp/shared.dds", b"new")
         cmp_dll(cw_("Cmp New", "skse/plugins/CmpOld.dll"), exports=("SKSEPlugin_Query", "SKSEPlugin_Load"))
         cw_("Cmp Third", "textures/cmp/shared.dds", b"third")
+        cw_("Cmp Old", "meshes/lod/cmpwon_lod_0.nif", b"old"); cw_("Cmp Third", "meshes/lod/cmpwon_lod_0.nif", b"third")
+        cw_("Cmp Old", "meshes/lod/cmpgone_lod_0.nif", b"old")
         cw_("Cmp New", "textures/cmp/vanilla.dds", b"replacer")
         gv_ = os.path.join(tmp, "gamedata", "textures", "cmp"); os.makedirs(gv_, exist_ok=True)
         with open(os.path.join(gv_, "vanilla.dds"), "wb") as f: f.write(b"vanilla")
@@ -6645,6 +6707,10 @@ def client():
                   {"records renumbered", "script properties or states removed", "patches broken"} <= signs_
                   and r["dependents"][0]["plugin"] == "CmpPatch.esp" and r["dependents"][0]["missing_masters"] == ["cmpold.esp"]
                   and r["plugins"]["plugins"]["renamed"] == ["CmpOld.esp → CmpNew.esp"])
+            why_all_ = " ".join(w for v in r["reruns"].values() for w in v["why"])
+            check("compare_mods: a removed file the old mod's copy gave is a rerun reason; one a higher mod still gives (the old copy never won) is not",
+                  "file: meshes/lod/cmpgone_lod_0.nif" in why_all_ and "cmpwon_lod_0.nif" not in why_all_
+                  and "meshes/lod/cmpwon_lod_0.nif" in r["files"]["removed"])
             check("compare_mods: plugin files are no rerun reason themselves (their record types decide)",
                   not any("file: cmpnew.esp" in w or "file: cmpold.esp" in w for v in r["reruns"].values() for w in v["why"])
                   and "records: STAT" in r["reruns"]["dyndolod"]["why"])

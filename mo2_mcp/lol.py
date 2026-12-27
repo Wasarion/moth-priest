@@ -56,9 +56,19 @@ def _text(path: str) -> str:
         return raw.decode("cp1252", errors="replace")
 
 
+# Usernames and computer names too common to be personal: looking for them would refuse almost every upload.
+GENERIC_NAMES = {"admin", "administrator", "computer", "default", "desktop", "game", "gamer", "gaming", "guest", "home",
+                 "laptop", "owner", "pc", "player", "skyrim", "user", "windows"}
+
+
+def _personal_name(word: str) -> bool:
+    return len(word.strip()) >= 3 and word.strip().lower() not in GENERIC_NAMES
+
+
 def personal_kinds(line: str, username: str, computer: str = "") -> list[str]:
     """What in this line would publish something personal: a \\Users\\ path, OneDrive, an email address, the
-    Windows username or the computer's name (both as whole words)."""
+    Windows username or the computer's name (both as whole words; a generic one such as User or PC is not looked
+    for)."""
     low = line.lower()
     kinds = []
     if "\\users\\" in low or "/users/" in low:
@@ -68,7 +78,7 @@ def personal_kinds(line: str, username: str, computer: str = "") -> list[str]:
     if EMAIL.search(line):
         kinds.append("email address")
     for word, kind in ((username, "Windows username"), (computer, "computer name")):
-        if word and re.search(rf"(?<!\w){re.escape(word)}(?!\w)", line, re.IGNORECASE):
+        if word and _personal_name(word) and re.search(rf"(?<!\w){re.escape(word.strip())}(?!\w)", line, re.IGNORECASE):
             kinds.append(kind)
     return kinds
 

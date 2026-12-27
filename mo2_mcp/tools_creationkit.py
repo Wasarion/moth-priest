@@ -421,7 +421,7 @@ class CreationKitTools(ToolsBase):
             raise ToolError(f"{papyrus.FLAGS} was not found in any script source folder: the base game's script sources "
                             "are missing, so every vanilla script would look as if it needed decompiling. Unpack the "
                             "Creation Kit's Data\\Scripts.zip first, or give with_needed=false. Nothing was written.")
-        index = vfs.build(inp)
+        index = vfs.build(inp, only=("scripts\\",))  # only the compiled scripts are looked up: much quicker
         have = papyrus.script_sources(imports)
         replace = bool(args.get("replace"))
         mod_of = {os.path.normcase(os.path.normpath(f)): n for n, f in inp.mods}
@@ -641,7 +641,7 @@ class CreationKitTools(ToolsBase):
             return result | {"errors": 0, "warnings": 0, "findings": [],
                              "note": "Every source in this mod is a decompiled file; give include_decompiled=true to check them."}
         try:
-            cmd = papyrus.lint_command(analyzer, sources if wanted else own, bool(args.get("pedantic")))
+            cmds = papyrus.lint_commands(analyzer, sources if wanted else own, bool(args.get("pedantic")))
         except ValueError as e:
             raise ToolError(str(e)) from None
         with tempfile.TemporaryDirectory(prefix="mo2mcp_lint_", ignore_cleanup_errors=True) as tmp:
@@ -651,13 +651,18 @@ class CreationKitTools(ToolsBase):
             except OSError as e:
                 raise ToolError(f"The linter's temporary papyrus.toml could not be written: "
                                 f"{e.strerror or type(e).__name__}.") from None
-            try:
-                _, text = self.run_process(cmd, tmp, LINT_TIMEOUT)
-            except subprocess.TimeoutExpired:
-                raise ToolError(f"Papyrus Analyzer did not finish in {LINT_TIMEOUT} s.") from None
-            except OSError as e:
-                raise ToolError(f"Papyrus Analyzer could not be run: {e.strerror or type(e).__name__}.") from None
-        found, notes, checked = papyrus.read_lint_output(text)
+            found, notes, checked = [], [], 0  # several runs when the named scripts don't fit on one command line
+            for cmd in cmds:
+                try:
+                    _, text = self.run_process(cmd, tmp, LINT_TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    raise ToolError(f"Papyrus Analyzer did not finish in {LINT_TIMEOUT} s.") from None
+                except OSError as e:
+                    raise ToolError(f"Papyrus Analyzer could not be run: {e.strerror or type(e).__name__}.") from None
+                part_found, part_notes, part_checked = papyrus.read_lint_output(text)
+                found += part_found
+                notes += part_notes
+                checked = None if checked is None or part_checked is None else checked + part_checked
 
         def stem_of(path: str) -> str:
             return path.replace("/", "\\").rsplit("\\", 1)[-1].lower()

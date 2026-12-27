@@ -183,6 +183,8 @@ class McpServer:
         except (UnicodeDecodeError, json.JSONDecodeError) as e:
             return _dump(_error(None, PARSE_ERROR, f"Parse error: {e}"))
         if isinstance(message, list):
+            if not message:  # JSON-RPC: an empty batch is an invalid request, answered with one error
+                return _dump(_error(None, INVALID_REQUEST, "Invalid request: empty batch"))
             replies = [r for r in (self.handle(m) for m in message) if r is not None]
             return _dump(replies) if replies else None
         reply = self.handle(message)
