@@ -95,7 +95,8 @@ def _at_least_one(box: QWidget | None) -> bool:
         texts = {AT_LEAST_ONE_LABEL, QCoreApplication.translate("FomodInstallerDialog", AT_LEAST_ONE_LABEL)}
         if isinstance(label, QLabel) and label.text().strip() in texts:
             return True
-    nxt = box.window().findChild(QPushButton, "nextBtn")
+    window = box.window()  # PyQt6 6.12 types this as optional
+    nxt = window.findChild(QPushButton, "nextBtn") if window is not None else None
     title = box.title().strip() if isinstance(box, QGroupBox) else ""
     return bool(nxt is not None and not nxt.isEnabled() and title and title in _needs_selection(nxt.toolTip()))
 
