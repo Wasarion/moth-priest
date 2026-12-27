@@ -332,8 +332,21 @@ class FilesTools(ToolsBase):
             others_ = [x.owner for x in sources if x not in mine and x not in game]
             return bool(sources) and sources[0] in mine, others_, bool(game)
 
-        conflicts, seen_in_game, game_files = [], list(diff_files["removed"]), 0
-        for rel in diff_files["added"] + diff_files["changed"]:
+        # A removed file matters to the game only where the old mod's copy won: a higher mod still giving the file
+        # after the swap means nothing changes in game for it.
+        old_place = priority.get(st["old"], -1)
+
+        def old_won(rel: str) -> bool:
+            sources = index.files.get(vfs.norm(rel), [])
+            top = sources[0] if sources else None
+            if top is None:
+                return True  # nothing gives the file any more
+            if old_files[rel].bsa:
+                return top.kind == "bsa"  # any loose copy beat the old mod's archive
+            return not (top.kind == "overwrite" or (top.kind == "mod" and priority.get(top.owner, -1) > old_place))
+        conflicts, game_files = [], 0
+        seen_in_game = [rel for rel in diff_files["removed"] if old_won(rel)]
+        for rel in diff_files["added"] + diff_files["changed"] + diff_files["repacked"]:
             wins, also, in_game = new_wins(rel)
             game_files += in_game
             if wins:
@@ -350,7 +363,8 @@ class FilesTools(ToolsBase):
         address_files = {k.rsplit("\\", 1)[-1] for k in index.files if k.startswith("skse\\plugins\\") and k.endswith(".bin")}
         dlls = {"old": old_files, "new": new_files}
         dll_names = {side: {r.rsplit("/", 1)[-1]: e for r, e in files.items() if r.startswith("skse/plugins/")
-                            and r.endswith(".dll") and e.path} for side, files in dlls.items()}
+                            and r.count("/") == 2 and r.endswith(".dll") and e.path}  # SKSE loads only these
+                     for side, files in dlls.items()}
         real = {side: {os.path.basename(e.path).lower(): os.path.basename(e.path) for e in d.values()}
                 for side, d in dll_names.items()}
         skse_new = []

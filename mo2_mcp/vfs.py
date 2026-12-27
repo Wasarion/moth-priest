@@ -77,8 +77,16 @@ def game_archives(game_ini: str | None) -> list[str]:
     return out
 
 
-def _walk(root: str):
-    """Yield (relative lower path, size, mtime) of files under root, skipping .mohidden and root meta.ini.
+def _wanted(rel: str, only: tuple[str, ...] | None, folder: bool = False) -> bool:
+    """Is this path (or, for a folder, something in it) under one of the folders in only? None: everything."""
+    if only is None:
+        return True
+    return any(rel.startswith(p) or (folder and p.startswith(rel)) for p in only)
+
+
+def _walk(root: str, only: tuple[str, ...] | None = None):
+    """Yield (relative lower path, size, mtime) of files under root, skipping .mohidden and root meta.ini; with only,
+    just the files in those folders (lower case, ending in a backslash) and nothing else is read.
 
     os.scandir gives size and time without an extra stat call per file on Windows, which matters for
     a few hundred thousand files."""
@@ -97,9 +105,10 @@ def _walk(root: str):
                 rel = rel_dir + low
                 try:
                     if entry.is_dir(follow_symlinks=False):
-                        stack.append((rel + "\\", entry.path))
+                        if _wanted(rel + "\\", only, folder=True):
+                            stack.append((rel + "\\", entry.path))
                         continue
-                    if not rel_dir and low == "meta.ini":
+                    if (not rel_dir and low == "meta.ini") or not _wanted(rel, only):
                         continue
                     st = entry.stat()
                     yield rel, st.st_size, st.st_mtime
@@ -121,7 +130,9 @@ def _archive_files(inp: VfsInput) -> dict[str, str]:
     return found
 
 
-def build(inp: VfsInput) -> Vfs:
+def build(inp: VfsInput, only: tuple[str, ...] | None = None) -> Vfs:
+    """The virtual Data folder's index. only: just the files in these folders (lower case, ending in a backslash,
+    e.g. ("scripts\\",)), much quicker when a tool needs one folder; archives are still all listed."""
     out = Vfs()
     files = out.files
     phys = _archive_files(inp)
@@ -138,7 +149,8 @@ def build(inp: VfsInput) -> Vfs:
         except OSError:
             when = 0.0
         for e in entries:
-            files.setdefault(e.path, []).append(Source("bsa", owner, path, e.size, when))
+            if _wanted(e.path, only):
+                files.setdefault(e.path, []).append(Source("bsa", owner, path, e.size, when))
 
     game = game_archives(inp.game_ini)
     for name in game:
@@ -152,16 +164,16 @@ def build(inp: VfsInput) -> Vfs:
         for n in mine:
             used.add(n)
             add_archive(phys[n], plugin)
-    for rel, size, when in _walk(inp.data_dir):
+    for rel, size, when in _walk(inp.data_dir, only):
         if not rel.endswith(".bsa"):
             files.setdefault(rel, []).append(Source("data", "data", None, size, when))
     for name, folder in inp.mods:
-        for rel, size, when in _walk(folder):
+        for rel, size, when in _walk(folder, only):
             if "\\" not in rel and rel.endswith(".bsa"):
                 continue
             files.setdefault(rel, []).append(Source("mod", name, None, size, when))
     if os.path.isdir(inp.overwrite):
-        for rel, size, when in _walk(inp.overwrite):
+        for rel, size, when in _walk(inp.overwrite, only):
             files.setdefault(rel, []).append(Source("overwrite", "Overwrite", None, size, when))
     for sources in files.values():
         sources.reverse()

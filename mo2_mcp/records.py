@@ -134,6 +134,32 @@ class Scanner:
         start = _header(data, src)
         return data, start, [self._owner(m) for m in src.masters]
 
+    def in_worlds(self, i: int, sig: bytes) -> set[int]:
+        """Keys of source i's records of this type that sit in a worldspace (in a world's children group), not in
+        an interior cell. Only WRLD's top group is entered."""
+        data, start, owners = self.load(i)
+        last = len(owners) - 1
+        out: set[int] = set()
+        ends: list[tuple[int, int]] = []  # (end, group type) of the groups we are in
+        pos, end = start, len(data)
+        while pos + 24 <= end:
+            while ends and pos >= ends[-1][0]:
+                ends.pop()
+            (size,) = struct.unpack_from("<I", data, pos + 4)
+            if data[pos:pos + 4] == b"GRUP":
+                (gtype,) = struct.unpack_from("<i", data, pos + 12)
+                if gtype == 0 and data[pos + 8:pos + 12] != b"WRLD":
+                    pos += max(size, 24)  # another top group: nothing in a worldspace there (a damaged size of 0 still moves on)
+                    continue
+                ends.append((pos + size, gtype))
+                pos += 24
+                continue
+            if data[pos:pos + 4] == sig and any(t == 1 for _, t in ends):
+                (form_id,) = struct.unpack_from("<I", data, pos + 12)
+                out.add(owners[min(form_id >> 24, last)] << 24 | (form_id & 0xFFFFFF))
+            pos += 24 + size
+        return out
+
     def keys(self, i: int, wanted: set[int] | None = None, skip: set[bytes] | None = None,
              only: set[bytes] | None = None) -> dict[int, int]:
         """key -> record offset for the records in source i (only those in wanted, if given; record types

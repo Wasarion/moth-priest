@@ -86,6 +86,12 @@ def listing(root: str) -> list[dict[str, Any]]:
     return out
 
 
+# backups.py's own file calls, so tests can stand in for them here without touching the rest of the process
+_exists = os.path.exists
+_copy = shutil.copy2
+_rename = os.rename
+
+
 def make(root: str, files: list[str], tool: str, profile: str, now: float) -> tuple[str, bool]:
     """Back up `files` into a new folder under `root`. Returns (folder name, created): when every file is
     byte-identical to the newest backup, no folder is made and that backup's name is returned."""
@@ -100,7 +106,7 @@ def make(root: str, files: list[str], tool: str, profile: str, now: float) -> tu
     base = f"{time.strftime('%Y-%m-%d %H%M%S', time.localtime(now))} {tool}"
     name, k = base, 1
     while True:
-        if not os.path.exists(os.path.join(root, name)) and not os.path.exists(os.path.join(root, name + PARTIAL)):
+        if not _exists(os.path.join(root, name)) and not _exists(os.path.join(root, name + PARTIAL)):
             try:
                 os.makedirs(os.path.join(root, name + PARTIAL))
                 break
@@ -111,13 +117,22 @@ def make(root: str, files: list[str], tool: str, profile: str, now: float) -> tu
     tmp = os.path.join(root, name + PARTIAL)
     try:
         for p in files:
-            shutil.copy2(p, os.path.join(tmp, os.path.basename(p)))
+            _copy(p, os.path.join(tmp, os.path.basename(p)))
         # Sizes and hashes of the copies themselves: MO2 may save a list file while it is being copied.
         copies = [os.path.join(tmp, os.path.basename(p)) for p in files]
         entries = [{"name": os.path.basename(c), "bytes": os.path.getsize(c), "sha256": _sha(c)} for c in copies]
         with open(os.path.join(tmp, META), "w", encoding="utf-8") as f:
             json.dump({"time": now, "tool": tool, "profile": profile, "files": entries}, f, indent=1)
-        os.rename(tmp, os.path.join(root, name))
+        while True:
+            try:
+                _rename(tmp, os.path.join(root, name))
+                break
+            except OSError:
+                if not os.path.exists(os.path.join(root, name)):
+                    raise
+                # another call finished this name in the same second after we looked: take the next (n)
+                k += 1
+                name = f"{base} ({k})"
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)  # only the unfinished .partial folder this call made
         raise

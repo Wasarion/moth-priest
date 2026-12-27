@@ -190,12 +190,27 @@ def lint_manifest(sources: list[str], imports: list[str], flags: str | None) -> 
     return "\n".join(lines) + "\n"
 
 
-def lint_command(analyzer: str, paths: list[str], pedantic: bool = False) -> list[str]:
-    """Papyrus Analyzer's command line to check scripts or folders. Never --fix: the tool only reads."""
-    args = [analyzer, "lint"] + (["-W", "pedantic"] if pedantic else []) + paths
-    if sum(len(a) + 3 for a in args) > MAX_COMMAND:
-        raise ValueError(f"Too many scripts for one command line ({len(paths)}).")
-    return args
+def lint_commands(analyzer: str, paths: list[str], pedantic: bool = False) -> list[list[str]]:
+    """Papyrus Analyzer's command lines to check these scripts or folders (never --fix: the tool only reads), as few
+    as Windows' limit on one command line allows
+    (several hundred named scripts need more than one). ValueError for a single path too long for any."""
+    head = [analyzer, "lint"] + (["-W", "pedantic"] if pedantic else [])
+    base = sum(len(a) + 3 for a in head)
+    out: list[list[str]] = []
+    part: list[str] = []
+    used = base
+    for p in paths:
+        cost = len(p) + 3
+        if base + cost > MAX_COMMAND:
+            raise ValueError(f"A script path is too long for a command line: {p[-80:]}")
+        if part and used + cost > MAX_COMMAND:
+            out.append(head + part)
+            part, used = [], base
+        part.append(p)
+        used += cost
+    if part or not out:
+        out.append(head + part)
+    return out
 
 
 def read_lint_output(text: str) -> tuple[list[Finding], list[str], int | None]:

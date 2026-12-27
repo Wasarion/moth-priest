@@ -74,7 +74,7 @@ def _digest(path: str) -> str:
 
 
 def _differs(a: Entry, b: Entry) -> bool:
-    if a.size != b.size or bool(a.bsa) != bool(b.bsa):
+    if a.size != b.size:
         return True
     if a.bsa or a.rel.endswith(ARCHIVES):  # inside an archive: the stored size is all we compare; archives: by contents
         return False
@@ -85,11 +85,16 @@ def _differs(a: Entry, b: Entry) -> bool:
 
 
 def compare_files(old: dict[str, Entry], new: dict[str, Entry]) -> dict[str, list[str]]:
-    """Paths added, removed and changed (loose files: size, then content; inside BSAs: stored size)."""
+    """Paths added, removed and changed (loose files: size, then content; inside BSAs: stored size), and repacked:
+    a loose file on one side, inside the mod's BSA on the other. Their contents aren't compared (a BSA keeps them
+    packed), so they are listed apart instead of all showing as changed when an author packs a mod into a BSA."""
+    both = set(old) & set(new)
+    repacked = sorted(p for p in both if bool(old[p].bsa) != bool(new[p].bsa))
     return {
         "added": sorted(set(new) - set(old)),
         "removed": sorted(set(old) - set(new)),
-        "changed": sorted(p for p in set(old) & set(new) if _differs(old[p], new[p])),
+        "changed": sorted(p for p in both - set(repacked) if _differs(old[p], new[p])),
+        "repacked": repacked,
     }
 
 
@@ -115,7 +120,9 @@ def _kind(rel: str) -> str | None:
     if ext == ".hkx":
         return "animation"
     if top == "skse" and rest.startswith("plugins/"):
-        return "skse" if ext == ".dll" else "inifile" if ext == ".ini" else None
+        if ext == ".dll":  # SKSE loads only the DLLs right in Plugins, not ones in subfolders
+            return "skse" if rest.count("/") == 1 else None
+        return "inifile" if ext == ".ini" else None
     if top == "strings" or rel.startswith("interface/translations/"):
         return "string"
     if ext == ".pex" or top == "scripts":
@@ -156,7 +163,8 @@ def _first(rel: str, marker: str, depth: int) -> str | None:
 def animation_changes(diff: dict[str, list[str]]) -> dict[str, list[str]]:
     """Animation-related paths among the changes: behaviour files, animations, OAR/DAR folders, Nemesis/Pandora
     patch folders."""
-    paths = sorted(set(diff.get("added", [])) | set(diff.get("removed", [])) | set(diff.get("changed", [])))
+    paths = sorted(set(diff.get("added", [])) | set(diff.get("removed", [])) | set(diff.get("changed", []))
+                   | set(diff.get("repacked", [])))
     behaviors, anims, oar, engine = [], [], set(), set()
     for rel in paths:
         for marker, depth in (("/openanimationreplacer/", 1), ("/dynamicanimationreplacer/_customconditions/", 1)):
@@ -191,7 +199,7 @@ def file_reruns(paths: Iterable[str]) -> dict[str, list[str]]:
 
 FLAG_ESM, FLAG_ESL = 0x1, 0x200
 GRASS_TYPES = {"GRAS", "LTEX", "LAND"}
-PLACED_LOD = {"REFR"}  # placed objects (interior ones included: the record type doesn't say where)
+PLACED_LOD = {"REFR"}  # placed objects: they count only when one in a worldspace changed (RecordDiff.exterior_refs)
 SELF = "<this mod>"  # stands for either side's own plugins when fields are compared (a renamed plugin)
 
 
@@ -212,6 +220,7 @@ class RecordDiff:
     new_names: set[str] = field(default_factory=set)
     bad_keys: dict[int, str] = field(default_factory=dict)  # old own records removed or renumbered -> EditorID
     new_changed: dict[int, tuple[str, str]] = field(default_factory=dict)  # new side's added/changed: key -> (type, EditorID)
+    exterior_refs: bool = False  # a placed object in a worldspace was added, removed or changed (object LOD)
 
 
 def _header_info(path: str) -> tuple[int, float]:
@@ -271,8 +280,15 @@ def compare_records(old: list[records.Source], new: list[records.Source]) -> Rec
     quests: dict[str, list[str]] = {"added": [], "removed": [], "changed": []}
 
     new_changed: dict[int, tuple[str, str]] = {}
+    outside: set[int] = set()  # placed objects that sit in a worldspace, on either side
+    for i in range(len(scan.sources)):
+        outside |= scan.in_worlds(i, b"REFR")
+    exterior = False
 
     def note(kind: str, ver: records.Version, key: int) -> None:
+        nonlocal exterior
+        if ver.sig in PLACED_LOD and key in outside:
+            exterior = True
         by_type.setdefault(ver.sig, {"added": 0, "removed": 0, "changed": 0})[kind] += 1
         if kind != "removed":
             new_changed[key] = (ver.sig, ver.edid)
@@ -326,7 +342,7 @@ def compare_records(old: list[records.Source], new: list[records.Source]) -> Rec
                         "form_version": [ov, nv] if ov != nv else ov})
     changed_types = {t for t, c in by_type.items() if any(c.values())}
     return RecordDiff(plugins, headers, by_type, examples, own_removed, renumbered, quests, changed_types, by_edid,
-                      scan, old_names, new_names, bad_keys, new_changed)
+                      scan, old_names, new_names, bad_keys, new_changed, exterior)
 
 
 def dependents(diff: RecordDiff, others: list[records.Source]) -> list[dict[str, Any]]:
@@ -354,7 +370,7 @@ def record_reruns(diff: RecordDiff) -> dict[str, list[str]]:
     """Step tools whose output depends on the record types that changed."""
     out: dict[str, list[str]] = {}
     xlodgen = sorted(diff.changed_types & (outputs.LOD_GROUPS | {"LAND"}))  # terrain LOD
-    dyndolod = sorted(diff.changed_types & (outputs.LOD_GROUPS | PLACED_LOD))  # object LOD: also moved objects
+    dyndolod = sorted(diff.changed_types & (outputs.LOD_GROUPS | (PLACED_LOD if diff.exterior_refs else set())))
     if xlodgen:
         out["xlodgen"] = xlodgen
     if dyndolod:

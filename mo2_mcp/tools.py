@@ -154,8 +154,9 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  {"deep": b, "mod": s, "include_disabled": b, "full": b}, self.check_archives, main_thread=False,
                  timeout=900),
             Tool("compare_mods", "Compare two installed mods before swapping one for the other (an update installed under "
-                 "another name, or a mod that replaces another): content kinds (new ones first), files (also inside BSAs) and "
-                 "which other mods they win or lose against, plugins and records (overrides by FormID, own records by "
+                 "another name, or a mod that replaces another): content kinds (new ones first), files (also inside BSAs; "
+                 "'repacked': moved between loose and the mod's BSA, contents not compared, so they still count as rerun "
+                 "reasons) and which other mods they win or lose against, plugins and records (overrides by FormID, own records by "
                  "EditorID; renamed plugins, renumbered records, masters, ESL flag), plugins that depend on the old mod, SKSE "
                  "DLLs and whether they fit this game version, scripts, animations, warning signs that the swap needs a new "
                  "game (and whether the newest save uses the old mod's scripts), and which Step tools to rerun (PGPatcher, "
@@ -349,7 +350,8 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  "the user first, naming the list, private or public, and the files. backup=<name or start> (default: a fresh "
                  "backup now); update=<slug of one of the user's lists> replaces it (needs the user's Load Order Library token, set in MO2's Moth Priest panel); private "
                  "(default true); expires 3h/24h/3d/1w/perm (default perm with a token, 24h anonymous; an anonymous list can't be deleted, so it can't be perm); "
-                 "include_ini (default true). Refused when a file holds a personal path, email or the Windows username.",
+                 "include_ini (default true). Refused when a file holds a personal path, email, the Windows username or the computer name (a generic one such as "
+                 "User or PC isn't looked for).",
                  {"backup": s, "name": s, "description": s, "update": s, "private": b,
                   "expires": {"type": "string", "enum": list(lol.EXPIRES)}, "include_ini": b},
                  self.share_load_order, open_world=True, sends=True, main_thread=False, timeout=180 + 400),

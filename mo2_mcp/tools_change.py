@@ -22,10 +22,17 @@ from .tools_base import MAX_WAIT, PLUGIN_NAME, REFRESH_WAIT, ToolsBase, _flag, _
 BAD_NAME = re.compile(r'[\\/:*?"<>|]')
 
 
+# Names Windows keeps for devices: a folder can't be called this, with or without an extension.
+RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+
+
 def _check_name(name: str) -> str:
     name = (name or "").strip()
     if not name or BAD_NAME.search(name) or name.endswith((".", " ")) or len(name) > 200:
         raise ToolError('Invalid name. Avoid \\ / : * ? " < > | and a trailing dot or space.')
+    if name.split(".")[0].strip().lower() in RESERVED:
+        raise ToolError(f"Invalid name: Windows keeps '{name.split('.')[0].strip()}' for a device (like CON, NUL, COM1 "
+                        "or LPT1), so no folder can have it. Choose another name.")
     return name
 
 

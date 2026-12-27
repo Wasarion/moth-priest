@@ -74,8 +74,9 @@ def summarize_result(value: Any) -> str:
     if isinstance(value, dict):
         shown = {k: v for k, v in value.items() if k != "_backup"}
         pairs = [f"{k}: {_cut(str(v), 30)}" for k, v in shown.items() if isinstance(v, (str, int, float, bool))][:3]
-        if not pairs:  # only lists and dicts: say what they are
-            pairs = [f"{k}: {len(v)} items" if isinstance(v, list) else f"{k}: {{…}}" for k, v in shown.items()][:3]
+        if not pairs:  # only lists, dicts and empty values: say what they are
+            pairs = [f"{k}: {len(v)} items" if isinstance(v, list) else f"{k}: none" if v is None else f"{k}: {{…}}"
+                     for k, v in shown.items()][:3]
         return _cut(", ".join(pairs), LINE)
     return _cut(str(value), LINE)
 
