@@ -98,6 +98,7 @@ class Tool:
     destructive: bool = False
     backs_up: bool = False        # back up the profile's lists and INIs first (see backups.py)
     on_fomod: bool = False        # may run while MO2's FOMOD window is open (it drives that window)
+    while_open: bool = False      # may run while the game or a tool is open: it only adds files of its own
     open_world: bool = False      # reaches outside this PC (a website): never marked read-only; uploads ask the user first
     sends: bool = False           # uploads the user's files to a website (refused in read-only mode, like a change)
     # The question to put to the user in MO2 before this call runs, or None when none is needed. Called on MO2's

@@ -43,7 +43,7 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
         b = {"type": "boolean"}
         names = {"type": "array", "items": {"type": "string"}}
         return [
-            Tool("get_status", "Overview: MO2/game versions, paths, active profile, mod and plugin counts, files in Overwrite, running tools. "
+            Tool("get_status", "Overview: MO2/game versions, paths, active profile, mod and plugin counts, files in Overwrite, running tools, and open_programs: the game, xEdit, the CK and the like that are open now (changes wait for them). "
                  "untested: set when the game or MO2 version is one this plugin has never run on.",
                  {}, self.get_status),
             Tool("list_mods", "Left pane in priority order. Optional filters: substring, enabled only, or only mods under one separator.",
@@ -222,7 +222,7 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  "anonymize=false.",
                  {"mod": s, "scripts": names, "all": b, "optimize": b, "allow_downloaded": b, "anonymize": b,
                   "timeout_seconds": {"type": "integer"}},
-                 self.compile_papyrus, ["mod"], writes=True, main_thread=False, timeout=MAX_WAIT + 200,
+                 self.compile_papyrus, ["mod"], writes=True, while_open=True, main_thread=False, timeout=MAX_WAIT + 200,
                  ask=self.ask_compile_papyrus),
             Tool("decompile_papyrus", "Make script sources (.psc) for scripts that only exist compiled (.pex), with Papyrus "
                  "Analyzer's decompiler (a program the user installs; MO2 setting papyrus_analyzer, or a 'Papyrus Analyzer' "
@@ -234,7 +234,7 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  "rewrites decompiled sources in the target mod, never a hand-written one. dry_run=true lists what would be "
                  "decompiled (it works without Papyrus Analyzer).",
                  {"scripts": names, "into": s, "with_needed": b, "replace": b, "dry_run": b},
-                 self.decompile_papyrus, ["scripts", "into"], writes=True, main_thread=False, timeout=DECOMPILE_TIMEOUT + 120),
+                 self.decompile_papyrus, ["scripts", "into"], writes=True, while_open=True, main_thread=False, timeout=DECOMPILE_TIMEOUT + 120),
             Tool("lint_papyrus", "Check one mod's script sources (.psc) for likely mistakes with Papyrus Analyzer's linter "
                  "(a program the user installs, as for decompile_papyrus): a variable never read, GoToState with a state "
                  "that doesn't exist, an event or callback name one typo away from a real one, RegisterForUpdate that can "
@@ -274,7 +274,7 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  "or 'mod' (needed when the plugin is in the game's Data folder). An existing file is only replaced "
                  "with replace=true and is kept as .seq.bak. Refused when no quest has dialogue (no file needed) unless "
                  "force=true. dry_run=true shows what would be written.",
-                 {"plugin": s, "mod": s, "replace": b, "force": b, "dry_run": b}, self.make_seq, ["plugin"], writes=True,
+                 {"plugin": s, "mod": s, "replace": b, "force": b, "dry_run": b}, self.make_seq, ["plugin"], writes=True, while_open=True,
                  main_thread=False, timeout=REFRESH_WAIT + 200),
             Tool("missing_assets", "Meshes and textures that plugin records ask for and that nothing in the virtual Data "
                  "folder provides (loose files and BSAs both count). Only the winning version of each record is checked; "
@@ -338,7 +338,7 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  "version, Nexus id, order), every plugin (on/off, flags, load order, file size and time) and the winner "
                  "of every file in the virtual Data folder. Writes only its own file, <profile>\\mo2mcp_snapshots\\<date> "
                  "<name>.json.gz (about 3 MB); old snapshots are kept until you delete them.",
-                 {"name": s, "note": s}, self.snapshot, required=["name"], writes=True, main_thread=False, timeout=600),
+                 {"name": s, "note": s}, self.snapshot, required=["name"], writes=True, while_open=True, main_thread=False, timeout=600),
             Tool("diff_since", "What changed since a snapshot: mods and plugins added, removed, switched on or off, updated, "
                  "moved (relative order) or re-flagged, plugins changed on disk, files whose winning mod changed or whose "
                  "content changed (grouped by mod), and generated outputs now out of date. Without a name: list the "
@@ -452,7 +452,7 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  "next page, or with the install's result after install.",
                  {"install_id": {"type": "integer"}, "select": {"type": "array", "items": s},
                   "unselect": {"type": "array", "items": s}, "action": {"type": "string", "enum": ["next", "back", "install", "cancel"]}},
-                 self.fomod_step, ["install_id"], writes=True, on_fomod=True, main_thread=False, timeout=120),
+                 self.fomod_step, ["install_id"], writes=True, while_open=True, on_fomod=True, main_thread=False, timeout=120),
             Tool("wait_for_install", f"Wait (max {INSTALL_WAIT_MAX} s) for an install started with install_mod: its result, or its FOMOD page / open window.",
                  {"install_id": {"type": "integer"}, "timeout_seconds": {"type": "integer"}},
                  self.wait_for_install, ["install_id"], main_thread=False, timeout=MAX_WAIT + 60),
@@ -461,7 +461,7 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  "chat. Get mod_id and file_id with nexus_files. Waits up to wait_seconds (default 300) and returns the "
                  "archive name for install_mod.",
                  {"mod_id": {"type": "integer"}, "file_id": {"type": "integer"}, "wait_seconds": {"type": "integer"}},
-                 self.download_mod, ["mod_id", "file_id"], writes=True, main_thread=False, timeout=MAX_WAIT + 70 + 320),
+                 self.download_mod, ["mod_id", "file_id"], writes=True, while_open=True, main_thread=False, timeout=MAX_WAIT + 70 + 320),
             Tool("wait_for_download", f"Wait (max {MAX_WAIT} s per call) for a download started with download_mod to finish.",
                  {"download_id": {"type": "integer"}, "timeout_seconds": {"type": "integer"}},
                  self.wait_for_download, ["download_id"], main_thread=False, timeout=MAX_WAIT + 70),

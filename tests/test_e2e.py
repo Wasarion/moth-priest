@@ -2705,6 +2705,30 @@ def invoker_live():
           and "check" in str(err2_).lower() and still_ and finished_ and ran_ == ["slow"])
 
 
+def open_programs_pure():
+    """Which running programs hold back changes (openprograms.py)."""
+    from mo2_mcp import openprograms as OP
+    now = {"t": 100.0}; running = {"names": []}
+    op = OP.OpenPrograms(lambda: running["names"], clock=lambda: now["t"])
+    running["names"] = ["explorer.exe", "SkyrimSE.exe", "chrome.exe", "SSEEdit64.exe", "CreationKit.exe", "DynDOLODx64.exe"]
+    check("open programs: the game, xEdit, the CK and DynDOLOD are seen whoever started them; other programs are not",
+          op.found() == ["CreationKit.exe", "DynDOLODx64.exe", "SkyrimSE.exe", "SSEEdit64.exe"])
+    running["names"] = ["skse64_loader.exe"]; op.started("H:/Game/skse64_loader.exe")
+    running["names"] = ["SkyrimSE.exe"]; now["t"] += 60
+    check("open programs: the SKSE loader has quit, the game it started is still seen", op.found() == ["SkyrimSE.exe"])
+    running["names"] = []; op.started("H:\\Tools\\BodySlide\\OutfitStudio.exe")
+    check("open programs: a program MO2 is starting does not count before it runs", op.found() == [])
+    running["names"] = ["OutfitStudio.exe"]
+    check("open programs: a program from MO2 that isn't on the list counts while it runs", op.found() == ["OutfitStudio.exe"])
+    running["names"] = []; now["t"] += OP.GRACE + 1; op.found(); running["names"] = ["OutfitStudio.exe"]
+    check("open programs: once it is gone it is forgotten (a later one started elsewhere doesn't count)", op.found() == [])
+    op.started("C:/Windows/explorer.exe"); running["names"] = ["explorer.exe"]
+    check("open programs: programs Windows always runs never count, even when MO2 started one", op.found() == [])
+    running["names"] = None
+    check("open programs: a failed process list blocks nothing", op.found() == [])
+    check("open programs: with no way to list processes (not Windows) nothing is found", OP.OpenPrograms(None).found() == [])
+
+
 def fileerrors_pure():
     """Plain words for a file another program holds or changes during a read, without the file's full path."""
     from mo2_mcp import fileerrors as FE, vfs as V, bsa as B
@@ -3069,6 +3093,7 @@ def client():
         invoker_live()
         cshaders_pure()
         fileerrors_pure()
+        open_programs_pure()
         dumps_pure()
         menus_pure()
         hotkeys_pure()
@@ -3857,6 +3882,31 @@ def client():
         before=org.refreshed
         e,t = call("wait_for_run", {"run_id":run["run_id"],"timeout_seconds":5}); r2=json.loads(t)
         check("wait finished + refresh", r2["status"]=="finished" and r2["exit_code"]==0 and org.refreshed==before+1)
+        # -- a program the user started (no run id) holds back changes too --
+        open_ = {"names": []}; plug._open_programs.processes = lambda: open_["names"]
+        open_["names"] = ["SkyrimSE.exe"]; unused_ = "Unused" in org.ml.active
+        e,t = call("set_mods_enabled", {"names":["Unused"],"enabled":not unused_})
+        check("a game the user started blocks a change, naming it, without asking to wait_for_run",
+              e and "SkyrimSE.exe" in t and "Nothing was changed" in t and "wait_for_run" not in t and ("Unused" in org.ml.active) == unused_)
+        e,t = call("get_status"); check("get_status names the open program", not e and json.loads(t)["open_programs"] == ["SkyrimSE.exe"])
+        e,t = call("snapshot", {"name":"while-open"}); check("a snapshot still works while the game is open", not e)
+        os.remove(json.loads(t)["file"])  # so the snapshot tests below see only their own
+        started_before_ = len(org.started)
+        e,t = call("run_executable", {"executable":"sseedit"})
+        check("nothing else is started while the game is open", e and "SkyrimSE.exe" in t and len(org.started) == started_before_)
+        open_["names"] = []
+        ask0_ = plug._question
+        plug._question = lambda q: (open_.update(names=["SSEEdit64.exe"]), "yes")[1]
+        e,t = call("run_executable", {"executable":"sseedit","args":["-x"]})
+        check("a program opened while MO2's question waited: the answer does not start a second one",
+              e and "SSEEdit64.exe" in t and len(org.started) == started_before_)
+        plug._question = ask0_; open_["names"] = []
+        for cb_ in org.about_to_run: cb_("H:/Tools/Other/Other.exe")
+        open_["names"] = ["Other.exe"]
+        e,t = call("set_mods_enabled", {"names":["Unused"],"enabled":False}); check("a program started from MO2's own window blocks too", e and "Other.exe" in t)
+        open_["names"] = []
+        e,t = call("set_mods_enabled", {"names":["Unused"],"enabled":False}); check("closed again: changes work", not e)
+        plug._open_programs.processes = None
         e,t = call("run_executable", {"executable":"LOOT"})
         check("run by exact-case title", not e and org.started==["SSEEdit","LOOT"])
         loot_run_ = json.loads(t)["run_id"]

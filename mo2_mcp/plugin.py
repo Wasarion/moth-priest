@@ -25,6 +25,7 @@ from .activity import Activity
 from .invoker import MainThreadInvoker
 from . import dialogs, fomod, keep, launchcheck, launchui, menusui, panelui, questionui, reportui, statusui, theme
 from .mcp import Ask, Declined, McpServer, Tool, ToolError
+from .openprograms import OpenPrograms
 from .procs import RunTracker
 from .repeats import Repeats
 from .tools import Mo2Tools
@@ -101,6 +102,7 @@ class McpPlugin(mobase.IPlugin):
         self._report_window: reportui.ReportWindow | None = None
         self._launch_trusted: set[str] = set()  # launch checks the user skipped until MO2 restarts ("game", "texgen", ...)
         self._launch_running = False  # a launch check is under way (GUI thread)
+        self._open_programs = OpenPrograms.for_this_pc()
 
     # -- IPlugin -----------------------------------------------------------------
     def name(self) -> str:
@@ -163,8 +165,16 @@ class McpPlugin(mobase.IPlugin):
 
     # -- the launch check (launchcheck.py) ----------------------------------------
     def _about_to_run(self, binary: str, *rest: Any) -> bool:
-        """MO2 asks before each program starts (GUI thread). False stops it: only when the user says No to a launch
-        check that found something. Every error lets the program start."""
+        """MO2 asks before each program starts (GUI thread). False stops it. A program that is let through is noted,
+        so changes wait while it runs (openprograms.py)."""
+        allowed = self._launch_allowed(binary)
+        if allowed:
+            self._open_programs.started(str(binary))
+        return allowed
+
+    def _launch_allowed(self, binary: str) -> bool:
+        """The launch check: False only when the user says No to something it found. Every error lets the program
+        start."""
         try:
             kind = launchcheck.program_kind(str(binary))
             tools = self._tools
@@ -396,6 +406,17 @@ class McpPlugin(mobase.IPlugin):
             return self._repeats.run(tool.name, args, lambda: self._execute_once(tool, args, dry_run), tool.timeout)
         return self._execute_once(tool, args, dry_run)
 
+    def _refuse_if_open(self, tool: Tool, dry_run: bool) -> None:
+        """A change waits while the game, the CK, xEdit or another of the build's programs is open, whoever started
+        it. Tools marked while_open only add files of their own, so they may run."""
+        if not tool.writes or tool.while_open or dry_run:
+            return
+        found = self._open_programs.found()
+        if found:
+            raise ToolError(f"{', '.join(found)} {'is' if len(found) == 1 else 'are'} running, so {tool.name} was not "
+                            "run. Nothing was changed. Ask the user to close it first (or wait until it has finished), "
+                            "then try again.")
+
     def _execute_once(self, tool: Tool, args: dict[str, Any], dry_run: bool) -> Any:
         if (tool.writes or tool.sends) and not dry_run and self._tools is not None:
             assert self._invoker is not None
@@ -412,6 +433,7 @@ class McpPlugin(mobase.IPlugin):
             busy = self._runs.active()
             if busy:
                 raise ToolError(f"{busy[0].title} (run {busy[0].id}) is still running. Wait for it with wait_for_run first.")
+            self._refuse_if_open(tool, dry_run)
         if tool.writes:
             assert self._invoker is not None
             installing = self._tools.installs.running() if self._tools is not None else None
@@ -430,6 +452,7 @@ class McpPlugin(mobase.IPlugin):
                 _refuse_if_dialog(title)  # fomod checks the window itself during an install (progress, other windows)
         if tool.ask is not None and not dry_run:
             self._ask_user(tool, args)
+            self._refuse_if_open(tool, dry_run)  # again: one may have been started while the question was open
         backup = ""
         if tool.backs_up and not args.get("dry_run") and self._tools is not None:
             backup = self._tools.backup_now(tool.name)
@@ -452,6 +475,7 @@ class McpPlugin(mobase.IPlugin):
         tools = Mo2Tools(self._organizer, self._runs, self._confirm_install, self._invoker.invoke, lambda: self._main_window,
                          post=self._invoker.post, ask_user=lambda question: self._put_question(question))
         self._tools = tools
+        tools.open_programs = self._open_programs
         extra = self._organizer.pluginSetting(self.name(), "extra_instructions")
         instructions = INSTRUCTIONS + (f"\n{extra.strip()}" if isinstance(extra, str) and extra.strip() else "")
         return McpServer("moth-priest", VERSION, tools.tools(), instructions, self._execute, activity=self._activity)

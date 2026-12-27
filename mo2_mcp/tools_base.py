@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import QMainWindow
 from . import installs, records, saves, vfs
 from .gamefolder import OFFICIAL
 from .mcp import Ask, ToolError
+from .openprograms import OpenPrograms
 from .procs import RunTracker
 
 log = logging.getLogger("mo2_mcp")
@@ -177,6 +178,7 @@ class ToolsBase:
         self.org = organizer
         self.main_window = main_window  # MO2's window, once its UI is up (for the profile box)
         self.runs = runs
+        self.open_programs = OpenPrograms()  # programs open on the PC (the plugin gives the real one)
         self.confirm_install = confirm_install
         self.invoke = invoke  # run something on the GUI thread (for worker-thread tools)
         self.post = post or self._no_post  # run something on the GUI thread later, without waiting

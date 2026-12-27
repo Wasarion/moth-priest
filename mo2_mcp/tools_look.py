@@ -79,6 +79,7 @@ class LookTools(ToolsBase):
             "plugins": {"total": len(plugins), "enabled": len(active_plugins)},
             "overwrite_files": sum(len(f) for _, _, f in os.walk(self.org.overwritePath())),
             "runs_in_progress": [r.describe() for r in self.runs.active()],
+            "open_programs": self.open_programs.found(),
         }
         asks = ["installing a mod", "uploading the load order", "replacing files in a mod, or compiling into a downloaded mod"]
         if self._on("ask_before_downloads", True):
