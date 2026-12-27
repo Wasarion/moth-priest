@@ -36,6 +36,26 @@ def _check_name(name: str) -> str:
     return name
 
 
+SAVE_WAIT = 10.0  # seconds MO2 has to write plugins.txt after a plugin was switched on or off
+
+
+def _unsaved(path: str, states: dict[str, bool]) -> list[str]:
+    """The plugins whose line in plugins.txt doesn't match 'states' (on: the line starts with *). A plugin with no line
+    is left alone: MO2 lists no line for the game's own files. All of them when the file can't be read."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return sorted(states)
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp1252", errors="replace")  # the codepage MO2 writes this file in
+    lines = [line.strip() for line in text.splitlines()]
+    saved = {line.lstrip("*").lower(): line.startswith("*") for line in lines if line and not line.startswith("#")}
+    return [n for n, on in states.items() if saved.get(n.lower(), on) != on]
+
+
 ARGS_SHOWN = 12  # arguments listed in the question before a program starts (the rest are counted)
 
 
@@ -97,12 +117,33 @@ class ChangeTools(ToolsBase):
         return {"name": name, "priority": ml.priority(name)}
 
     def set_plugins_enabled(self, args: dict[str, Any]) -> Any:
-        pl = self.org.pluginList()
-        names = [self._plugin_name(n) for n in args["names"]]
-        state = mobase.PluginState.ACTIVE if args["enabled"] else mobase.PluginState.INACTIVE
-        for n in names:
-            pl.setState(n, state)
-        return {n: pl.state(n) == mobase.PluginState.ACTIVE for n in names}
+        """Switch plugins on or off and make sure plugins.txt says so too (worker thread).
+
+        MO2 2.5's setState only changes its memory: the game would start from the old file, and the next refresh reads
+        it back and undoes the change. Moving a plugin does save, so the last plugin is "moved" to where it already is.
+        """
+        def change() -> tuple[dict[str, bool], str]:
+            if title := dialogs.open_dialog():
+                raise ToolError(f"A window is open in MO2 (\"{title}\"). Nothing was changed.")
+            pl = self.org.pluginList()
+            names = [self._plugin_name(n) for n in args["names"]]
+            state = mobase.PluginState.ACTIVE if args["enabled"] else mobase.PluginState.INACTIVE
+            for n in names:
+                pl.setState(n, state)
+            last = max(pl.pluginNames(), key=pl.priority)
+            pl.setPriority(last, pl.priority(last))  # nothing moves; MO2 saves its plugin lists
+            states = {n: pl.state(n) == mobase.PluginState.ACTIVE for n in names}
+            return states, os.path.join(self.org.profilePath(), "plugins.txt")
+
+        states, path = self.invoke(change, 60)
+        deadline = time.time() + SAVE_WAIT
+        while (late := _unsaved(path, states)) and time.time() < deadline:
+            time.sleep(0.1)  # MO2 writes a moment later, on its own thread, so this one only waits
+        if not late:
+            return states
+        return {**states, "not_saved": late,
+                "note": "Changed in MO2, but plugins.txt does not say so yet, so the game would not see it and a "
+                        "refresh would undo it. Look in MO2; moving any plugin there saves the list."}
 
     def set_plugin_priority(self, args: dict[str, Any]) -> Any:
         pl = self.org.pluginList()
