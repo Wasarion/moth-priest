@@ -45,8 +45,10 @@ class ReportRun:
 class ReportTools(LookTools, BackupTools, LogsTools):
     """The moth_report tool and what the Moth Report window uses."""
 
-    def _report_facts(self, remember: bool) -> tuple[Facts, str]:
-        """Gather the quick checks' findings; returns the facts and the profile folder."""
+    def _report_facts(self, remember: bool, launch: bool = False) -> tuple[Facts, str]:
+        """Gather the quick checks' findings; returns the facts and the profile folder. launch: only what can stop
+        a game start (red), for the launch check: no MO2 notifications (reading them opens MO2's window), no
+        Overwrite, crash logs, backups, Community Shaders or light-plugin candidates."""
         def collect() -> tuple[str, str, list[dict[str, Any]], list[dict[str, Any]], list[tuple[str, str, str]], str,
                                str, str]:
             ml, pl = self.org.modList(), self.org.pluginList()
@@ -116,6 +118,11 @@ class ReportTools(LookTools, BackupTools, LogsTools):
             info = run.describe()
             items.append(Item("red", f"{info['executable']} is still running (started from MO2). Let it finish, "
                                      "or close it, before you play."))
+
+        if launch:
+            facts = Facts(profile=profile, when=time.time(), mods=mods, plugins=plugins, items=items,
+                          newest_save=self._newest_save_facts(), game_version=game_version, skse_version=skse_version)
+            return facts, profile_dir
 
         waiting = sum(len(files) for _, _, files in os.walk(overwrite))
         try:
@@ -224,7 +231,7 @@ class ReportTools(LookTools, BackupTools, LogsTools):
         """What would spoil a start of the game, TexGen or DynDOLOD (launchcheck.py). A worker thread: MO2 is
         asked through invoke. Nothing is written (no report is kept, the game folder's record is left as it is)."""
         if kind == "game":
-            facts, _ = self._report_facts(remember=False)
+            facts, _ = self._report_facts(remember=False, launch=True)
             return launchcheck.game_findings(mothreport.build(facts, None).items)
         if kind == "texgen":
             def collect() -> list[tuple[str, str, bool]]:

@@ -12,7 +12,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from PyQt6.QtCore import QEventLoop, QTimer
+from PyQt6.QtCore import QEventLoop, Qt, QTimer
 from PyQt6.QtWidgets import QProgressDialog, QWidget
 
 from . import launchcheck
@@ -21,7 +21,8 @@ from .mothreport import Item
 
 log = logging.getLogger("mo2_mcp")
 SHOW_AFTER = 0.4   # seconds before the waiting window appears (most checks are done by then)
-TITLE = "Moth Priest – before it starts"
+TITLE = "Moth Priest – before it starts"  # the question (a question title, like the plugin's others)
+WAIT_TITLE = "Moth Priest: checking the build"  # the waiting window (not a question: the status light leaves it out)
 
 
 def run_checks(parent: QWidget | None, kind: str, work: Callable[[], list[Item]],
@@ -53,7 +54,8 @@ def run_checks(parent: QWidget | None, kind: str, work: Callable[[], list[Item]]
             waiting = QProgressDialog(f"The moths look over the build before {launchcheck.TITLES[kind]} starts…",
                                       "Skip the check", 0, 0, parent)
             waiting.setObjectName("mothLaunchWait")
-            waiting.setWindowTitle(TITLE)
+            waiting.setWindowTitle(WAIT_TITLE)
+            waiting.setWindowModality(Qt.WindowModality.ApplicationModal)  # nothing else is started or changed meanwhile
             waiting.setMinimumDuration(0)
             waiting.show()
         if waiting is not None and waiting.wasCanceled():

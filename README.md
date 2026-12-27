@@ -115,7 +115,7 @@ When you start the game, TexGen or DynDOLOD from MO2, the moths look over the bu
 - **TexGen:** an earlier TexGen output that is still on (TexGen would find its own old textures and warn).
 - **DynDOLOD:** a TexGen output that is out of date (newer textures since it was made), and LOD outputs that don't fit together (as `check_outputs` reports them).
 
-When all is well nothing is shown. A check that takes more than a moment shows a small window with **Skip the check**. The check never stops a start by itself: an error, or a check that runs past its time (8 s for the game, 15 s for TexGen, 2 minutes for DynDOLOD), lets the program start and writes a line to MO2's log. "Don't check again" in the question skips that program's check until MO2 restarts. Programs your AI app starts with `run_executable` are not checked (MO2 asked you about them already). Switch it off with the setting `launch_check`. Nothing is written.
+When all is well nothing is shown. A check that takes more than a moment shows a small window with **Skip the check**. The check never stops a start by itself: an error, or a check that runs past its time (8 s for the game, 15 s for TexGen, 2 minutes for DynDOLOD), lets the program start and writes a line to MO2's log. "Don't check again" in the question skips that program's check until MO2 restarts. Programs your AI app starts with `run_executable` are not checked. Switch it off with the setting `launch_check`. Nothing is written.
 
 ### Menus tab
 

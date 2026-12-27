@@ -51,7 +51,8 @@ def dyndolod_findings(result: dict[str, Any]) -> list[Item]:
     """check_outputs' result for the TexGen outputs (and the LOD setup): what DynDOLOD would build on."""
     items: list[Item] = []
     for row in result.get("outputs") or []:
-        if row.get("made_by") == "TexGen" and str(row.get("verdict", "")).startswith("out of date"):
+        if (row.get("made_by") == "TexGen" and row.get("mod_enabled") is not False
+                and str(row.get("verdict", "")).startswith("out of date")):
             why = "; ".join(str(r) for r in row.get("reasons") or [])
             items.append(Item("amber", f"{row.get('mod')} is out of date ({why}). DynDOLOD would build LOD from old "
                                        "TexGen textures: run TexGen first."))

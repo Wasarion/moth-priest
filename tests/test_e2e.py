@@ -7164,9 +7164,11 @@ def client():
         df_ = LC_.dyndolod_findings({"outputs": [{"mod": "TexGen Output", "made_by": "TexGen", "verdict": "out of date: rerun TexGen",
                                                   "reasons": ["2 enabled mod(s) have relevant files newer than the output"]},
                                                  {"mod": "DynDOLOD Output", "made_by": "DynDOLOD", "verdict": "out of date: rerun DynDOLOD"},
-                                                 {"mod": "T2", "made_by": "TexGen", "verdict": "up to date"}],
+                                                 {"mod": "T2", "made_by": "TexGen", "verdict": "up to date"},
+                                                 {"mod": "Old TexGen", "made_by": "TexGen", "mod_enabled": False, "verdict": "out of date: rerun TexGen",
+                                                  "reasons": ["old"]}],
                                      "lod_setup": [{"problem": "two LOD systems are on", "fix": "switch one off"}]})
-        check("launch check: before DynDOLOD, an out-of-date TexGen output (with its reasons) and LOD outputs that don't fit together; DynDOLOD's own old output doesn't count",
+        check("launch check: before DynDOLOD, an out-of-date TexGen output (with its reasons) and LOD outputs that don't fit together; DynDOLOD's own old output and a switched-off TexGen output don't count",
               [i_.text for i_ in df_] == ["TexGen Output is out of date (2 enabled mod(s) have relevant files newer than the output). DynDOLOD would build "
                                           "LOD from old TexGen textures: run TexGen first.", "LOD: two LOD systems are on. switch one off"])
         # The waiting: the checks run off MO2's thread, MO2 stays usable, and the program is never kept back by the check itself.
@@ -7183,11 +7185,12 @@ def client():
         def skip_():
             QTimer.singleShot(700, lambda: [w_.cancel() for w_ in QApplication.topLevelWidgets() if w_.objectName() == "mothLaunchWait" and w_.isVisible()])
             seen_ = []
-            QTimer.singleShot(600, lambda: seen_.extend(w_.labelText() for w_ in QApplication.topLevelWidgets() if w_.objectName() == "mothLaunchWait" and w_.isVisible()))
+            QTimer.singleShot(600, lambda: seen_.extend((w_.labelText(), w_.windowModality() == Qt.WindowModality.ApplicationModal, plug._waits()[0])
+                                                        for w_ in QApplication.topLevelWidgets() if w_.objectName() == "mothLaunchWait" and w_.isVisible()))
             return LU_.run_checks(None, "dyndolod", lambda: (time.sleep(3), [LI_("red", "late")])[1]), seen_
         sk_, seen_w_ = plug._invoker.invoke(skip_, 20)
-        check("launch check: a check that takes a moment shows a small window saying what it waits for, and Skip lets the program start at once",
-              sk_ is None and seen_w_ and "before DynDOLOD starts" in seen_w_[0])
+        check("launch check: a check that takes a moment shows a small window saying what it waits for (MO2 can't be used meanwhile; the status light doesn't call it a question), and Skip lets the program start at once",
+              sk_ is None and seen_w_ and "before DynDOLOD starts" in seen_w_[0][0] and seen_w_[0][1] is True and seen_w_[0][2] == "")
         # The hook in MO2: onAboutToRun.
         check("launch check: the plugin asks MO2 to tell it before each program starts", plug._about_to_run in org.about_to_run)
         found_ = {"items": [LI_("red", "Skyrim.esm is missing")], "calls": []}
@@ -7219,6 +7222,15 @@ def client():
             check("launch check: 'don't check again' (ticked with Yes) starts it and skips that program's check until MO2 restarts, but not the others'",
                   again_ is True and q_again_ and q_again_[0][2] == "Don't check before TexGen again until MO2 restarts"
                   and then_ is True and not q_then_ and game_still_ is False and q_game_still_)
+            def slow_lf_(kind_): time.sleep(1.5); return []
+            plug._tools.launch_findings = slow_lf_
+            second_ = []
+            def twice_():
+                QTimer.singleShot(200, lambda: second_.append(plug._about_to_run(game_, None, "")))
+                return plug._about_to_run(game_, None, "")
+            first_run_ = plug._invoker.invoke(twice_, 20)
+            check("launch check: a second start while a check runs is held back (nothing starts twice); the first one goes on",
+                  second_ == [False] and first_run_ is True and not plug._launch_running)
             plug._tools.launch_findings = lambda kind_: boom_()
             err_, q_err_ = run_(game_, "no")
             check("launch check: any error in the check lets the program start", err_ is True and not q_err_)
@@ -7234,6 +7246,10 @@ def client():
         finally:
             plug._tools.launch_findings = real_lf_
         # The real checks, on the test build.
+        opened0_ = problems_seen["opened"]; asked_q.clear(); answer_q["next"] = "yes"
+        real_run_ = plug._invoker.invoke(lambda: plug._about_to_run("H:/Steam/Skyrim Special Edition/skse64_loader.exe", None, ""), 60)
+        check("launch check: the real check before the game lets it start on a yes and never opens MO2's notifications window (only what can stop a start is looked at)",
+              real_run_ is True and problems_seen["opened"] == opened0_)
         g_ = real_lf_("game"); tx_ = real_lf_("texgen"); dd_ = real_lf_("dyndolod")
         check("launch check: on a build, before the game only red items come back, before TexGen the TexGen output that is on, and before DynDOLOD a list",
               all(i_.level == "red" for i_ in g_) and any(i_.text.startswith("TexGen Output (an earlier TexGen output) is on") for i_ in tx_)

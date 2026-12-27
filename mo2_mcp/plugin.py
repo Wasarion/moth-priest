@@ -100,6 +100,7 @@ class McpPlugin(mobase.IPlugin):
         self._panel: panelui.Panel | None = None
         self._report_window: reportui.ReportWindow | None = None
         self._launch_trusted: set[str] = set()  # launch checks the user skipped until MO2 restarts ("game", "texgen", ...)
+        self._launch_running = False  # a launch check is under way (GUI thread)
 
     # -- IPlugin -----------------------------------------------------------------
     def name(self) -> str:
@@ -171,6 +172,14 @@ class McpPlugin(mobase.IPlugin):
                 return True
             if not tools._on("launch_check", True):
                 return True
+            if self._launch_running:  # a second start while the first is checked: held back, so nothing starts twice
+                log.info(f"Moth Priest: {launchcheck.TITLES[kind]} not started: a launch check is still running")
+                return False
+        except Exception as e:  # noqa: BLE001 — the check must never keep a program from starting by mistake
+            log.error(f"Moth Priest: launch check failed: {e}")
+            return True
+        self._launch_running = True
+        try:
             items = launchui.run_checks(self._main_window, kind, lambda: tools.launch_findings(kind))
             if not items:
                 return True
@@ -179,9 +188,11 @@ class McpPlugin(mobase.IPlugin):
             if answer == "again" and question.remember is not None:
                 question.remember()
             return answer != "no"
-        except Exception as e:  # noqa: BLE001 — the check must never keep a program from starting by mistake
+        except Exception as e:  # noqa: BLE001
             log.error(f"Moth Priest: launch check failed: {e}")
             return True
+        finally:
+            self._launch_running = False
 
     # -- the panel (Tools > Moth Priest) -----------------------------------------
     def _panel_values(self) -> panelui.Values:
@@ -313,6 +324,8 @@ class McpPlugin(mobase.IPlugin):
         busy = self._runs.active()
         running = busy[0].title if busy else ""
         title = dialogs.open_dialog()
+        if title == launchui.WAIT_TITLE:  # the launch check runs: nothing to answer yet
+            return "", running
         if title == CONFIRM_TITLE:
             return "install question", running
         if title.startswith(QUESTION_TITLES):  # a download, an upload or a program (the tools' ask functions)
