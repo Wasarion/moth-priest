@@ -295,6 +295,16 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  {"plugins": names, "signatures": names, "ignore": names, "include_official": b, "reverted_only": b,
                   "max_groups": {"type": "integer"}, "examples": {"type": "integer"}},
                  self.record_conflicts, main_thread=False, timeout=900),
+            Tool("check_large_refs", "Which plugins break Skyrim's large references (the cause of texture flicker "
+                 "between full models and their LOD, and of objects vanishing at a distance), by DynDOLOD's rules: "
+                 "plugins that aren't masters overriding large references, large references initially disabled "
+                 "(directly or through an enable parent), bases that aren't statics, references moved to another cell. "
+                 "Per plugin: how many, the worst cells (with Modmapper links) and a fix (whether ESM-flagging it is "
+                 "safe). Also whether the system is on in this profile (uLargeRefLODGridSize vs uGridsToLoad) and "
+                 "whether DynDOLOD's large reference bugs workarounds look active. Filters: plugins, max_plugins. "
+                 "Reads files only.",
+                 {"plugins": names, "max_plugins": {"type": "integer"}},
+                 self.check_large_refs, main_thread=False, timeout=900),
             Tool("cell_overlaps", "Which world cells two or more enabled plugins edit (as on modmapper.com): per cell, "
                  "the plugins, their mods, the placed references each adds or changes there, whether it changes the "
                  "landscape or the cell record itself (and which fields) or only carries an identical copy, and a "
