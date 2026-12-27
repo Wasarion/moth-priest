@@ -389,14 +389,16 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  {}, self.list_executables),
             Tool("list_runs", "Programs started with run_executable and their status.",
                  {}, self.list_runs, main_thread=False),
-            Tool("set_mods_enabled", "Enable or disable mods (left pane checkboxes).",
-                 {"names": names, "enabled": b}, self.set_mods_enabled, ["names", "enabled"], writes=True, backs_up=True),
+            Tool("set_mods_enabled", "Enable or disable mods (left pane checkboxes). Refused when an active plugin would lose a master; break_masters "
+                 "true does it anyway.",
+                 {"names": names, "enabled": b, "break_masters": b}, self.set_mods_enabled, ["names", "enabled"], writes=True, backs_up=True),
             Tool("set_mod_priority", "Move a mod: give 'priority' (number) or 'after' (place it directly below another mod or "
                  "separator). Refreshes MO2 afterwards so file conflicts are up to date.",
                  {"name": s, "priority": {"type": "integer"}, "after": s}, self.set_mod_priority, ["name"], writes=True, backs_up=True,
                  main_thread=False, timeout=REFRESH_WAIT + 70),
-            Tool("set_plugins_enabled", "Enable or disable plugins (right pane checkboxes), and check that plugins.txt says so too (not_saved if not).",
-                 {"names": names, "enabled": b}, self.set_plugins_enabled, ["names", "enabled"], writes=True, backs_up=True,
+            Tool("set_plugins_enabled", "Enable or disable plugins (right pane checkboxes), and check that plugins.txt says so too (not_saved if not). "
+                 "Refused when an active plugin would lose a master; break_masters true does it anyway.",
+                 {"names": names, "enabled": b, "break_masters": b}, self.set_plugins_enabled, ["names", "enabled"], writes=True, backs_up=True,
                  main_thread=False),
             Tool("set_plugin_priority", "Move a plugin to a priority (position in the right pane).",
                  {"name": s, "priority": {"type": "integer"}}, self.set_plugin_priority, ["name", "priority"], writes=True, backs_up=True),

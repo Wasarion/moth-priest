@@ -3884,6 +3884,31 @@ def client():
         e,t = call("set_plugins_enabled", {"names":["EngineFixes.esp"],"enabled":False}); r_ = json.loads(t)
         check("MO2 didn't save it: the answer says which plugin and what to do", not e and r_.get("not_saved") == ["EngineFixes.esp"] and "refresh" in r_.get("note", ""))
         TC_.SAVE_WAIT = wait_; org.pl.save = org.save_plugins
+        # -- switching off must not silently leave a plugin without its master --
+        states_ = dict(org.pl.st); order_ = list(org.pl.order); active_ = set(org.ml.active)
+        org.pl.order.append("Patch.esp"); org.pl.st["Patch.esp"] = mobase.PluginState.ACTIVE; org.pl.mast["Patch.esp"] = ["enginefixes.ESP"]
+        call("set_plugins_enabled", {"names":["EngineFixes.esp"],"enabled":True})
+        on_ = lambda: org.pl.st["EngineFixes.esp"] == mobase.PluginState.ACTIVE
+        e,t = call("set_plugins_enabled", {"names":["EngineFixes.esp"],"enabled":False})
+        check("switching a master off is refused, naming who needs it; nothing changed", e and "Patch.esp" in t and "break_masters" in t and on_())
+        e,t = call("set_plugins_enabled", {"names":["EngineFixes.esp","Patch.esp"],"enabled":False}); check("master and dependent together is fine", not e and not on_())
+        call("set_plugins_enabled", {"names":["EngineFixes.esp","Patch.esp"],"enabled":True})
+        e,t = call("set_plugins_enabled", {"names":["EngineFixes.esp"],"enabled":False,"break_masters":True}); check("break_masters switches it off anyway", not e and not on_())
+        call("set_plugins_enabled", {"names":["EngineFixes.esp"],"enabled":True})
+        org.pl.mast["Patch.esp"] = ["NotThere.esm"]
+        e,t = call("set_plugins_enabled", {"names":["EngineFixes.esp"],"enabled":False}); check("a master that was missing already blocks nothing", not e and not on_())
+        call("set_plugins_enabled", {"names":["EngineFixes.esp"],"enabled":True}); org.pl.mast["Patch.esp"] = ["enginefixes.ESP"]
+        mod_ = "SSE Engine Fixes"; org.ml.active.add(mod_)
+        e,t = call("set_mods_enabled", {"names":[mod_],"enabled":False})
+        check("switching off the mod that holds a master is refused too", e and "Patch.esp" in t and "EngineFixes.esp" in t and mod_ in org.ml.active)
+        other_ = os.path.join(org.ml.mods["SKSE"].absolutePath(), "EngineFixes.esp"); open(other_, "w").close()
+        e,t = call("set_mods_enabled", {"names":[mod_],"enabled":False}); check("...unless another enabled mod has the file too", not e and mod_ not in org.ml.active)
+        os.remove(other_); org.ml.active.add(mod_)
+        real_ = org.getFileOrigins; org.getFileOrigins = lambda p: [mod_, "data"] if p == "EngineFixes.esp" else real_(p)
+        e,t = call("set_mods_enabled", {"names":[mod_],"enabled":False}); check("...or the game's Data folder has it too", not e and mod_ not in org.ml.active)
+        org.getFileOrigins = real_; org.ml.active.add(mod_)
+        e,t = call("set_mods_enabled", {"names":[mod_],"enabled":False,"break_masters":True}); check("break_masters works for mods too", not e and mod_ not in org.ml.active)
+        org.pl.st.clear(); org.pl.st.update(states_); org.pl.order[:] = order_; del org.pl.mast["Patch.esp"]; org.ml.active.clear(); org.ml.active.update(active_); org.save_plugins()
         st,r = rpc("tools/call", {"name":"set_mods_enabled","arguments":{"names":"x","enabled":True}})
         check("bad argument type -> isError tool result", r["result"]["isError"] and "must be array" in r["result"]["content"][0]["text"])
         st,r = rpc("tools/call", {"name":"get_mod","arguments":{}})
