@@ -186,6 +186,7 @@ class ToolsBase:
         # "Yes, and don't ask again": kept until MO2 closes, never written anywhere
         self._trusted_programs: set[tuple[str, str, tuple[str, ...], str]] = set()   # (title, binary, arguments, working folder)
         self._downloads_trusted = False
+        self.starting_from_ai = False  # True while run_executable starts a program: the launch check leaves it alone
         self.pump_ticks = 0  # times the install's lock pump has run (see install_mod)
         # Downloads started by download_mod, keyed by our own id: (mod_id, file_id, start time, downloads folder).
         # MO2's own download ids are not stable (its list is re-sorted), so finished archives are found by their .meta.

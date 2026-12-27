@@ -369,7 +369,11 @@ class ChangeTools(ToolsBase):
     def run_executable(self, args: dict[str, Any]) -> Any:
         exe_args = [str(a) for a in args.get("args", [])]
         title = str(self._program(str(args["executable"]))["title"])
-        handle = self.org.startApplication(title, exe_args, str(args.get("cwd", "")))
+        self.starting_from_ai = True  # the user was asked about this start already: no launch check (plugin.py)
+        try:
+            handle = self.org.startApplication(title, exe_args, str(args.get("cwd", "")))
+        finally:
+            self.starting_from_ai = False
         if not handle or handle in (-1, 0xFFFFFFFFFFFFFFFF):
             raise ToolError(f"MO2 could not start '{title}'. Check MO2's log.")
         run = self.runs.add(title, exe_args, int(handle))

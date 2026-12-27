@@ -35,6 +35,7 @@ class Values:
     extra_instructions: str
     papyrus_analyzer: str
     has_token: bool
+    launch_check: bool = True
 
 
 def connect_text(bridge: str) -> str:
@@ -226,8 +227,10 @@ class Panel(QDialog):
         self.ask_downloads = QCheckBox("Ask me before the AI downloads a file from Nexus", page)
         self.let_loose = QCheckBox("Let the Moth loose: the AI may start programs from MO2's list without asking me",
                                    page)
+        self.launch_check = QCheckBox("Check the build before I start the game, TexGen or DynDOLOD from MO2, and ask only "
+                                      "when something would spoil the run", page)
         for box_, name in ((self.read_only, "mothReadOnly"), (self.ask_downloads, "mothAskDownloads"),
-                           (self.let_loose, "mothLetLoose")):
+                           (self.let_loose, "mothLetLoose"), (self.launch_check, "mothLaunchCheck")):
             box_.setObjectName(name)
             box.addWidget(box_)
         box.addWidget(_text("Let the Moth loose starts a program unasked only with the arguments set in MO2. A start with "
@@ -292,6 +295,7 @@ class Panel(QDialog):
         self.read_only.setChecked(now.read_only)
         self.ask_downloads.setChecked(now.ask_before_downloads)
         self.let_loose.setChecked(not now.ask_before_programs)
+        self.launch_check.setChecked(now.launch_check)
         self.port.setValue(now.port)
         self.extra.setPlainText(now.extra_instructions)
         self.analyzer.setText(now.papyrus_analyzer)
@@ -305,10 +309,11 @@ class Panel(QDialog):
         now = self._now
         shown: dict[str, Any] = {
             "read_only": self.read_only.isChecked(), "ask_before_downloads": self.ask_downloads.isChecked(),
-            "ask_before_programs": not self.let_loose.isChecked(), "port": self.port.value(),
+            "ask_before_programs": not self.let_loose.isChecked(), "launch_check": self.launch_check.isChecked(),
+            "port": self.port.value(),
             "extra_instructions": self.extra.toPlainText().strip(), "papyrus_analyzer": self.analyzer.text().strip()}
         before = {"read_only": now.read_only, "ask_before_downloads": now.ask_before_downloads,
-                  "ask_before_programs": now.ask_before_programs, "port": now.port,
+                  "ask_before_programs": now.ask_before_programs, "launch_check": now.launch_check, "port": now.port,
                   "extra_instructions": now.extra_instructions.strip(), "papyrus_analyzer": now.papyrus_analyzer.strip()}
         changed = {key: value for key, value in shown.items() if value != before[key]}
         if self.token.text().strip():

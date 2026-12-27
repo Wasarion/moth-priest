@@ -13,7 +13,7 @@ from typing import Any
 
 import mobase
 
-from . import espm, fileerrors, mothreport, saves
+from . import espm, fileerrors, launchcheck, mothreport, outputs, saves
 from .mothreport import Facts, Item, Report
 from .tools_backups import BackupTools
 from .tools_base import BACKUP_FOLDER, _flag, _missing_save_plugins, _saves_newest_first, log
@@ -219,6 +219,25 @@ class ReportTools(LookTools, BackupTools, LogsTools):
         run.text = mothreport.render(run.report)
         self._keep(run)
         return run
+
+    def launch_findings(self, kind: str) -> list[Item]:
+        """What would spoil a start of the game, TexGen or DynDOLOD (launchcheck.py). A worker thread: MO2 is
+        asked through invoke. Nothing is written (no report is kept, the game folder's record is left as it is)."""
+        if kind == "game":
+            facts, _ = self._report_facts(remember=False)
+            return launchcheck.game_findings(mothreport.build(facts, None).items)
+        if kind == "texgen":
+            def collect() -> list[tuple[str, str, bool]]:
+                ml = self.org.modList()
+                found = []
+                for name in self._mods_in_order():
+                    mod = ml.getMod(name)
+                    if mod is not None and not mod.isSeparator() and ("output" in name.lower()
+                                                                      or outputs.named_kind(name) is not None):
+                        found.append((name, mod.absolutePath(), _flag(ml.state(name), mobase.ModState.ACTIVE)))
+                return found
+            return launchcheck.texgen_findings([(n, outputs.detect_kind(path, n), on) for n, path, on in self.invoke(collect, 60)])
+        return launchcheck.dyndolod_findings(self.check_outputs({}))
 
     def add_full(self, run: ReportRun) -> ReportRun:
         """Run the slow checks and add The Full Moth Report to this report (compared with the same last report)."""
