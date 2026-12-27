@@ -229,8 +229,8 @@ Every change is one you could have made by hand in MO2. Before most of them the 
 
 | Tool | What it does |
 |---|---|
-| `set_mods_enabled` / `set_mod_priority` | Enable/disable and move mods (`priority` or `after` another mod/separator); a move refreshes MO2 so file conflicts are right straight away |
-| `set_plugins_enabled` / `set_plugin_priority` | Enable/disable and move plugins |
+| `set_mods_enabled` / `set_mod_priority` | Enable/disable and move mods (`priority` or `after` another mod/separator); a move refreshes MO2 so file conflicts are right straight away. Switching off is refused if an active plugin would lose a master (`break_masters` overrides) |
+| `set_plugins_enabled` / `set_plugin_priority` | Enable/disable and move plugins. Switching off is refused if an active plugin would lose a master (`break_masters` overrides) |
 | `create_separator` / `rename_mod` | Add a separator (optionally placed), rename mods and separators |
 | `create_mod_from_overwrite` | Move Overwrite (or some of its folders) into a new or existing mod; `dry_run` shows the plan first. Files are moved, never deleted, unless `replace_files` is set: then files already in the mod are replaced, and MO2 asks you first |
 | `list_profiles` / `switch_profile` | List profiles; switch the active one exactly as MO2's profile box does (refused while MO2 is locked by a running program) |
@@ -407,6 +407,8 @@ The Moth Priest theme is [VS15 Dark](https://github.com/nikolay-borzov/modorgani
 
 The two pictures at the top (the priestess and the moth icon) were made with the image model Nano Banana 2, through Artlist.
 The idea of looking at the running processes before a change, since the game outlives the SKSE loader that started it, comes from [MO2 ApI Bridge](https://github.com/Vhodnoylogin/MO2-ApI-Bridge) by Vhodnoylogin (MIT). No code was copied.
+
+Refusing to switch off a master that another active plugin needs is also an idea from MO2 ApI Bridge (MIT). No code was copied.
 
 ## License
 

@@ -3,6 +3,9 @@ profiles, a mod from Overwrite, sorting with LOOT, and starting MO2's executable
 
 create_separator and rename_mod follow the approach of Antiarc123's "MCP - MO2" plugin (Nexus Mods site mod 2549,
 GPL-3.0-or-later).
+
+Refusing to take away a master an active plugin needs is an idea from Vhodnoylogin's MO2 ApI Bridge (MIT);
+no code was copied.
 """
 from __future__ import annotations
 
@@ -56,6 +59,7 @@ def _unsaved(path: str, states: dict[str, bool]) -> list[str]:
     return [n for n, on in states.items() if saved.get(n.lower(), on) != on]
 
 
+LOST_SHOWN = 10  # plugins named when a change would take their master away
 ARGS_SHOWN = 12  # arguments listed in the question before a program starts (the rest are counted)
 
 
@@ -75,12 +79,37 @@ class ChangeTools(ToolsBase):
     def list_runs(self, args: dict[str, Any]) -> Any:
         return [r.describe() for r in self.runs.all()] or "Nothing has been started through this plugin yet."
 
+    def _refuse_lost_masters(self, going: set[str]) -> None:
+        """Refuse when switching the plugins in 'going' (lower case) off would leave another active plugin without one
+        of its masters: the game would crash at start. A master that is off already is not counted (GUI thread)."""
+        pl = self.org.pluginList()
+        active = [p for p in pl.pluginNames() if pl.state(p) == mobase.PluginState.ACTIVE]
+        names = {p.lower(): p for p in active}
+        going = going & set(names)
+        broken = []
+        for p in sorted(active, key=pl.priority):
+            if p.lower() in going:
+                continue
+            lost = [names[m.lower()] for m in pl.masters(p) if m.lower() in going]
+            if lost:
+                broken.append(f"{p} needs {' and '.join(lost)}")
+        if broken:
+            more = f"; and {len(broken) - LOST_SHOWN} more" if len(broken) > LOST_SHOWN else ""
+            raise ToolError(f"Nothing was changed: {len(broken)} active plugin(s) would lose a master, and the game "
+                            f"crashes on a missing master. {'; '.join(broken[:LOST_SHOWN])}{more}. Switch those off too "
+                            "(set_plugins_enabled), or repeat this call with break_masters true if that is wanted.")
+
     def set_mods_enabled(self, args: dict[str, Any]) -> Any:
         names = [self._mod_name(n) for n in args["names"]]
         ml = self.org.modList()
         for n in names:
             if ml.getMod(n).isSeparator():
                 raise ToolError(f"'{n}' is a separator.")
+        if not args["enabled"] and not args.get("break_masters"):
+            pl, leaving = self.org.pluginList(), set(names)
+            # A plugin goes when every mod (or the game's Data folder, or Overwrite) that has its file is switched off.
+            self._refuse_lost_masters({p.lower() for p in pl.pluginNames()
+                                       if (have := set(self.org.getFileOrigins(p))) and have <= leaving})
         ml.setActive(names, bool(args["enabled"]))
         return {n: _flag(ml.state(n), mobase.ModState.ACTIVE) for n in names}
 
@@ -128,6 +157,8 @@ class ChangeTools(ToolsBase):
             pl = self.org.pluginList()
             names = [self._plugin_name(n) for n in args["names"]]
             state = mobase.PluginState.ACTIVE if args["enabled"] else mobase.PluginState.INACTIVE
+            if not args["enabled"] and not args.get("break_masters"):
+                self._refuse_lost_masters({n.lower() for n in names})
             for n in names:
                 pl.setState(n, state)
             last = max(pl.pluginNames(), key=pl.priority)
