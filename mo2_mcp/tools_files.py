@@ -11,12 +11,13 @@ import collections
 import fnmatch
 import os
 import re
+import time
 from typing import Any
 
 import mobase
 from PyQt6.QtCore import QSettings
 
-from . import cells, modcompare, outputs, patches, pex, records, saves, skseinfo, toollogs, vfs
+from . import cells, largerefs, modcompare, outputs, patches, pex, records, saves, skseinfo, toollogs, vfs
 from .mcp import ToolError
 from .skse import dll_file_version, parse_skse_log
 from .tools_base import OFFICIAL, ToolsBase, _flag, _unreadable_archives, _walk_visible, log
@@ -586,6 +587,151 @@ class FilesTools(ToolsBase):
                           "so a mod whose only change somewhere is such a reference shows no overlap there. Bethesda's own "
                           "plugins are left out unless include_official. 'modmapper' opens the cell on modmapper.com "
                           "(Tyler Hallada's map of every Nexus mod's cell edits). Reads files only.")
+        return result
+
+    def check_large_refs(self, args: dict[str, Any]) -> Any:
+        focus = self._plugin_names_lower(args.get("plugins"))
+        max_plugins = max(1, int(args.get("max_plugins") or 15))
+
+        def settings() -> tuple[list[str], str | None, list[str]]:
+            folder = (self.org.profilePath() if self.org.profile().localSettingsEnabled()
+                      else self.org.managedGame().documentsDirectory().absolutePath())
+            inis = [os.path.join(folder, n) for n in ("Skyrim.ini", "SkyrimPrefs.ini", "SkyrimCustom.ini")]
+            dll = self.org.getFileOrigins("SKSE/Plugins/DynDOLOD.dll")
+            return inis, (dll[0] if dll else None), [str(x["binary"]) for x in self.list_executables({})]
+
+        inis, dll_mod, binaries = self.invoke(settings, 60)
+        values = largerefs.ini_values([p for p in inis if os.path.isfile(p)], {"ulargereflodgridsize", "ugridstoload"})
+        grid = values.get("ulargereflodgridsize", ("", ""))[0]
+        grids = values.get("ugridstoload", ("5", "the game's default"))[0]
+        system: dict[str, Any] = {"uLargeRefLODGridSize": grid or "not set (the game's own default)",
+                                  "uGridsToLoad": grids}
+        on = not (grid.isdigit() and grids.isdigit() and int(grid) <= int(grids))
+        system["on"] = on
+
+        log = None
+        for b in binaries:
+            name = os.path.basename(b).lower()
+            if name.startswith("dyndolod") and name.endswith(".exe"):
+                cand = os.path.join(os.path.dirname(b), "Logs", "DynDOLOD_SSE_log.txt")
+                if os.path.isfile(cand):
+                    log = cand
+                    break
+        line = largerefs.workarounds_line(log) if log else None
+        likely = bool(dll_mod and line and ": enabled" in line.lower())
+        workarounds: dict[str, Any] = {"dll": dll_mod or "DynDOLOD's DLL is not in an enabled mod",
+                                       "last_log_line": line or ("no DynDOLOD log found" if not log else "not in the log"),
+                                       "likely_active": likely}
+        if log:
+            workarounds["log_date"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(log)))
+
+        sources, origin, unreadable = self._plugin_sources()
+        res = largerefs.find(sources)
+        scan = res.scan
+
+        def cell_name(ck: int | None) -> tuple[str, str | None]:
+            if ck is None:
+                return "unknown cell", None
+            world = res.world_names.get(res.cell_world.get(ck, -1), "")
+            xy = res.cell_grid.get(ck)
+            if xy is None:
+                return f"{world} {cells.label(scan, ck)}".strip(), None
+            link = cells.modmapper_cell(*xy) if world.lower() == cells.MODMAPPER_WORLD else None
+            return f"{world} {xy[0]},{xy[1]}".strip(), link
+
+        by_plugin: dict[int, list[largerefs.Finding]] = {}
+        vanilla: dict[str, int] = {}     # Bethesda's own plugins: the game's own bugs, which no load order can fix
+        generated: dict[str, int] = {}   # DynDOLOD's own plugins: it knows what it does there
+        for f in res.findings:
+            src = sources[f.plugin]
+            if src.official:
+                vanilla[f.rule] = vanilla.get(f.rule, 0) + 1
+            elif src.name.lower().startswith("dyndolod") or src.name.lower() in outputs.GENERATED:
+                generated[f.rule] = generated.get(f.rule, 0) + 1
+            else:
+                by_plugin.setdefault(f.plugin, []).append(f)
+        rows: list[dict[str, Any]] = []
+        for i, fs in by_plugin.items():
+            name = sources[i].name
+            if focus and name.lower() not in focus:
+                continue
+            counts: dict[str, int] = {}
+            for f in fs:
+                counts[f.rule] = counts.get(f.rule, 0) + 1
+            per_cell: dict[int | None, int] = {}
+            for f in fs:
+                per_cell[f.cell] = per_cell.get(f.cell, 0) + 1
+            worst = []
+            for ck, n in sorted(per_cell.items(), key=lambda x: -x[1])[:3]:
+                label, link = cell_name(ck)
+                entry: dict[str, Any] = {"cell": label, "large_references": n}
+                if link:
+                    entry["modmapper"] = link
+                worst.append(entry)
+            row: dict[str, Any] = {"plugin": name, "mod": origin.get(name), "master": res.masters[i],
+                                   "problems": {RULE: n for RULE, n in counts.items()},
+                                   "what": [largerefs.RULES[r] for r in counts], "cells": len(per_cell),
+                                   "worst_cells": worst,
+                                   "examples": [f"{cells.label(scan, f.ref)} ({f.rule})" for f in fs[:3]]}
+            if "overrides" in counts:
+                added = largerefs.new_references(scan, i)
+                row["references_it_adds"] = added
+                row["fix"] = ("Flag it as a master (ESM flag in its file header, in xEdit). It adds no references of its "
+                              "own, so the flag only changes where it loads: before every .esp, so look at its "
+                              "conflicts afterwards." if added == 0 else
+                              f"Flagging it as a master would fix this, but it adds {added} references of its own: "
+                              "make them persistent first where scripts or quests point to them (xEdit), or rely on "
+                              "DynDOLOD's large reference bugs workarounds. Or ask its author.")
+            else:
+                row["fix"] = ("Only its author or a patch can change this; DynDOLOD's large reference bugs workarounds "
+                              "hide it in game.")
+            rows.append(row)
+        rows.sort(key=lambda r: (-sum(r["problems"].values()), r["plugin"].lower()))
+
+        notes = []
+        if vanilla:
+            notes.append(f"Bethesda's own plugins already have {sum(vanilla.values())} of these ("
+                         + ", ".join(f"{n} {r.replace('_', ' ')}" for r, n in sorted(vanilla.items(), key=lambda x: -x[1]))
+                         + "): the vanilla game's large reference bugs, which only DynDOLOD's workarounds fix.")
+        if generated:
+            notes.append(f"DynDOLOD's own plugins touch {sum(generated.values())} large references: its large reference "
+                         "fixes, not counted here.")
+        for i, n in sorted(res.non_master_lists.items()):
+            notes.append(f"{sources[i].name} lists {n} large references but isn't a master, so the game ignores that "
+                         "list (harmless; DynDOLOD warns about it too).")
+        for i, n in sorted(res.lists_not_own.items()):
+            if sources[i].official:
+                continue  # Bethesda's DLCs repeat Skyrim.esm's lists; nothing for a list builder to do
+            notes.append(f"{sources[i].name} lists {n} references it doesn't add: those entries do nothing (DynDOLOD: "
+                         "'Large Reference Added By ... Not Defined In Master Plugin').")
+
+        if not on:
+            verdict = ("the large reference system is off in this profile (uLargeRefLODGridSize is not above "
+                       "uGridsToLoad): nothing here can cause flicker")
+        elif not rows:
+            verdict = "no plugin breaks large references"
+        elif likely:
+            verdict = (f"{len(rows)} plugins break large references; DynDOLOD's large reference bugs workarounds look "
+                       "active, so these are most likely handled in game (best fixed at the source all the same)")
+        else:
+            verdict = f"{len(rows)} plugins break large references: expect flicker or vanishing objects in their cells"
+        result: dict[str, Any] = {"verdict": verdict, "system": system, "dyndolod_workarounds": workarounds,
+                                  "large_references": len(res.large), "plugins_breaking": len(rows),
+                                  "plugins": rows[:max_plugins]}
+        if len(rows) > max_plugins:
+            result["more_plugins"] = len(rows) - max_plugins
+        if notes:
+            result["notes"] = notes
+        unreadable.extend({"plugin": name, "error": f"{n} record(s) could not be read (damaged data); the rest was "
+                                                    "checked."} for name, n in scan.errors.items())
+        if unreadable:
+            result["unreadable"] = unreadable
+        result["note"] = ("Rules from DynDOLOD's documentation (sheson): a reference is large when the master plugin "
+                          "that adds it lists it in its worldspace; overriding it in a plugin that isn't a master, "
+                          "setting it initially disabled (directly or through its enable parent), giving it a base "
+                          "that isn't a static, or moving it to another cell triggers the bugs: texture flicker "
+                          "between the full model and its LOD, or objects vanishing between the two distances. Not "
+                          "checked: scale or bounds below fLargeRefMinSize. Reads files only.")
         return result
 
     def _xedit_scripts(self) -> str:

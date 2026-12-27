@@ -3222,7 +3222,7 @@ def client():
         check("check_updates reaches a website: open world, not read-only", cut_.get("openWorldHint") is True and cut_.get("readOnlyHint") is False)
         lt_ = next((t_ for t_ in r["result"]["tools"] if t_["name"] == "lint_papyrus"), {}).get("annotations", {})
         check("lint_papyrus is read-only", lt_.get("readOnlyHint") is True)
-        check("tools/list has 67 tools", len(names)==67 and "cell_overlaps" in names and "check_updates" in names and "moth_report" in names and "check_game_folder" in names and "vanilla_assets" in names and "lint_papyrus" in names and "decompile_papyrus" in names and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
+        check("tools/list has 68 tools", len(names)==68 and "check_large_refs" in names and "cell_overlaps" in names and "check_updates" in names and "moth_report" in names and "check_game_folder" in names and "vanilla_assets" in names and "lint_papyrus" in names and "decompile_papyrus" in names and "check_hotkeys" in names and "check_menus" in names and "read_crash_dump" in names and "nexus_files" in names and "check_facegen" in names and "ck_changes" in names and "compile_papyrus" in names and "ck_settings" in names and "set_ck_setting" in names and "check_seq" in names and "make_seq" in names and "check_archives" in names and "compare_mods" in names and "fomod" in names and "wait_for_install" in names)
         sh_ = [t for t in r["result"]["tools"] if t["name"] == "share_load_order"][0]["annotations"]
         check("share_load_order is marked open-world and not read-only", sh_["openWorldHint"] is True and sh_["readOnlyHint"] is False)
         e,t = call("get_status"); s=json.loads(t)
@@ -4413,6 +4413,92 @@ def client():
         from mo2_mcp import cells as CL_
         check("modmapper links", CL_.modmapper_cell(12, -3)=="https://modmapper.com/?cell=12%2C-3"
               and CL_.modmapper_mod(201596)=="https://modmapper.com/?game=skyrimspecialedition&mod=201596")
+        # -- large references (t46) --
+        def lplugin(masters, top, esm=False):
+            hdr = b"HEDR" + struct.pack("<HfII", 12, 1.71, 1, 0x800)
+            for m in masters: hdr += sub(b"MAST", z(m)) + sub(b"DATA", b"\0" * 8)
+            return b"TES4" + struct.pack("<IIIIHH", len(hdr), 1 if esm else 0, 0, 0, 44, 0) + hdr + b"".join(top)
+        def rnam(x, y, ids): return (b"RNAM", struct.pack("<hhI", y, x, len(ids)) + b"".join(struct.pack("<Ihh", r_, y, x) for r_ in ids))
+        def ref(fid, base, flags=0, parent=None):
+            f_ = [(b"NAME", struct.pack("<I", base)), (b"DATA", struct.pack("<6f", 0, 0, 0, 0, 0, 0))]
+            if parent is not None: f_.append((b"XESP", struct.pack("<IB", parent, 0) + b"\0\0\0"))
+            body = b"".join(sub(t_, v_) for t_, v_ in f_)
+            return b"REFR" + struct.pack("<IIIIHH", len(body), flags, fid, 0, 44, 0) + body
+        def lworld(wid, fields, cells_):
+            blocks = b"".join(c + grp(int.from_bytes(c[12:16], "little"), 6, grp(int.from_bytes(c[12:16], "little"), 9, ch)) for c, ch in cells_)
+            return grp(b"WRLD", 0, crec(b"WRLD", wid, [(b"EDID", z("Tamriel"))] + fields) + grp(wid, 1, grp(0, 4, grp(0, 5, blocks))))
+        large_ = [0xA01, 0xA02, 0xA03, 0xA04, 0xA05, 0xA06]
+        lb_ = ["LRBase.esm"]
+        add_plugin("LRBase.esm", lplugin([], [
+            grp(b"STAT", 0, crec(b"STAT", 0x900, [(b"EDID", z("Rock"))])),
+            grp(b"MSTT", 0, crec(b"MSTT", 0x902, [(b"EDID", z("Waterfall")), (b"DATA", b"\x00")])),
+            grp(b"ACTI", 0, crec(b"ACTI", 0x901, [(b"EDID", z("Lever"))])),
+            lworld(0xD10, [rnam(-6, 0, large_)], [
+                (crec(b"CELL", 0xE10, [xclc(-6, 0)]), ref(0xA01, 0x900) + ref(0xA02, 0x900) + ref(0xA03, 0x900, parent=0xA07)
+                 + ref(0xA04, 0x901) + ref(0xA05, 0x902) + ref(0xA06, 0x900) + ref(0xA07, 0x900, flags=0x800)),
+                (crec(b"CELL", 0xE11, [xclc(-5, 0)]), b"")])], esm=True))
+        add_plugin("LRMod.esp", lplugin(lb_, [lworld(0xD10, [], [
+            (crec(b"CELL", 0xE10, [xclc(-6, 0)]), ref(0xA01, 0x900) + ref(0xA02, 0x900, flags=0x800)),
+            (crec(b"CELL", 0xE11, [xclc(-5, 0)]), ref(0xA06, 0x900))])]), lb_)
+        add_plugin("LRMaster.esp", lplugin(lb_, [lworld(0xD10, [], [(crec(b"CELL", 0xE10, [xclc(-6, 0)]), ref(0xA01, 0x900))])], esm=True), lb_)
+        add_plugin("LRList.esp", lplugin(lb_, [lworld(0xD10, [rnam(-6, 0, [0x01000800, 0x01000801])], [])]), lb_)
+        add_plugin("LRCopy.esm", lplugin(lb_, [lworld(0xD10, [rnam(-6, 0, [0xA01])], [])]), lb_)
+        custom_ = os.path.join(org.profilePath(), "SkyrimCustom.ini")
+        open(custom_, "w").write("[General]\nuGridsToLoad=5\n[Display]\nuLargeRefLODGridSize=9 ; Step's value\n")
+        e,t = call("check_large_refs"); r = json.loads(t) if not e else {}
+        lr_ = {x["plugin"]: x for x in r.get("plugins", [])}
+        check("check_large_refs: the system is on (uLargeRefLODGridSize 9 > uGridsToLoad 5), six large references",
+              not e and r["system"] == {"uLargeRefLODGridSize": "9", "uGridsToLoad": "5", "on": True} and r["large_references"] == 6)
+        m_ = lr_.get("LRMod.esp", {})
+        check("check_large_refs: a plugin that isn't a master overrides, disables and moves large references",
+              m_.get("problems") == {"overrides": 3, "initially_disabled": 1, "moved": 1} and m_.get("master") is False
+              and m_.get("references_it_adds") == 0 and m_["fix"].startswith("Flag it as a master")
+              and m_["worst_cells"][0] == {"cell": "Tamriel -6,0", "large_references": 5, "modmapper": "https://modmapper.com/?cell=-6%2C0"})
+        b_ = lr_.get("LRBase.esm", {})
+        check("check_large_refs: an enable parent that leaves it disabled, a base that isn't a static, an MSTT without flag 0x4",
+              b_.get("problems") == {"enable_parent": 1, "base_not_static": 1, "mstt_flag": 1}
+              and b_["fix"].startswith("Only its author or a patch"))
+        check("check_large_refs: a master's override is fine; lists that do nothing are notes, not problems",
+              "LRMaster.esp" not in lr_ and "LRList.esp" not in lr_ and "LRCopy.esm" not in lr_
+              and any(n_.startswith("LRList.esp lists 2 large references but isn't a master") for n_ in r.get("notes", []))
+              and any(n_.startswith("LRCopy.esm lists 1 references it doesn't add") for n_ in r.get("notes", []))
+              and r["plugins_breaking"] == 2 and r["verdict"].startswith("2 plugins break large references: expect flicker"))
+        # DynDOLOD's workarounds: its DLL in an enabled mod and its log's line
+        dd_ = os.path.join(tmp, "DynDOLOD"); os.makedirs(os.path.join(dd_, "Logs"), exist_ok=True)
+        open(os.path.join(dd_, "Logs", "DynDOLOD_SSE_log.txt"), "w").write(
+            "[00:00] Large reference bugs workarounds: disabled (DynDOLOD.DLL: NG, Scripts: NG, Deleted references: yes)\n"
+            "Large reference bugs workarounds: enabled (DynDOLOD.DLL: NG, Scripts: NG, Deleted references: no)\n")
+        mo_ini_ = os.path.join(org.root, "ModOrganizer.ini"); mo_old_ = open(mo_ini_).read()
+        open(mo_ini_, "w").write(mo_old_.replace("size=2", "size=3") + f"3\\title=DynDOLOD\n3\\binary={dd_}/DynDOLODx64.exe\n3\\arguments=\n3\\workingDirectory=\n")
+        dll_root_ = os.path.join(org.modsPath(), "DynDOLOD DLL NG"); os.makedirs(os.path.join(dll_root_, "SKSE", "Plugins"), exist_ok=True)
+        open(os.path.join(dll_root_, "SKSE", "Plugins", "DynDOLOD.dll"), "wb").write(b"d")
+        org.ml.order.append("DynDOLOD DLL NG"); org.ml.mods["DynDOLOD DLL NG"] = Mod("DynDOLOD DLL NG", dll_root_); org.ml.active.add("DynDOLOD DLL NG")
+        try:
+            r = json.loads(call("check_large_refs", {"plugins": ["LRMod.esp"]})[1])
+        finally:
+            open(mo_ini_, "w").write(mo_old_)
+        check("check_large_refs: DynDOLOD's DLL and the log's last workarounds line: likely handled in game",
+              r["dyndolod_workarounds"]["dll"] == "DynDOLOD DLL NG" and r["dyndolod_workarounds"]["likely_active"] is True
+              and r["dyndolod_workarounds"]["last_log_line"].startswith("Large reference bugs workarounds: enabled")
+              and "most likely handled in game" in r["verdict"] and [x["plugin"] for x in r["plugins"]] == ["LRMod.esp"])
+        org.ml.order.remove("DynDOLOD DLL NG"); del org.ml.mods["DynDOLOD DLL NG"]; org.ml.active.discard("DynDOLOD DLL NG"); shutil.rmtree(dll_root_)
+        open(custom_, "w").write("[General]\nuGridsToLoad=5\nuLargeRefLODGridSize=5\n")
+        r = json.loads(call("check_large_refs")[1])
+        check("check_large_refs: uLargeRefLODGridSize = uGridsToLoad turns the system off, and the verdict says so",
+              r["system"]["on"] is False and r["verdict"].startswith("the large reference system is off"))
+        os.remove(custom_)
+        from mo2_mcp import mothreport as MRL_
+        il_, ll_ = MRL_.full_lines({"check_large_refs": {"system": {"on": True}, "plugins_breaking": 2,
+                                    "plugins": [{"plugin": "A.esp", "problems": {"overrides": 3}}, {"plugin": "B.esp", "problems": {"moved": 1}}],
+                                    "dyndolod_workarounds": {"likely_active": False}}})
+        check("mothreport: Large references line, amber when nothing hides the bugs",
+              ll_ == ["Large references: 2 plugins break them, worst A.esp (3), B.esp (1)"] and [i.level for i in il_] == ["amber"])
+        il_, ll_ = MRL_.full_lines({"check_large_refs": {"system": {"on": True}, "plugins_breaking": 1, "plugins": [{"plugin": "A.esp", "problems": {"overrides": 3}}],
+                                    "dyndolod_workarounds": {"likely_active": True}}})
+        check("mothreport: with DynDOLOD's workarounds active, information only",
+              il_ == [] and ll_ == ["Large references: 1 plugin breaks them, worst A.esp (3); DynDOLOD's workarounds look active"])
+        for pn in ("LRBase.esm", "LRMod.esp", "LRMaster.esp", "LRList.esp", "LRCopy.esm"):
+            org.pl.order.remove(pn); del org.pl.st[pn]; os.remove(org.plugin_files.pop(pn))
         # -- build_patch --
         pbase = ["PBase.esm"]
         add_plugin("PBase.esm", rec_plugin([], [
@@ -6956,7 +7042,7 @@ def client():
             for n_ in hk_mods_:
                 org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_)
             if os.path.exists(custom_): os.remove(custom_)
-        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==67)
+        cache=json.loads(P.TOOLS_CACHE.read_text()); check("tools cache written", len(cache)==68)
         # -- the token's new home, the panel, the entry in MO2's Tools menu --
         from mo2_mcp import keep as K_, panelui as PU_
         K_.put("lol_token", "")

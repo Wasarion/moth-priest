@@ -292,10 +292,11 @@ def render(report: Report, full: list[str] | None = None) -> str:
 
 # The slow checks of The Full Moth Report, in the order the report lists them.
 FULL_CHECKS = ["check_outputs", "missing_assets", "check_scripts", "check_archives", "check_animations",
-               "check_interface", "check_facegen", "check_textures", "cell_overlaps", "check_updates"]
+               "check_interface", "check_facegen", "check_textures", "cell_overlaps", "check_large_refs", "check_updates"]
 LABELS = {"check_outputs": "Outputs", "missing_assets": "Missing meshes and textures", "check_scripts": "Scripts",
           "check_archives": "Archives", "check_animations": "Animations", "check_interface": "Interface",
           "check_facegen": "FaceGen", "check_textures": "Textures", "cell_overlaps": "Shared cells",
+          "check_large_refs": "Large references",
           "check_updates": "Nexus updates"}
 
 
@@ -372,6 +373,21 @@ def _full_one(name: str, r: dict[str, Any], items: list[Item]) -> str:
         busiest = [f"{x.get('cell')} ({x.get('count')})" for x in (r.get("cells") or [])[:3] if isinstance(x, dict)]
         line = f"{_count(shared, 'cell')} edited by two or more mods, busiest {_names(busiest)}"
         return line
+    if name == "check_large_refs":
+        if not (r.get("system") or {}).get("on", True):
+            return "the large reference system is off in this profile"
+        n = _n(r, "plugins_breaking")
+        if not n:
+            return "no plugin breaks them"
+        worst = [f"{x.get('plugin')} ({sum((x.get('problems') or {}).values())})"
+                 for x in (r.get("plugins") or [])[:3] if isinstance(x, dict)]
+        likely = bool((r.get("dyndolod_workarounds") or {}).get("likely_active"))
+        verb = "breaks" if n == 1 else "break"
+        if not likely:  # flicker near LOD that nothing in the build hides
+            items.append(Item("amber", f"{_count(n, 'plugin')} {verb} large references, which can make objects flicker "
+                                       "or vanish near LOD (ask for check_large_refs)."))
+        return (f"{_count(n, 'plugin')} {verb} them, worst {_names(worst)}"
+                + ("; DynDOLOD's workarounds look active" if likely else ""))
     if name == "check_updates":
         return _updates_line(r)  # information only: an update never needs you (lists often keep versions on purpose)
     return "done"
