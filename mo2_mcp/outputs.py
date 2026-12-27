@@ -1,5 +1,9 @@
-"""Is generated output out of date? Recognize output mods (Pandora, PGPatcher, xLODGen, TexGen, DynDOLOD)
-and find the files in other mods that changed after the output was made.
+"""Is generated output out of date? Recognize output mods (Pandora, PGPatcher, xLODGen, TexGen, DynDOLOD, and the newer
+LOD tools lodlite, PenguLOD and AnvilLOD), find the files in other mods that changed after the output was made, and
+check that the LOD outputs fit together (one LOD system, the right order).
+
+lodlite (EasyLod, by Mentally0Unstable, github.com/YoucefNabil/lodlite) gave the idea of checking that no other LOD
+output overrides the one in use; no code was taken.
 
 No MO2 dependency, so it can be tested outside Mod Organizer.
 """
@@ -15,9 +19,11 @@ from .espm import read_plugin
 
 # Order in which the Step guide runs the generators. A later stage's output never makes an earlier one stale
 # (TexGen output is new after PGPatcher ran, and that is fine); Pandora stands apart.
-STAGE = {"pgpatcher": 0, "xlodgen": 1, "texgen": 2, "dyndolod": 3, "pandora": 10}
+STAGE = {"pgpatcher": 0, "xlodgen": 1, "texgen": 2, "dyndolod": 3, "pengulod": 3, "anvillod": 3, "lodlite": 4,
+         "pandora": 10}
 LABEL = {"pandora": "Pandora", "pgpatcher": "PGPatcher", "xlodgen": "xLODGen (terrain LOD)",
-         "texgen": "TexGen", "dyndolod": "DynDOLOD"}
+         "texgen": "TexGen", "dyndolod": "DynDOLOD", "pengulod": "PenguLOD", "anvillod": "AnvilLOD",
+         "lodlite": "lodlite (EasyLod)"}
 WATCHES = {
     "pandora": "behavior and character files under meshes/actors (not plain animations), FNIS lists, "
                "Nemesis and Pandora patches",
@@ -25,9 +31,18 @@ WATCHES = {
     "xlodgen": "plugins with worldspace or object records, landscape and terrain textures, terrain meshes and LOD files",
     "texgen": "meshes and textures of architecture, landscape, plants, trees and LOD",
     "dyndolod": "plugins with worldspace or object records, LOD meshes and textures, terrain files and DynDOLOD rules",
+    "pengulod": "plugins with worldspace or object records, LOD meshes and textures, landscape and terrain files",
+    "anvillod": "plugins with worldspace or object records, LOD meshes and textures, landscape and terrain files",
+    "lodlite": "nothing: lodlite rebuilds what changed by itself before each game start",
 }
+# LOD systems: TexGen, DynDOLOD and xLODGen work together; lodlite replaces all three; PenguLOD and AnvilLOD are
+# LOD generators of their own. Two systems enabled at once fight over the same LOD files.
+SYSTEM = {"xlodgen": "TexGen/DynDOLOD/xLODGen", "texgen": "TexGen/DynDOLOD/xLODGen",
+          "dyndolod": "TexGen/DynDOLOD/xLODGen", "lodlite": "lodlite", "pengulod": "PenguLOD", "anvillod": "AnvilLOD"}
+SELF_UPDATING = {"lodlite"}  # rebuilds itself at each game start: never "out of date"
+_NAMED = (("lodlite", "lodlite"), ("pengulod", "pengulod"), ("anvillod", "anvillod"))
 PLUGIN_EXT = (".esp", ".esm", ".esl")
-LOD_KINDS = ("xlodgen", "dyndolod")
+LOD_KINDS = ("xlodgen", "dyndolod", "pengulod", "anvillod")
 # Top-level record groups that LOD tools read: worldspaces (exterior cells, references, landscape) and base objects
 # that can have LOD. A plugin with only quests, interiors, spells... does not change LOD.
 LOD_GROUPS = {"WRLD", "STAT", "TREE", "SCOL", "MSTT", "FLOR", "LTEX", "TXST"}
@@ -44,12 +59,23 @@ def _has_dir(root: str, *names: str) -> bool:
     return path is not None and os.path.isdir(path)
 
 
-def detect_kind(root: str) -> str | None:
-    """Which generator made this output mod, judged by its content."""
+def named_kind(name: str) -> str | None:
+    """The newer LOD tools, recognized by their output mod's name (their output has no other sure sign)."""
+    low = name.lower()
+    return next((kind for token, kind in _NAMED if token in low), None)
+
+
+def detect_kind(root: str, name: str = "") -> str | None:
+    """Which generator made this output mod, judged by its content (and, for the newer LOD tools, its name)."""
     try:
         top = [e.lower() for e in os.listdir(root)]
     except OSError:
         return None
+    if "lodlite" in top:  # lodlite keeps its large-reference lists in Data\lodlite
+        return "lodlite"
+    by_name = named_kind(name)
+    if by_name is not None:
+        return by_name
     if any(n.startswith("dyndolod") and n.endswith(PLUGIN_EXT) for n in top):
         return "dyndolod"
     if "pandora_engine" in top or ("engine.log" in top and "meshes" in top):
@@ -92,7 +118,7 @@ def relevant(kind: str, rel: str) -> bool:
             lod_or_terrain or any(p in _TEXGEN_DIRS for p in parts[1:-1]))
     if kind == "xlodgen":
         return root_plugin or lod_or_terrain or rel.startswith("textures/landscape/")
-    if kind == "dyndolod":
+    if kind in ("dyndolod", "pengulod", "anvillod"):
         return root_plugin or lod_or_terrain or top == "dyndolod"
     return False
 
@@ -192,6 +218,67 @@ def pandora_last_run(root: str) -> list[str] | None:
     except ValueError:
         return None
     return sorted(str(x.get("code", "")).lower() for x in data if isinstance(x, dict) and x.get("active"))
+
+
+def lod_files(root: str) -> set[str]:
+    """The LOD files an output provides (relative, lower case, '/'): terrain and LOD meshes and textures."""
+    out: set[str] = set()
+    for top in ("meshes", "textures"):
+        base = _find(root, top)
+        if base is None:
+            continue
+        for dirpath, dirs, files in os.walk(base):
+            dirs[:] = [d for d in dirs if not d.lower().endswith(".mohidden")]
+            rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/").lower()
+            if not (rel_dir.startswith((top + "/terrain", top + "/lod")) or "/lod" in rel_dir):
+                continue
+            out.update(f"{rel_dir}/{f.lower()}" for f in files if not f.lower().endswith(".mohidden"))
+    return out
+
+
+def lod_setup(outs: list[tuple[str, str, int, str]]) -> list[dict[str, object]]:
+    """How the enabled LOD outputs fit together. outs: (mod, kind, priority, folder), enabled LOD outputs only.
+    Each finding names the mods, the files they share and which one wins them, and what to do."""
+    lod = [o for o in outs if o[1] in SYSTEM]
+    files = {name: lod_files(folder) for name, _, _, folder in lod}
+    findings: list[dict[str, object]] = []
+
+    def shared(a: tuple[str, str, int, str], b: tuple[str, str, int, str]) -> dict[str, object]:
+        both = files[a[0]] & files[b[0]]
+        winner = a if a[2] > b[2] else b
+        return {"shared_lod_files": len(both), "wins_them": winner[0], "examples": sorted(both)[:3]}
+
+    systems: dict[str, list[tuple[str, str, int, str]]] = {}
+    for o in lod:
+        systems.setdefault(SYSTEM[o[1]], []).append(o)
+    if len(systems) > 1:
+        names = sorted(systems)
+        pairs = [(a, b) for i, a in enumerate(lod) for b in lod[i + 1:] if SYSTEM[a[1]] != SYSTEM[b[1]]]
+        overlaps = [dict(mods=[a[0], b[0]], **shared(a, b)) for a, b in pairs]
+        if "lodlite" in systems:
+            others = [o[0] for o in lod if o[1] != "lodlite"]
+            fix = ("lodlite replaces TexGen, DynDOLOD and xLODGen output, as its own instructions say: switch "
+                   f"{', '.join(others)} off (and DynDOLOD.esm, DynDOLOD.esp and Occlusion.esp), or switch "
+                   f"{systems['lodlite'][0][0]} off to keep the other LOD.")
+        else:
+            fix = ("Keep one tool per kind of LOD (terrain, objects, trees): switch off the output you don't use, or "
+                   "make sure the one you want wins the shared files.")
+        findings.append({"problem": f"two LOD systems are enabled: {' and '.join(names)}",
+                         "overlaps": [o for o in overlaps if o["shared_lod_files"]] or overlaps, "fix": fix})
+    for sys_outs in systems.values():
+        for i, a in enumerate(sys_outs):
+            for b in sys_outs[i + 1:]:
+                low, high = (a, b) if STAGE[a[1]] < STAGE[b[1]] else (b, a)
+                if STAGE[low[1]] == STAGE[high[1]] or low[2] < high[2]:
+                    continue
+                overlap = shared(low, high)
+                if not overlap["shared_lod_files"]:
+                    continue  # the order only matters for files both have
+                findings.append(dict(
+                    problem=f"{low[0]} ({LABEL[low[1]]}) wins over {high[0]} ({LABEL[high[1]]})",
+                    mods=[low[0], high[0]], fix=f"Move {low[0]} above {high[0]} in the mod list: {LABEL[high[1]]} is "
+                                                 f"made from {LABEL[low[1]]}'s files and should win them.", **overlap))
+    return findings
 
 
 def _find(root: str, *names: str) -> str | None:

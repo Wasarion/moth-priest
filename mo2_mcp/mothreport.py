@@ -311,10 +311,14 @@ def _full_one(name: str, r: dict[str, Any], items: list[Item]) -> str:
         old = [x for x in rows if str(x.get("verdict", "")).startswith("out of date")]
         for x in old:
             items.append(Item("amber", f"{x['mod']} is {x['verdict']}."))
+        setup = [f for f in (r.get("lod_setup") or []) if isinstance(f, dict)]
+        for f in setup:
+            items.append(Item("amber", f"LOD: {f.get('problem')}. {f.get('fix')}"))
         if not rows:
             return "no generated output found"
-        return f"{len(old)} of {len(rows)} out of date: {_names([x['mod'] for x in old])}" if old else \
+        line = f"{len(old)} of {len(rows)} out of date: {_names([x['mod'] for x in old])}" if old else \
             f"all {len(rows)} up to date"
+        return line + (f"; {_count(len(setup), 'LOD setup problem')}" if setup else "")
     if name == "missing_assets":
         n = _n(r, "missing") + _n(r, "nif_textures", "missing")
         if n:

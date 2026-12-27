@@ -76,7 +76,7 @@ class PluginList:
     def hasLightExtension(s,n): return False
     def isMediumFlagged(s,n): return False
     def hasNoRecords(s,n): return False
-    def origin(s,n): return "data" if n.endswith(".esm") else "SSE Engine Fixes"
+    def origin(s,n): return getattr(s, "origins", {}).get(n) or ("data" if n.endswith(".esm") else "SSE Engine Fixes")
 
 class Game:
     def gameName(s): return "Skyrim Special Edition"
@@ -4538,13 +4538,14 @@ def client():
         add_mod("xEdit_Output", {"SSEEdit Cache/x.refcache": ("c", 4000)})
         for pname in ("DynDOLOD.esp", "Late.esp"):
             org.pl.order.append(pname); org.pl.st[pname] = mobase.PluginState.ACTIVE
+        org.pl.origins = {"DynDOLOD.esp": "Step - DynDOLOD_Output"}
         with open(os.path.join(org.profilePath(), "modlist.txt"), "w") as f: f.write("+x\n")
         os.utime(os.path.join(org.profilePath(), "modlist.txt"), (T0 + 3000, T0 + 3000))
         e,t = call("check_outputs"); r=json.loads(t)
         by = {x["mod"]: x for x in r.get("outputs", [])}
         check("check_outputs finds and orders outputs, skips unknown ones",
               not e and [x["mod"] for x in r["outputs"] if x["mod"]!="TexGen Output"]==["Step - TexGen_Output","Step - DynDOLOD_Output","Pandora_Output"]
-              and {"mod":"xEdit_Output","why":"not recognized as Pandora, PGPatcher, xLODGen, TexGen or DynDOLOD output"} in r["not_checked"])
+              and {"mod":"xEdit_Output","why":"not recognized as Pandora, PGPatcher, xLODGen, TexGen, DynDOLOD, lodlite, PenguLOD or AnvilLOD output"} in r["not_checked"])
         pa = by["Pandora_Output"]
         check("Pandora: behavior files and patches, not plain animations",
               pa["made_by"]=="Pandora" and pa["verdict"]=="out of date: rerun Pandora"
@@ -4569,6 +4570,55 @@ def client():
         os.utime(os.path.join(org.profilePath(), "modlist.txt"), (T0 - 10, T0 - 10))
         e,t = call("check_outputs", {"names":["Step - TexGen_Output"]}); r=json.loads(t)
         check("check_outputs: up to date", r["outputs"][0]["verdict"]=="up to date" and "changed_mods" not in r["outputs"][0])
+        # -- how the LOD outputs fit together (t46) --
+        dyn_ = os.path.join(org.modsPath(), "Step - DynDOLOD_Output")
+        def put_(root_, rel_, age_=0):
+            path_ = os.path.join(root_, *rel_.split("/")); os.makedirs(os.path.dirname(path_), exist_ok=True)
+            open(path_, "wb").write(b"x"); os.utime(path_, (T0 + age_, T0 + age_))
+        put_(dyn_, "textures/lod/rock.dds"); put_(dyn_, "meshes/terrain/tamriel/objects/tamriel.4.0.0.bto")
+        r = json.loads(call("check_outputs")[1])
+        check("check_outputs lod_setup: TexGen below DynDOLOD sharing a file is fine", "lod_setup" not in r)
+        org.ml.order.remove("Step - TexGen_Output"); org.ml.order.append("Step - TexGen_Output")
+        r = json.loads(call("check_outputs")[1])
+        check("check_outputs lod_setup: TexGen output winning over DynDOLOD output, with the file they share",
+              r.get("lod_setup") == [{"problem": "Step - TexGen_Output (TexGen) wins over Step - DynDOLOD_Output (DynDOLOD)",
+                                      "mods": ["Step - TexGen_Output", "Step - DynDOLOD_Output"],
+                                      "fix": "Move Step - TexGen_Output above Step - DynDOLOD_Output in the mod list: DynDOLOD "
+                                             "is made from TexGen's files and should win them.",
+                                      "shared_lod_files": 1, "wins_them": "Step - TexGen_Output", "examples": ["textures/lod/rock.dds"]}])
+        org.ml.order.remove("Step - TexGen_Output"); org.ml.order.insert(org.ml.order.index("Step - DynDOLOD_Output"), "Step - TexGen_Output")
+        add_mod("lodlite - Output", {"lodlite/Tamriel.ring": ("r", 0), "meshes/terrain/tamriel/objects/tamriel.4.0.0.bto": ("o", 0)})
+        add_mod("PenguLOD - Terrain", {"meshes/terrain/tamriel/tamriel.4.0.0.btr": ("t", 0)}, active=False)
+        r = json.loads(call("check_outputs")[1]); by = {x["mod"]: x for x in r["outputs"]}
+        ls_ = r.get("lod_setup", [{}])[0]
+        check("check_outputs: lodlite is recognized, rebuilds itself, and isn't out of date",
+              by["lodlite - Output"]["made_by"] == "lodlite (EasyLod)" and by["lodlite - Output"]["verdict"] == "rebuilds itself before each game start"
+              and "changed_mods" not in by["lodlite - Output"] and by["PenguLOD - Terrain"]["made_by"] == "PenguLOD")
+        check("check_outputs lod_setup: lodlite with DynDOLOD's system enabled, who wins the shared file, and the fix",
+              ls_.get("problem") == "two LOD systems are enabled: TexGen/DynDOLOD/xLODGen and lodlite"
+              and ls_.get("overlaps") == [{"mods": ["Step - DynDOLOD_Output", "lodlite - Output"], "shared_lod_files": 1,
+                                           "wins_them": "lodlite - Output", "examples": ["meshes/terrain/tamriel/objects/tamriel.4.0.0.bto"]}]
+              and "Step - TexGen_Output, Step - DynDOLOD_Output off (and DynDOLOD.esm" in ls_.get("fix", "") and len(r["lod_setup"]) == 1)
+        org.ml.active.discard("lodlite - Output"); org.pl.origins = {"DynDOLOD.esp": "Old DynDOLOD Output"}
+        dy = {x["mod"]: x for x in json.loads(call("check_outputs")[1])["outputs"]}["Step - DynDOLOD_Output"]
+        check("check_outputs: DynDOLOD.esp in use from another (older) output",
+              any("the game uses DynDOLOD.esp from Old DynDOLOD Output" in x for x in dy["reasons"])
+              and dy["plugins"][0]["copy_in_use_from"] == "Old DynDOLOD Output")
+        org.pl.origins = {}; org.pl.st["DynDOLOD.esp"] = mobase.PluginState.INACTIVE
+        dy = {x["mod"]: x for x in json.loads(call("check_outputs")[1])["outputs"]}["Step - DynDOLOD_Output"]
+        check("check_outputs: DynDOLOD.esp switched off while its output is on",
+              any(x == "DynDOLOD.esp is switched off in the plugin list, but this output's LOD needs it" for x in dy["reasons"]))
+        org.pl.st["DynDOLOD.esp"] = mobase.PluginState.ACTIVE; org.pl.origins = {"DynDOLOD.esp": "Step - DynDOLOD_Output"}
+        for n_ in ("lodlite - Output", "PenguLOD - Terrain"):
+            org.ml.order.remove(n_); del org.ml.mods[n_]; org.ml.active.discard(n_); shutil.rmtree(os.path.join(org.modsPath(), n_))
+        for rel_ in ("textures/lod/rock.dds", "meshes/terrain/tamriel/objects/tamriel.4.0.0.bto"):
+            os.remove(os.path.join(dyn_, *rel_.split("/")))
+        shutil.rmtree(os.path.join(dyn_, "meshes", "terrain"))
+        ri_, rl_ = __import__("mo2_mcp.mothreport", fromlist=["x"]).full_lines({"check_outputs": {"outputs": [{"mod": "A", "verdict": "up to date"}],
+                                                      "lod_setup": [{"problem": "two LOD systems are enabled: X and Y", "fix": "Keep one."}]}})
+        check("mothreport: a LOD setup problem is an amber item and counted in the Outputs line",
+              rl_ == ["Outputs: all 1 up to date; 1 LOD setup problem"]
+              and [(i.level, i.text) for i in ri_] == [("amber", "LOD: two LOD systems are enabled: X and Y. Keep one.")])
         # -- the game's own folder --
         from mo2_mcp import gamefolder as GF_
         from fixtures import make_versioned_pe as mvp_

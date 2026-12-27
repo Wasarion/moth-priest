@@ -365,10 +365,13 @@ class Mo2Tools(ReportTools, LookTools, FilesTools, BackupTools, ChecksTools, Log
                  "loose scripts in the real Data folder; and what was added, removed or changed since the last check. "
                  "Reads only; remembers the check in a small file (remember=false only looks).",
                  {"remember": b}, self.check_game_folder, main_thread=False, timeout=300),
-            Tool("check_outputs", "Is generated output out of date? For each output mod (name contains 'Output', or the "
-                 "names given) made by Pandora, PGPatcher, xLODGen, TexGen or DynDOLOD: when it was made, enabled mods "
-                 "with relevant files newer than it, whether the profile's lists were saved since, missing masters of "
-                 "its plugins, and for Pandora the patches ticked in the last run. Reads files only.",
+            Tool("check_outputs", "Is generated output out of date? For each output mod (name contains 'Output', a LOD "
+                 "tool's name, or the names given) made by Pandora, PGPatcher, xLODGen, TexGen, DynDOLOD, lodlite, "
+                 "PenguLOD or AnvilLOD: when it was made, enabled mods with relevant files newer than it, whether the "
+                 "profile's lists were saved since, missing masters of its plugins, LOD plugins switched off or used "
+                 "from an older output, and for Pandora the patches ticked in the last run. lod_setup: two LOD systems "
+                 "enabled at once, or an output winning files over the output made from it (with the files they "
+                 "share). Reads files only.",
                  {"names": names, "max_mods": {"type": "integer"}}, self.check_outputs, main_thread=False, timeout=900),
             Tool("list_executables", "Executables configured in MO2 (titles usable with run_executable).",
                  {}, self.list_executables),
