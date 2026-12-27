@@ -115,7 +115,7 @@ When you start the game, TexGen or DynDOLOD from MO2, the moths look over the bu
 - **TexGen:** an earlier TexGen output that is still on (TexGen would find its own old textures and warn).
 - **DynDOLOD:** a TexGen output that is out of date (newer textures since it was made), and LOD outputs that don't fit together (as `check_outputs` reports them).
 
-When all is well nothing is shown. A check that takes more than a moment shows a small window with **Skip the check**. The check never stops a start by itself: an error, or a check that runs past its time (8 s for the game, 15 s for TexGen, 2 minutes for DynDOLOD), lets the program start and writes a line to MO2's log. "Don't check again" in the question skips that program's check until MO2 restarts. Programs your AI app starts with `run_executable` are not checked. Switch it off with the setting `launch_check`. Nothing is written.
+When all is well nothing is shown. A check that takes more than a moment shows a small window with **Skip the check**. The check never stops a start by itself: an error, or a check that runs past its time (8 s for the game, 15 s for TexGen, 2 minutes for DynDOLOD), lets the program start and writes a line to MO2's log. "Don't check again" in the question skips that program's check until MO2 restarts. Programs your AI app starts with `run_executable` are not checked. Switch it off with the setting `launch_check`. Nothing is written. The idea comes from [lodlite (EasyLod)](https://github.com/YoucefNabil/lodlite) by Mentally0Unstable, whose MO2 plugin checks its setup before each game start; no code was copied.
 
 ### Menus tab
 
@@ -377,7 +377,7 @@ What ran live, and what did not yet:
 
 The NIF layouts in `nif.py` follow niftools' [nif.xml](https://github.com/niftools/nifxml) (BSD licence); no code was copied. What each texture slot is for, by shader type, follows nif.xml and the lighting material classes in [CommonLibSSE-NG](https://github.com/CharmedBaryon/CommonLibSSE-NG) (MIT); the idea of naming slots by shader type comes from [houseCARL](https://www.nexusmods.com/skyrimspecialedition/mods/181738) by Avick3110. No code was copied from either.
 
-The LOD checks in `check_outputs` (two LOD systems at once, lodlite's output) and the launch check were inspired by [lodlite (EasyLod)](https://github.com/YoucefNabil/lodlite) by Mentally0Unstable, whose MO2 plugin checks its setup before each game start. No code was copied.
+The LOD checks in `check_outputs` (two LOD systems at once, lodlite's output) were inspired by [lodlite (EasyLod)](https://github.com/YoucefNabil/lodlite) by Mentally0Unstable. No code was copied.
 
 Cell overlaps (`cell_overlaps`) and its map links come from [Modmapper](https://modmapper.com) by Tyler Hallada ([modmapper-web](https://github.com/thallada/modmapper-web)), a map of every cell edit of every Skyrim SE mod on Nexus. No code was copied: Moth Priest reads the plugins itself and only links to the site.
 
