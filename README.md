@@ -4,6 +4,8 @@
 
 **Let your AI assistant work together with you in Mod Organizer 2 when modding Skyrim Special Edition.**
 
+**New here? Watch the video (4 minutes):** [Moth Priest - Plugin for MO2](https://www.youtube.com/watch?v=IkyTsVTP-g4) on YouTube. It shows what Moth Priest does and how to install it.
+
 Moth Priest is a small plugin for [Mod Organizer 2](https://github.com/ModOrganizer2/modorganizer) (MO2). It lets an AI assistant that speaks [MCP](https://modelcontextprotocol.io), such as the Claude desktop app, see and use your running MO2 directly, instead of you clicking through it or sending screenshots.
 
 You can ask things like:
